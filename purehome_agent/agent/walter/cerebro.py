@@ -2,12 +2,23 @@
 
 Ferramentas próprias (memória, compras) rodam aqui. Ferramentas do Home Assistant (Assist) voltam para a
 integração `walter`, que executa no HA e devolve os resultados por `continuar`.
+
+Regras da conversa (1.1.3), por causa do "preserved thinking" (a assinatura dos blocos de thinking amarra o bloco ao
+prompt de sistema, às ferramentas e a todas as mensagens anteriores):
+- O `system` é fixo enquanto o add-on roda; a hora, a memória e o texto do HA vão num bloco de contexto dentro da
+  mensagem do usuário de cada turno, que nunca mais é alterado (histórico só cresce).
+- As ferramentas da conversa são congeladas no primeiro turno.
+- Os blocos de thinking dos turnos anteriores saem do histórico enviado (remover a sequência inicial de blocos é
+  permitido); os do turno em andamento (ciclo de ferramentas) voltam intactos.
+- Se mesmo assim a API recusar um bloco de thinking (400), tenta de novo uma vez sem nenhum bloco de thinking.
 """
 from __future__ import annotations
 
 import json
 import logging
+import re
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,7 +28,7 @@ import anthropic
 
 from .banco import Banco
 from .ferramentas import DEFINICOES, NOMES, Ferramentas
-from .persona import contexto_dinamico, montar_sistema
+from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
 
@@ -25,6 +36,10 @@ MAX_RODADAS = 8          # idas e vindas com o modelo por frase
 SESSAO_TTL_S = 15 * 60   # conversa esquecida após 15 min parada
 MAX_MENSAGENS = 40       # acima disso a conversa recomeça (frases de voz são curtas)
 MAX_TOKENS = 2048
+NAO_PEGUEI = "Não peguei essa, pode repetir?"
+TIPOS_THINKING = ("thinking", "redacted_thinking")
+# "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
+_ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
 @dataclass
@@ -49,8 +64,9 @@ class PedidoFerramentas:
 class _Sessao:
     mensagens: list[dict[str, Any]] = field(default_factory=list)
     atualizada: float = field(default_factory=time.monotonic)
-    ferramentas_ha: list[dict[str, Any]] = field(default_factory=list)
-    prompt_ha: str = ""
+    ferramentas_ha: list[dict[str, Any]] | None = None  # congeladas no primeiro turno da conversa
+    ultimo_prompt_ha: str | None = None   # o texto do HA só volta ao contexto quando muda
+    ultima_memoria: str | None = None     # idem para a memória
     rodadas: int = 0
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
@@ -80,15 +96,33 @@ class Cerebro:
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
                         prompt_ha: str = "") -> Resposta | PedidoFerramentas:
         self._limpar()
+        comando = sem_palavra_de_ativacao(texto)
+        if not comando:  # só "Ei, Jarvis": não vai para o Claude nem entra no histórico; volta a ouvir
+            return Resposta("Pois não?" if self.persona == "walter" else "Oi, pode falar?", True)
         s = self.sessoes.get(conversa_id)
         if s is None or s.pendente_id or len(s.mensagens) > MAX_MENSAGENS:
             s = self.sessoes[conversa_id] = _Sessao()
         s.atualizada = time.monotonic()
-        s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES]
-        s.prompt_ha = prompt_ha
+        if s.ferramentas_ha is None:
+            s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES]
         s.rodadas = 0
-        s.mensagens.append({"role": "user", "content": texto})
+        s.mensagens.append({"role": "user", "content": [
+            {"type": "text", "text": self._contexto(s, prompt_ha)},
+            {"type": "text", "text": comando},
+        ]})
         return await self._laco(conversa_id, s)
+
+    def _contexto(self, s: _Sessao, prompt_ha: str) -> str:
+        """Bloco de contexto do turno: hora sempre; memória e texto do HA só quando mudaram desde o último turno."""
+        memoria = texto_memoria(self.banco.buscar(limite=40))
+        partes = [linha_agora(datetime.now())]
+        if memoria != s.ultima_memoria:
+            partes.append(memoria)
+            s.ultima_memoria = memoria
+        if prompt_ha.strip() and prompt_ha != s.ultimo_prompt_ha:
+            partes.append("Informações do Home Assistant:\n" + prompt_ha.strip())
+            s.ultimo_prompt_ha = prompt_ha
+        return "<contexto>\n" + "\n\n".join(partes) + "\n</contexto>"
 
     async def continuar(self, rodada: str, resultados: list[dict[str, Any]]) -> Resposta | PedidoFerramentas:
         conversa_id = self.rodadas.pop(rodada, None)
@@ -142,21 +176,18 @@ class Cerebro:
         return self._final(s, "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?")
 
     async def _chamar(self, s: _Sessao) -> Any:
-        dinamico = contexto_dinamico(self.banco.buscar(limite=40), s.prompt_ha, datetime.now())
-        ferramentas = sorted(s.ferramentas_ha, key=lambda f: f["name"]) + DEFINICOES
+        ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES
         inicio = time.monotonic()
         try:
-            msg = await self.cliente.messages.create(
-                model=self.modelo,
-                max_tokens=MAX_TOKENS,
-                system=[
-                    {"type": "text", "text": self.sistema_fixo, "cache_control": {"type": "ephemeral"}},
-                    {"type": "text", "text": dinamico},
-                ],
-                tools=ferramentas,
-                messages=s.mensagens,
-                output_config={"effort": self.esforco},
-            )
+            try:
+                msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens))
+            except anthropic.BadRequestError as e:
+                if "thinking" not in str(e):
+                    raise
+                # assinatura de thinking recusada: tira todos os blocos de thinking (permitido) e tenta mais uma vez
+                log.warning("A Anthropic recusou um bloco de thinking; repetindo sem os blocos: %s", e)
+                s.mensagens = [_sem_thinking(m) for m in s.mensagens]
+                msg = await self._criar(ferramentas, s.mensagens)
         except anthropic.AuthenticationError as e:
             log.error("Chave da Anthropic recusada: %s", e)
             raise ErroCerebro("Minha chave de acesso à inteligência artificial foi recusada. Avise a PureHome.") from e
@@ -165,7 +196,7 @@ class Cerebro:
             raise ErroCerebro("Estou recebendo pedidos demais agora. Tente de novo em um minuto.") from e
         except anthropic.APIStatusError as e:
             log.error("Erro da Anthropic (HTTP %s): %s", e.status_code, e)
-            raise ErroCerebro("Tive um problema para pensar na resposta. Tente de novo, por favor.") from e
+            raise ErroCerebro(NAO_PEGUEI) from e
         except anthropic.APIConnectionError as e:
             log.error("Sem conexão com a Anthropic: %s", e)
             raise ErroCerebro("Estou sem conexão com a internet agora.") from e
@@ -176,6 +207,17 @@ class Cerebro:
             segundos=time.monotonic() - inicio,
         )
         return msg
+
+    async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]]) -> Any:
+        return await self.cliente.messages.create(
+            model=self.modelo,
+            max_tokens=MAX_TOKENS,
+            system=[{"type": "text", "text": self.sistema_fixo, "cache_control": {"type": "ephemeral"}}],
+            tools=ferramentas,
+            messages=mensagens,
+            output_config={"effort": self.esforco},
+            cache_control={"type": "ephemeral"},
+        )
 
     def _final(self, s: _Sessao, texto: str) -> Resposta:
         texto = texto.strip()
@@ -200,3 +242,49 @@ def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:
 
 def _texto(blocos: list[Any]) -> str:
     return " ".join(b.text for b in blocos if b.type == "text" and b.text).strip()
+
+
+def _tipo(bloco: Any) -> str | None:
+    return bloco.get("type") if isinstance(bloco, dict) else getattr(bloco, "type", None)
+
+
+def _sem_thinking(msg: dict[str, Any]) -> dict[str, Any]:
+    if msg.get("role") != "assistant" or not isinstance(msg.get("content"), list):
+        return msg
+    conteudo = [b for b in msg["content"] if _tipo(b) not in TIPOS_THINKING]
+    return {**msg, "content": conteudo or [{"type": "text", "text": "Pronto."}]}
+
+
+def _inicio_do_turno(mensagens: list[dict[str, Any]]) -> int:
+    """Índice da mensagem do usuário que abriu o turno atual (a última que não é só tool_result)."""
+    for i in range(len(mensagens) - 1, -1, -1):
+        m = mensagens[i]
+        if m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if isinstance(c, str) or any(_tipo(b) != "tool_result" for b in c or []):
+            return i
+    return 0
+
+
+def mensagens_para_envio(mensagens: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tira os blocos de thinking dos turnos anteriores; o turno em andamento vai intacto."""
+    inicio = _inicio_do_turno(mensagens)
+    return [_sem_thinking(m) for m in mensagens[:inicio]] + mensagens[inicio:]
+
+
+def _normalizar(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in t if not unicodedata.combining(c)).strip()
+
+
+def sem_palavra_de_ativacao(texto: str) -> str:
+    """Tira "Ei, Jarvis" (ou Walter/Luna) do começo. Devolve "" quando a frase era só a palavra de ativação."""
+    original = texto.strip()
+    m = _ATIVACAO.match(_normalizar(original))
+    if not m:
+        return original
+    # a normalização preserva o número de caracteres de letras sem acento; recorta pelo tamanho no original
+    resto_norm = _normalizar(original)[m.end():]
+    resto = original[len(original) - len(resto_norm):].strip() if resto_norm else ""
+    return resto
