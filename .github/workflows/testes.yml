@@ -12,6 +12,18 @@ jobs:
       - run: python -m unittest discover -s tests -v
         working-directory: purehome_agent
 
+  # Integração walter dentro de um Home Assistant de teste
+  integracao-ha:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r purehome_agent/tests_ha/requirements.txt
+      - run: python -m pytest -q
+        working-directory: purehome_agent/tests_ha
+
   # Compila a imagem do add-on como o Supervisor faz no equipamento (BUILD_FROM do build.yaml), nas duas arquiteturas
   build:
     runs-on: ubuntu-latest
@@ -38,4 +50,4 @@ jobs:
           load: true
           tags: purehome-agent:${{ matrix.arch }}
       - name: Agente importa dentro da imagem
-        run: docker run --rm --platform ${{ matrix.platform }} --entrypoint python3 -w /opt/purehome purehome-agent:${{ matrix.arch }} -c "import agent, agent.runner, agent.tasks, aiohttp; print('ok', agent.VERSION)"
+        run: docker run --rm --platform ${{ matrix.platform }} --entrypoint python3 -w /opt/purehome purehome-agent:${{ matrix.arch }} -c "import agent, agent.runner, agent.tasks, agent.walter.modulo, aiohttp, anthropic, os; assert os.path.exists('integracao/walter/manifest.json'); print('ok', agent.VERSION)"

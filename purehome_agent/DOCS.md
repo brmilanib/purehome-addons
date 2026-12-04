@@ -3,7 +3,10 @@
 Conecta este Home Assistant ao **Portal PureHome**. Com ele, a equipe PureHome (e a sua revenda) acompanha a saúde do
 equipamento e faz backup, atualização e busca de dispositivos à distância.
 
-O agente **só faz conexões de saída** (HTTPS para `www.purehome.com.br`). Não é preciso abrir porta no roteador,
+Também traz o **Walter**, o agente de voz da PureHome (veja a seção Walter abaixo).
+
+O agente **só faz conexões de saída** (HTTPS para `www.purehome.com.br` e, com o Walter ligado, `api.anthropic.com`).
+O Walter escuta só na rede interna do Home Assistant (porta 8099, não exposta). Não é preciso abrir porta no roteador,
 configurar túnel nem acesso externo.
 
 ## Instalação (5 minutos)
@@ -46,7 +49,50 @@ há quanto tempo o equipamento está ligado.
 
 Para trocar o equipamento de instalação: no portal, **Revogar agente**, e repita a partir do passo 5 com o novo código.
 
+## Walter (agente de voz)
+
+O Walter é um agente de conversa para o assistente de voz do Home Assistant. O cérebro é o Claude (Anthropic) e roda
+neste add-on. Ele controla a casa com as mesmas ferramentas do Assist, lembra do que o cliente conta (memória local) e
+cuida da lista de compras.
+
+### Ligar
+
+1. Aba **Configuração** do add-on: ligue **Ligar o Walter**, escolha a **Persona** (walter ou aluna), cole a
+   **Chave da Anthropic** e salve. Reinicie o add-on.
+2. No Log deve aparecer `Walter ouvindo em http://...:8099` e `Integração Walter nova`.
+   O add-on copia a integração para `custom_components/walter` e deixa um aviso no Home Assistant.
+3. Reinicie o Home Assistant (**Configurações → Sistema → Reiniciar**).
+4. **Configurações → Dispositivos e serviços → Adicionar integração → Walter PureHome**. Endereço e token já vêm
+   preenchidos: só clique em **Enviar**.
+5. **Configurações → Assistentes de voz**: abra o assistente (ex.: "Walter") e, em **Agente de conversa**, escolha
+   **Walter**. Para o Walter controlar algo, a entidade precisa estar exposta ao Assist (aba **Expor**).
+
+### O que ele faz nesta versão
+
+| Pedido | O que acontece |
+|---|---|
+| "Liga o escritório", "fecha o portão" | Usa as ferramentas do Assist (só entidades expostas). |
+| "Lembra que eu gosto do escritório a 23 graus" | Guarda na memória local (`/data/walter.db`). A memória entra em toda conversa. |
+| "Esquece que eu gosto de 23 graus" | Procura e apaga da memória. |
+| "Põe leite e pão na lista", "o que tem na lista?" | Usa a lista de compras nativa do HA (entidade `todo`). |
+
+Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
+satélites de voz respeitam isso).
+
+O uso do Claude (tokens) fica registrado em `/data/walter.db`, para o Portal cobrar depois.
+
+### Problemas comuns do Walter
+
+| Sintoma | O que fazer |
+|---|---|
+| Log: `sem a chave da Anthropic` | Preencha a Chave da Anthropic, salve e reinicie o add-on. |
+| Walter responde "Minha chave de acesso ... foi recusada" | Chave inválida ou sem crédito na Anthropic. |
+| Walter responde "Não consegui falar com o meu cérebro no add-on" | O add-on está parado ou com o Walter desligado. |
+| Integração não aparece na busca | Reinicie o Home Assistant depois de iniciar o add-on com o Walter ligado. |
+
 ## Privacidade
 
-O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa. O token de acesso ao portal fica só em
+O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa para o portal. Com o Walter ligado, a frase
+falada, a lista de entidades expostas ao Assist e a memória da casa vão para a Anthropic a cada conversa, para o Claude
+responder. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.

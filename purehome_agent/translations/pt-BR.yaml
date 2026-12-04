@@ -8,3 +8,24 @@ configuration:
   vercel_bypass:
     name: Chave de teste do preview (opcional)
     description: Só para testes da PureHome contra um preview protegido da Vercel. Deixe em branco em clientes.
+  walter_ativo:
+    name: Ligar o Walter
+    description: Liga o agente de voz Walter neste Home Assistant. Precisa da chave da Anthropic abaixo.
+  persona:
+    name: Persona
+    description: walter (voz masculina) ou aluna (voz feminina). Muda o nome e o jeito de falar.
+  anthropic_api_key:
+    name: Chave da Anthropic
+    description: Chave da API do Claude (começa com sk-ant-). Fica só neste add-on.
+  modelo:
+    name: Modelo do Claude
+    description: Deixe o padrão (claude-haiku-5-5), a não ser que a PureHome peça outro.
+  esforco:
+    name: Esforço de raciocínio
+    description: low responde mais rápido (recomendado para voz). medium e high pensam mais e demoram mais.
+  lista_compras:
+    name: Lista de compras (opcional)
+    description: Entidade todo da lista de compras (ex. todo.lista_de_compras). Em branco, o Walter procura sozinho.
+  instrucoes_extras:
+    name: Instruções desta casa (opcional)
+    description: Regras extras para o Walter nesta casa, em português.

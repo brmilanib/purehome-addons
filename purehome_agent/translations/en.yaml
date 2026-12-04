@@ -8,3 +8,24 @@ configuration:
   vercel_bypass:
     name: Preview test key (optional)
     description: Only for PureHome tests against a protected Vercel preview. Leave empty for customers.
+  walter_ativo:
+    name: Enable Walter
+    description: Turns on the Walter voice agent in this Home Assistant. Needs the Anthropic key below.
+  persona:
+    name: Persona
+    description: walter (male voice) or aluna (female voice). Changes the name and speaking style.
+  anthropic_api_key:
+    name: Anthropic key
+    description: Claude API key (starts with sk-ant-). Stays in this add-on only.
+  modelo:
+    name: Claude model
+    description: Keep the default (claude-haiku-5-5) unless PureHome tells you otherwise.
+  esforco:
+    name: Reasoning effort
+    description: low answers faster (recommended for voice). medium and high think more and take longer.
+  lista_compras:
+    name: Shopping list (optional)
+    description: todo entity of the shopping list (e.g. todo.shopping_list). Empty means Walter finds it.
+  instrucoes_extras:
+    name: House instructions (optional)
+    description: Extra rules for Walter in this house.
