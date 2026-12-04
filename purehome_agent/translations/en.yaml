@@ -13,7 +13,7 @@ configuration:
     description: Turns on the Walter voice agent in this Home Assistant. Needs the Anthropic key below.
   persona:
     name: Persona
-    description: walter (male voice) or aluna (female voice). Changes the name and speaking style.
+    description: walter (male voice) or luna (female voice). Changes the name and speaking style.
   anthropic_api_key:
     name: Anthropic key
     description: Claude API key (starts with sk-ant-). Stays in this add-on only.

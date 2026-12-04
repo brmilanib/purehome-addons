@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.2
+
+- **Conexão com o Portal mais resistente.** O token do agente fica salvo em `/data/agent.json` e é usado em todo
+  reinício; o código de ativação só é usado no primeiro registro. Antes, qualquer 401 do portal apagava o token e o
+  agente passava a tentar o código já usado ("Este código já foi usado") para sempre.
+- Um 401 não apaga mais o token: o agente continua tentando com espera crescente (5 s, 10 s... até 5 min). Se houver
+  um código novo na Configuração, registra de novo com ele.
+- Token recusado e código já usado: o log mostra "Conexão com o Portal perdida. No Portal, clique em Revogar agente,
+  copie o novo código e cole em Configuração."
+- Reconexão automática: um erro inesperado (métricas, rede) não para mais o heartbeat nem o processo.
+
+## 1.1.1
+
+- A persona feminina se chama **Luna** (antes aparecia como Aluna). Quem tinha escolhido `aluna` passa a ser `luna` sozinho.
+
 ## 1.1.0
 
 - **Walter**, o agente de voz da PureHome (desligado por padrão): integração `walter` com a entidade

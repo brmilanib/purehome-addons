@@ -13,7 +13,7 @@ configuration:
     description: Liga o agente de voz Walter neste Home Assistant. Precisa da chave da Anthropic abaixo.
   persona:
     name: Persona
-    description: walter (voz masculina) ou aluna (voz feminina). Muda o nome e o jeito de falar.
+    description: walter (voz masculina) ou luna (voz feminina). Muda o nome e o jeito de falar.
   anthropic_api_key:
     name: Chave da Anthropic
     description: Chave da API do Claude (começa com sk-ant-). Fica só neste add-on.

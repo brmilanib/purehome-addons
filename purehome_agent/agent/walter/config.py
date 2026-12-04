@@ -30,10 +30,12 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
     except (OSError, ValueError):
         raw = {}
     persona = str(raw.get("persona") or "walter").strip().lower()
+    if persona == "aluna":  # nome antigo (1.1.0)
+        persona = "luna"
     esforco = str(raw.get("esforco") or "low").strip().lower()
     return OpcoesWalter(
         ativo=bool(raw.get("walter_ativo")),
-        persona=persona if persona in ("walter", "aluna") else "walter",
+        persona=persona if persona in ("walter", "luna") else "walter",
         anthropic_api_key=str(raw.get("anthropic_api_key") or "").strip(),
         modelo=str(raw.get("modelo") or MODELO_PADRAO).strip(),
         esforco=esforco if esforco in ("low", "medium", "high") else "low",

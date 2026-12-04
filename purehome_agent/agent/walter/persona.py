@@ -1,4 +1,4 @@
-"""Personas Walter e Aluna e montagem do prompt de sistema."""
+"""Personas Walter e Luna e montagem do prompt de sistema."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,7 +18,7 @@ class Persona:
 
 PERSONAS = {
     "walter": Persona("Walter", "o", "Você é calmo, educado e prestativo, com um toque de bom humor discreto, como um mordomo de confiança."),
-    "aluna": Persona("Aluna", "a", "Você é simpática, animada e atenciosa, com fala leve e acolhedora."),
+    "luna": Persona("Luna", "a", "Você é simpática, animada e atenciosa, com fala leve e acolhedora."),
 }
 
 REGRAS_BASE = """\
