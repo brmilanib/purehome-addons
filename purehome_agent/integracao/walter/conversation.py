@@ -98,7 +98,7 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             texto = FALHA_CONEXAO
 
         chat_log.async_add_assistant_content_without_tools(
-            conversation.AssistantContent(agent_id=self.entity_id, content=texto or "Desculpe, não consegui responder.")
+            conversation.AssistantContent(agent_id=self.entity_id, content=texto or "Não peguei essa, pode repetir?")
         )
         return conversation.async_get_result_from_chat_log(user_input, chat_log)
 

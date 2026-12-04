@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.3
+
+- **Corrige o erro 400 de thinking no 2º turno** ("Invalid signature in thinking block... The system prompt differs").
+  O prompt de sistema agora é fixo; a hora, a memória e as informações do HA vão num bloco de contexto dentro da
+  mensagem de cada turno, e o histórico só cresce.
+- Os blocos de thinking dos turnos anteriores saem do histórico enviado; os do ciclo de ferramentas em andamento voltam
+  intactos. Se a API ainda assim recusar um bloco de thinking, o Walter tenta de novo sozinho, sem os blocos.
+- Erros viram "Não peguei essa, pode repetir?" em vez de "Tive um problema para pensar na resposta".
+- Frase que é só a palavra de ativação ("Ei, Jarvis") não vai para o Claude: o Walter responde "Pois não?" e volta a
+  ouvir. "Ei, Jarvis, liga a luz" vira só "liga a luz".
+
 ## 1.1.2
 
 - **Conexão com o Portal mais resistente.** O token do agente fica salvo em `/data/agent.json` e é usado em todo
