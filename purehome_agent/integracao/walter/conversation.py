@@ -7,6 +7,8 @@ from typing import Any, Literal
 from homeassistant.components import conversation
 from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import llm
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -83,7 +85,9 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         cliente = self.entry.runtime_data.cliente
 
         try:
-            resp = await cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha)
+            usuario, dispositivo = await self._quem(user_input)
+            resp = await cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha,
+                                           usuario, dispositivo)
             for _ in range(MAX_RODADAS_HA):
                 if resp.get("tipo") != "ferramentas":
                     break
@@ -101,6 +105,21 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             conversation.AssistantContent(agent_id=self.entity_id, content=texto or "Não peguei essa, pode repetir?")
         )
         return conversation.async_get_result_from_chat_log(user_input, chat_log)
+
+    async def _quem(self, user_input: conversation.ConversationInput) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """Usuário logado (app/painel) e dispositivo de onde veio a frase (satélite), com a área."""
+        usuario = None
+        uid = getattr(user_input.context, "user_id", None)
+        if uid:
+            user = await self.hass.auth.async_get_user(uid)
+            usuario = {"id": uid, "nome": user.name if user and user.name else ""}
+        dispositivo = None
+        if user_input.device_id:
+            dev = dr.async_get(self.hass).async_get(user_input.device_id)
+            if dev is not None:
+                area = ar.async_get(self.hass).async_get_area(dev.area_id) if dev.area_id else None
+                dispositivo = {"id": dev.id, "nome": dev.name_by_user or dev.name or "", "area": area.name if area else ""}
+        return usuario, dispositivo
 
     async def _executar(self, chat_log: conversation.ChatLog, chamadas: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not chamadas:

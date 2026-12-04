@@ -1,4 +1,4 @@
-"""Ferramentas próprias do Walter (executadas aqui no add-on): memória e lista de compras."""
+"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato e lista de compras."""
 from __future__ import annotations
 
 import json
@@ -6,7 +6,9 @@ import logging
 from typing import Any
 
 from .banco import CATEGORIAS, Banco
+from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
+from .persona import PERSONAS
 
 log = logging.getLogger("purehome.walter")
 
@@ -16,24 +18,37 @@ def _obj(props: dict[str, Any], obrig: list[str]) -> dict[str, Any]:
 
 
 _LISTA = {"type": "array", "items": {"type": "string"}}
+_ESCOPO = {"type": "string", "enum": ["pessoa", "casa"],
+           "description": "pessoa = só de quem está falando (precisa estar identificado); casa = vale para todos."}
+_ITEM = _obj({
+    "texto": {"type": "string", "description": "Frase completa e autoexplicativa, ex.: 'O Bruno acorda às 6h30'."},
+    "categoria": {"type": "string", "enum": list(CATEGORIAS)},
+    "escopo": _ESCOPO,
+}, ["texto", "categoria", "escopo"])
 
 DEFINICOES: list[dict[str, Any]] = [
     {
         "name": "memoria_lembrar",
-        "description": "Guarda na memória desta casa algo duradouro que a pessoa contou: preferência, rotina, "
-                       "nome de pessoa ou cômodo, ou um fato da casa. Escreva o texto completo e autoexplicativo, "
-                       "por exemplo 'O Bruno gosta do escritório a 23 graus'.",
+        "description": "Guarda algo duradouro que a pessoa contou: preferência, rotina, nome de pessoa ou cômodo, ou um "
+                       "fato da casa. Escreva o texto completo e autoexplicativo, por exemplo 'O Bruno gosta do "
+                       "escritório a 23 graus'. Correções de jeito ('fala mais curto', 'não me chama de senhor') são "
+                       "preferências da pessoa.",
         "input_schema": _obj({
             "texto": {"type": "string", "description": "O que lembrar, numa frase completa."},
             "categoria": {"type": "string", "enum": list(CATEGORIAS)},
-        }, ["texto", "categoria"]),
+            "escopo": _ESCOPO,
+        }, ["texto", "categoria", "escopo"]),
         "strict": True,
     },
     {
         "name": "memoria_buscar",
-        "description": "Procura na memória desta casa. Use antes de apagar algo, ou quando precisar de um detalhe "
-                       "que não está no contexto. Consulta vazia lista as lembranças mais recentes.",
-        "input_schema": _obj({"consulta": {"type": "string"}}, ["consulta"]),
+        "description": "Procura na memória. Use antes de apagar algo, para 'o que você sabe de mim?' (escopo pessoa) "
+                       "ou quando precisar de um detalhe que não está no contexto. Consulta vazia lista as mais recentes.",
+        "input_schema": _obj({
+            "consulta": {"type": "string"},
+            "escopo": {"type": "string", "enum": ["pessoa", "casa", "todos"],
+                       "description": "todos = da casa e de quem está falando (nunca a de outra pessoa)."},
+        }, ["consulta", "escopo"]),
         "strict": True,
     },
     {
@@ -41,6 +56,34 @@ DEFINICOES: list[dict[str, Any]] = [
         "description": "Apaga lembranças pelo número [id] mostrado na memória ou na busca. Use quando a pessoa pedir "
                        "para esquecer algo ou quando uma informação mudou.",
         "input_schema": _obj({"ids": {"type": "array", "items": {"type": "integer"}}}, ["ids"]),
+        "strict": True,
+    },
+    {
+        "name": "pessoa_identificar",
+        "description": "Registra quem está falando nesta conversa, quando a pessoa disser o nome ('sou o Bruno'). "
+                       "Só funciona para pessoas já cadastradas.",
+        "input_schema": _obj({"nome": {"type": "string"}}, ["nome"]),
+        "strict": True,
+    },
+    {
+        "name": "conhecer_iniciar",
+        "description": "Começa o primeiro contato ('Conhecer a casa') e devolve o roteiro a seguir. primeira_vez: "
+                       "ninguém cadastrado; de_novo: 'vamos nos conhecer de novo'; nova_pessoa: 'cadastra uma pessoa "
+                       "nova'.",
+        "input_schema": _obj({"modo": {"type": "string", "enum": list(MODOS)}}, ["modo"]),
+        "strict": True,
+    },
+    {
+        "name": "conhecer_salvar",
+        "description": "Termina o primeiro contato. Só depois de resumir e perguntar se pode guardar: confirmado=true "
+                       "grava a pessoa e o que foi aprendido; confirmado=false não grava nada (também serve para "
+                       "'agora não').",
+        "input_schema": _obj({
+            "confirmado": {"type": "boolean"},
+            "nome": {"type": "string", "description": "Nome da pessoa ('' se não disse)."},
+            "como_chamar": {"type": "string", "description": "Como ela quer ser chamada ('' se for o próprio nome)."},
+            "itens": {"type": "array", "items": _ITEM},
+        }, ["confirmado", "nome", "como_chamar", "itens"]),
         "strict": True,
     },
     {
@@ -67,15 +110,20 @@ DEFINICOES: list[dict[str, Any]] = [
 NOMES = {d["name"] for d in DEFINICOES}
 
 
+SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
+              "algo de todos.")
+
+
 class Ferramentas:
-    def __init__(self, banco: Banco, compras: ListaCompras) -> None:
+    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter") -> None:
         self.banco = banco
         self.compras = compras
+        self.persona = persona
 
-    async def executar(self, nome: str, args: dict[str, Any]) -> tuple[str, bool]:
-        """Devolve (conteúdo para o tool_result, é_erro)."""
+    async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
+        """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
         try:
-            return await self._executar(nome, args), False
+            return await self._executar(nome, args, quem if quem is not None else Quem()), False
         except (HAErro, ValueError) as e:
             log.warning("Ferramenta %s falhou: %s", nome, e)
             return str(e), True
@@ -83,19 +131,51 @@ class Ferramentas:
             log.exception("Erro inesperado na ferramenta %s", nome)
             return f"Erro interno: {type(e).__name__}", True
 
-    async def _executar(self, nome: str, a: dict[str, Any]) -> str:
+    def _pessoa_do_escopo(self, escopo: str, quem: Quem) -> int | None:
+        if escopo != "pessoa":
+            return None
+        if quem.pessoa_id is None:
+            raise ValueError(SEM_PESSOA)
+        return quem.pessoa_id
+
+    async def _executar(self, nome: str, a: dict[str, Any], quem: Quem) -> str:
         if nome == "memoria_lembrar":
-            m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")))
-            return f"Guardado como [{m.id}]."
+            pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
+            m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)
+            return f"Guardado como [{m.id}]" + (" na memória da pessoa." if pid else " na memória da casa.")
         if nome == "memoria_buscar":
-            achados = self.banco.buscar(str(a.get("consulta", "")))
+            escopo = str(a.get("escopo", "todos"))
+            if escopo == "pessoa" and quem.pessoa_id is None:
+                raise ValueError(SEM_PESSOA)
+            achados = self.banco.buscar(str(a.get("consulta", "")), pessoa_id=quem.pessoa_id,
+                                        escopo={"todos": "visivel"}.get(escopo, escopo))
             if not achados:
                 return "Nada encontrado na memória."
-            return "\n".join(f"[{m.id}] ({m.categoria}) {m.texto}" for m in achados)
+            return "\n".join(f"[{m.id}] ({m.categoria}, {'pessoa' if m.pessoa_id else 'casa'}) {m.texto}"
+                             for m in achados)
         if nome == "memoria_esquecer":
             ids = [int(i) for i in a.get("ids") or []]
-            n = self.banco.esquecer(ids)
-            return f"{n} lembrança(s) apagada(s)." if n else "Nenhuma lembrança com esses números."
+            n = self.banco.esquecer(ids, quem.pessoa_id)
+            return f"{n} lembrança(s) apagada(s)." if n else "Nenhuma lembrança com esses números que esta pessoa possa apagar."
+        if nome == "pessoa_identificar":
+            p = self.banco.pessoa_por_nome(str(a.get("nome", "")))
+            if p is None:
+                return ("Não conheço ninguém com esse nome. Se for alguém novo, ofereça se conhecerem "
+                        "(conhecer_iniciar com modo nova_pessoa, ou primeira_vez se não houver ninguém cadastrado).")
+            quem.pessoa_id = p.id
+            if quem.ha_user_id and not p.ha_user_id:
+                self.banco.vincular_ha_user(p.id, quem.ha_user_id)
+            return f"Quem está falando agora: {p.nome} (chame de {p.chamar})."
+        if nome == "conhecer_iniciar":
+            modo = str(a.get("modo", "primeira_vez"))
+            modo = modo if modo in MODOS else "primeira_vez"
+            if modo == "de_novo" and quem.pessoa_id is None:
+                return "Para atualizar, primeiro pergunte o nome da pessoa e use pessoa_identificar."
+            quem.modo_conhecer = modo
+            p = PERSONAS.get(self.persona, PERSONAS["walter"])
+            return roteiro(modo, p.nome, p.genero, self.banco.pessoa(quem.pessoa_id))
+        if nome == "conhecer_salvar":
+            return self._conhecer_salvar(a, quem)
         if nome == "compras_adicionar":
             novos = await self.compras.adicionar([str(i) for i in a.get("itens") or []])
             return json.dumps({"adicionados": novos, "ja_estavam": [i for i in a.get("itens") or [] if i not in novos]},
@@ -107,3 +187,30 @@ class Ferramentas:
             itens = await self.compras.ler()
             return json.dumps({"itens": itens}, ensure_ascii=False) if itens else "A lista de compras está vazia."
         raise ValueError(f"Ferramenta desconhecida: {nome}")
+
+    def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
+        modo, quem.modo_conhecer = quem.modo_conhecer, None
+        nome = " ".join(str(a.get("nome", "")).split())
+        if not a.get("confirmado"):
+            alvo = self.banco.pessoa_por_nome(nome) if nome else self.banco.pessoa(quem.pessoa_id)
+            self.banco.registrar_consentimento(alvo.id if alvo else None, "conhecer", PERGUNTA_GUARDAR, False)
+            return "Tudo bem, não guardei nada. Não insista; diga que pode ser outra hora."
+        if modo == "de_novo" and not nome:
+            atual = self.banco.pessoa(quem.pessoa_id)
+            nome = atual.nome if atual else ""
+        if not nome:
+            raise ValueError("Falta o nome da pessoa. Pergunte como ela se chama antes de salvar.")
+        pessoa = self.banco.salvar_pessoa(nome, str(a.get("como_chamar", "")), quem.ha_user_id)
+        if quem.ha_user_id and pessoa.ha_user_id != quem.ha_user_id:
+            self.banco.vincular_ha_user(pessoa.id, quem.ha_user_id)
+        quem.pessoa_id = pessoa.id
+        self.banco.registrar_consentimento(pessoa.id, "conhecer", PERGUNTA_GUARDAR, True)
+        guardados = 0
+        for item in a.get("itens") or []:
+            texto = str(item.get("texto", "")).strip()
+            if texto:
+                pid = pessoa.id if item.get("escopo") == "pessoa" else None
+                self.banco.lembrar(texto, str(item.get("categoria", "fato")), pid)
+                guardados += 1
+        self.banco.marcar_conhecer(pessoa.id, "concluido")
+        return f"Guardado: {pessoa.nome} (chame de {pessoa.chamar}) e {guardados} lembrança(s). Agradeça em uma frase."

@@ -36,6 +36,10 @@ Ferramentas:
 - Memória: quando a pessoa contar algo duradouro (preferência, rotina, nome de pessoa ou cômodo, um fato da casa), \
 guarde com `memoria_lembrar`. Para "esquece isso" ou "esquece que...", procure com `memoria_buscar` e apague com \
 `memoria_esquecer`. Não guarde senhas, documentos ou dados de cartão.
+- Memória por pessoa: o que é de uma pessoa (preferências, rotina, jeito de falar com ela) vai com escopo "pessoa"; \
+o que vale para todos vai com escopo "casa". Nunca conte a uma pessoa o que está na memória de outra.
+- Conhecer a casa: para "vamos nos conhecer de novo" ou "cadastra uma pessoa nova", use `conhecer_iniciar` e siga \
+o roteiro que ele devolver. Quando alguém disser quem é, use `pessoa_identificar`.
 - Lista de compras: use `compras_adicionar`, `compras_remover` e `compras_ler`.
 
 Segurança:
@@ -66,8 +70,8 @@ def linha_agora(agora: datetime) -> str:
 def texto_memoria(lembrancas: list[Lembranca]) -> str:
     if not lembrancas:
         return "Memória desta casa: vazia por enquanto."
-    return "O que você já sabe desta casa (memória):\n" + "\n".join(
-        f"- [{m.id}] ({m.categoria}) {m.texto}" for m in lembrancas)
+    return "O que você já sabe (memória da casa e de quem está falando):\n" + "\n".join(
+        f"- [{m.id}] ({m.categoria}, {'desta pessoa' if m.pessoa_id else 'casa'}) {m.texto}" for m in lembrancas)
 
 
 def contexto_dinamico(lembrancas: list[Lembranca], prompt_ha: str, agora: datetime) -> str:

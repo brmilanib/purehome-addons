@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.0
+
+- **Conhecer a casa.** Na primeira conversa, se ainda não conhece ninguém, o Walter se apresenta e conduz um primeiro
+  contato curto, uma pergunta por vez: nome e como quer ser chamado, quem mora ali, rotina e preferências. No fim
+  resume o que aprendeu e pergunta "Posso guardar o que aprendi para lembrar de você?". Só grava com o sim. A resposta,
+  sim ou não, fica registrada. Com o não, não oferece de novo por 7 dias.
+- "Walter, vamos nos conhecer de novo" refaz o primeiro contato de quem está falando; "cadastra uma pessoa nova" faz o
+  de outra pessoa.
+- **Memória por pessoa.** Cada lembrança é da casa ou de uma pessoa. A memória de uma pessoa só entra na conversa
+  com ela. "O que você sabe de mim?" e "esquece isso" valem para quem está falando.
+- **Quem está falando:** pelo app ou painel do HA, o usuário logado; pelo satélite de voz, a pessoa diz quem é
+  ("sou o Bruno") e vale até o fim da conversa. A integração também manda o satélite e o cômodo de onde veio a frase.
+- O uso do Claude passa a ser registrado por pessoa.
+- O banco `/data/walter.db` é atualizado sozinho; a memória que já existia vira memória da casa.
+
 ## 1.1.3
 
 - **Corrige o erro 400 de thinking no 2º turno** ("Invalid signature in thinking block... The system prompt differs").

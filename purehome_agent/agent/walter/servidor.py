@@ -39,8 +39,11 @@ def criar_app(cerebro: Cerebro, token: str) -> web.Application:
         if not texto:
             return web.json_response({"tipo": "resposta", "texto": "Não entendi. Pode repetir?", "continuar": True})
         try:
+            usuario = c.get("usuario") if isinstance(c.get("usuario"), dict) else None
+            dispositivo = c.get("dispositivo") if isinstance(c.get("dispositivo"), dict) else None
             r = await cerebro.conversar(str(c.get("conversa_id") or "sem-id"), texto,
-                                        list(c.get("ferramentas") or []), str(c.get("prompt_ha") or ""))
+                                        list(c.get("ferramentas") or []), str(c.get("prompt_ha") or ""),
+                                        usuario=usuario, dispositivo=dispositivo)
         except ErroCerebro as e:
             return web.json_response({"tipo": "resposta", "texto": str(e), "continuar": False})
         return web.json_response(r.como_dict())

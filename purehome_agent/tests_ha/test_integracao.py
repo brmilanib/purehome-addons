@@ -118,3 +118,25 @@ async def test_descarregar(hass: HomeAssistant) -> None:
     entry = await _preparar(hass)
     assert hass.states.get("conversation.walter") is not None
     assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_manda_usuario_e_dispositivo(hass: HomeAssistant, aioclient_mock, hass_admin_user) -> None:
+    from homeassistant.helpers import area_registry as ar, device_registry as dr
+
+    entry = await _preparar(hass)
+    area = ar.async_get(hass).async_create("Escritório")
+    dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("walter", "sat1")},
+                                                 name="Walter Mac mini")
+    dr.async_get(hass).async_update_device(dev.id, area_id=area.id)
+    aioclient_mock.post(f"{URL}/v1/conversa", json={"tipo": "resposta", "texto": "Oi!", "continuar": False})
+
+    await conversation.async_converse(hass, "oi", None, Context(user_id=hass_admin_user.id), language="pt-BR",
+                                      agent_id="conversation.walter", device_id=dev.id)
+    pedido = aioclient_mock.mock_calls[0][2]
+    assert pedido["usuario"] == {"id": hass_admin_user.id, "nome": hass_admin_user.name}
+    assert pedido["dispositivo"] == {"id": dev.id, "nome": "Walter Mac mini", "area": "Escritório"}
+
+    # sem usuário logado e sem satélite (ex.: automação), os dois vão vazios
+    await conversation.async_converse(hass, "oi", None, Context(), language="pt-BR", agent_id="conversation.walter")
+    pedido = aioclient_mock.mock_calls[1][2]
+    assert (pedido["usuario"], pedido["dispositivo"]) == (None, None)
