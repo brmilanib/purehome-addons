@@ -23,7 +23,7 @@ configurar túnel nem acesso externo.
 7. Em até 1 minuto a instalação aparece como **Online** no portal. Na aba **Log** do add-on deve aparecer
    `Equipamento conectado ao portal (instalação #...)`.
 
-Depois do primeiro contato o código não é mais usado e pode ficar na configuração.
+Depois do primeiro contato o agente guarda o token em `/data` e usa o token em todo reinício; o código não é mais usado e pode ficar na configuração.
 
 ## O que o portal consegue fazer
 
@@ -43,7 +43,8 @@ há quanto tempo o equipamento está ligado.
 |---|---|
 | `Sem código de ativação` | Cole o código na aba Configuração, salve e reinicie o add-on. |
 | `Código de ativação inválido` / `expirado` / `já foi usado` | No portal, clique em **Gerar novo código**, cole o novo, salve e reinicie. |
-| `Agente revogado — informe novo código de ativação` | Alguém revogou este equipamento no portal. Gere um novo código, cole, salve e reinicie. |
+| `Conexão com o Portal perdida…` | O portal recusou o token e o código da Configuração já foi usado. No portal, clique em **Revogar agente**, copie o novo código, cole em **Configuração**, salve e reinicie. Até lá o agente segue tentando sozinho, com espera crescente. |
+| `Reconectando ao portal em … s` | Queda momentânea (rede, portal ou erro inesperado). O agente reconecta sozinho, sem precisar reiniciar. |
 | `Acesso bloqueado antes de chegar ao portal (proteção da Vercel?)` | Só em testes da PureHome contra um preview: confira o Endereço do portal e a Chave de teste do preview. |
 | `Portal indisponível ... Nova tentativa em ...` | Sem internet ou portal fora do ar. O agente tenta de novo sozinho (até a cada 5 min). |
 

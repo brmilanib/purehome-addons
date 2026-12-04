@@ -38,10 +38,13 @@ class State:
     agent_token: str
     poll_interval_s: int = 15
     heartbeat_interval_s: int = 60
+    activation_code: str | None = None  # código com que o token foi obtido (None em estados antigos, até 1.1.1)
 
 
 class StateStore:
-    """Guarda installation_id e token em /data/agent.json (permissão 600). O token nunca vai para o log."""
+    """Guarda installation_id e token em /data/agent.json (permissão 600). O token nunca vai para o log.
+
+    O arquivo só é trocado quando um registro novo dá certo: um 401 do portal nunca apaga o token salvo."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or data_dir() / "agent.json"
@@ -54,6 +57,7 @@ class StateStore:
                 agent_token=str(raw["agent_token"]),
                 poll_interval_s=int(raw.get("poll_interval_s", 15)),
                 heartbeat_interval_s=int(raw.get("heartbeat_interval_s", 60)),
+                activation_code=(str(raw["activation_code"]) if raw.get("activation_code") else None),
             )
         except (OSError, ValueError, KeyError, TypeError):
             return None

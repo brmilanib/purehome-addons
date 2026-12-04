@@ -24,7 +24,7 @@ from agent.config import Options, State, StateStore, load_options  # noqa: E402
 from agent.ha_ws import HAWebSocket  # noqa: E402
 from agent.metrics import collect, hardware_info, latest_backup_iso, primary_ip  # noqa: E402
 from agent.portal import PortalClient, PortalError, Revoked  # noqa: E402
-from agent.runner import Agent  # noqa: E402
+from agent.runner import CONEXAO_PERDIDA, Agent  # noqa: E402
 from agent.supervisor import SupervisorClient  # noqa: E402
 from agent.tasks import PROVISIONAR_INDISPONIVEL, Executor  # noqa: E402
 
@@ -138,6 +138,9 @@ class FakePortal:
         self.results: dict[int, dict] = {}
         self.queue = [{"id": 7, "type": "descobrir", "payload": {}}, {"id": 8, "type": "provisionar", "payload": {}}]
         self.fail_next = 0
+        self.used: set[str] = set()
+        self.registros = 0
+        self.revoked_calls = 0  # >0: as próximas N chamadas autenticadas recebem 401 (falso revogado)
 
     def app(self) -> web.Application:
         app = web.Application()
@@ -158,6 +161,9 @@ class FakePortal:
         if self.fail_next:
             self.fail_next -= 1
             return web.json_response({"error": "instável"}, status=503)
+        if self.revoked_calls:
+            self.revoked_calls -= 1
+            return web.json_response({"error": "Token do agente inválido ou revogado"}, status=401)
         if self.revoked or request.headers.get("Authorization") != f"Bearer {self.token}":
             return web.json_response({"error": "Token do agente inválido ou revogado"}, status=401)
         return None
@@ -166,6 +172,11 @@ class FakePortal:
         body = await request.json()
         if body.get("activation_code") != self.code:
             return web.json_response({"error": "Código de ativação inválido"}, status=404)
+        if body["activation_code"] in self.used:
+            return web.json_response({"error": "Este código já foi usado. Gere um novo código no portal."}, status=409)
+        self.used.add(body["activation_code"])
+        self.registros += 1
+        self.revoked = False
         self.registered = body
         return web.json_response({"installation_id": 42, "agent_token": self.token, "poll_interval_s": 15, "heartbeat_interval_s": 60})
 
@@ -343,13 +354,88 @@ class TestPortalEAgente(Base):
         self.assertEqual(self.portal.results[8], {"status": "erro", "result_text": PROVISIONAR_INDISPONIVEL, "result": None})
         self.assertNotIn(self.portal.token, "\n".join(logs.output))
 
-    async def test_revogado_apaga_token(self) -> None:
+    async def test_reinicio_usa_token_sem_registrar(self) -> None:
         await self.agent().run_once()
+        self.assertEqual(self.store.load().activation_code, "PH-TEST-0001")
+        await self.agent().run_once()  # "reinício": mesmo código (já usado) na Configuração
+        await self.agent().run_once()
+        self.assertEqual(self.portal.registros, 1)
+        self.assertEqual(len(self.portal.heartbeats), 3)
+
+    async def test_revogado_mantem_token_e_avisa(self) -> None:
+        await self.agent().run_once()
+        token = self.store.load().agent_token
         self.portal.revoked = True
         with self.assertLogs("purehome", level="ERROR") as logs:
             await self.agent().run_once()
-        self.assertIsNone(self.store.load())
-        self.assertIn("Agente revogado", "\n".join(logs.output))
+        self.assertEqual(self.store.load().agent_token, token)  # nada de apagar o token
+        self.assertEqual(self.portal.registros, 1)  # nem de registrar com o código já usado
+        self.assertIn(CONEXAO_PERDIDA, "\n".join(logs.output))
+
+    async def test_estado_antigo_sem_codigo_tenta_uma_vez(self) -> None:
+        await self.agent().run_once()
+        self.store.save(State(42, self.portal.token))  # agent.json gravado pela 1.1.1 (sem o código)
+        self.portal.revoked = True
+        a = self.agent()
+        with self.assertLogs("purehome", level="ERROR") as logs:
+            await a.run_once()
+            await a.run_once()
+        saida = "\n".join(logs.output)
+        self.assertIn(CONEXAO_PERDIDA, saida)
+        self.assertEqual(self.store.load().agent_token, self.portal.token)
+
+    async def test_revogado_com_codigo_novo_registra_de_novo(self) -> None:
+        await self.agent().run_once()
+        self.portal.revoked = True  # alguém clicou em Revogar agente no Portal...
+        self.portal.code, self.portal.token = "PH-NOVO-0002", "tok-" + "y" * 40  # ...e gerou um código novo
+        await self.agent(code="PH-NOVO-0002").run_once()
+        st = self.store.load()
+        self.assertEqual((st.agent_token, st.activation_code), (self.portal.token, "PH-NOVO-0002"))
+        self.assertEqual(self.portal.registros, 2)
+
+    async def test_codigo_ja_usado_sem_token_avisa(self) -> None:
+        self.portal.used.add("PH-TEST-0001")
+        with self.assertLogs("purehome", level="ERROR") as logs:
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.agent().ensure_registered(), 0.1)
+        self.assertIn(CONEXAO_PERDIDA, "\n".join(logs.output))
+
+    async def test_reconecta_sozinho_apos_401_falso_e_erro_inesperado(self) -> None:
+        await self.agent().run_once()
+        token = self.store.load().agent_token
+        self.portal.revoked_calls = 3  # o portal responde 401 por um instante (ex.: banco fora do ar)
+        falhas = {"n": 2}
+
+        async def metrics() -> dict:
+            if falhas["n"]:
+                falhas["n"] -= 1
+                raise RuntimeError("Supervisor não respondeu")
+            return {"cpu_pct": 1.0}
+
+        a = Agent(self.session, self.store, self.executor, lambda: hardware_info(self.sup), metrics,
+                  options_loader=lambda: Options("PH-TEST-0001", self.url), wait_unregistered_s=0.01)
+        import agent.portal as portal_mod
+        orig = portal_mod.Backoff.next
+        portal_mod.Backoff.next = lambda self: 0.01  # type: ignore[method-assign]
+        try:
+            with self.assertLogs("purehome", level="INFO") as logs:
+                tarefa = asyncio.create_task(a.run_forever())
+                for _ in range(300):
+                    await asyncio.sleep(0.01)
+                    if len(self.portal.heartbeats) >= 2:
+                        break
+                tarefa.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await tarefa
+        finally:
+            portal_mod.Backoff.next = orig  # type: ignore[method-assign]
+        self.assertGreaterEqual(len(self.portal.heartbeats), 2)
+        self.assertEqual(self.store.load().agent_token, token)
+        self.assertEqual(self.portal.registros, 1)
+        saida = "\n".join(logs.output)
+        self.assertIn("erro inesperado", saida)
+        self.assertIn("Reconectando ao portal", saida)
+        self.assertNotIn(token, saida)
 
     async def test_resultado_reenviado_quando_portal_cai(self) -> None:
         self.store.save(State(42, self.portal.token))
@@ -383,6 +469,9 @@ class TestConfig(unittest.TestCase):
             self.assertIsNone(s.load())
             s.save(State(1, "t"))
             self.assertEqual(s.load().agent_token, "t")
+            self.assertIsNone(s.load().activation_code)
+            s.save(State(1, "t", activation_code="PH-ABCD-EFGH"))
+            self.assertEqual(s.load().activation_code, "PH-ABCD-EFGH")
             s.clear()
             self.assertIsNone(s.load())
 
