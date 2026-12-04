@@ -302,9 +302,9 @@ class TestCerebro(Base):
         r = await cer.conversar("c1", "x", [])
         self.assertIn("me enrolei", r.texto)
 
-    async def test_aluna(self) -> None:
-        self.assertIn("Aluna", montar_sistema("aluna"))
-        self.assertIn("instalada", montar_sistema("aluna"))
+    async def test_luna(self) -> None:
+        self.assertIn("Luna", montar_sistema("luna"))
+        self.assertIn("instalada", montar_sistema("luna"))
         self.assertIn("Walter", montar_sistema("desconhecida"))
         self.assertIn("Use 21 graus", montar_sistema("walter", "Use 21 graus"))
 
@@ -362,11 +362,13 @@ class TestInstalacao(unittest.TestCase):
     def test_opcoes_e_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "options.json"
-            p.write_text(json.dumps({"walter_ativo": True, "persona": "ALUNA", "esforco": "x", "anthropic_api_key": " k "}))
+            p.write_text(json.dumps({"walter_ativo": True, "persona": "LUNA", "esforco": "x", "anthropic_api_key": " k "}))
             o = carregar(p)
             self.assertEqual((o.ativo, o.persona, o.esforco, o.anthropic_api_key, o.modelo),
-                             (True, "aluna", "low", "k", "claude-haiku-5-5"))
+                             (True, "luna", "low", "k", "claude-haiku-5-5"))
             self.assertFalse(carregar(Path(tmp) / "nao_existe.json").ativo)
+            p.write_text(json.dumps({"persona": "aluna"}))
+            self.assertEqual(carregar(p).persona, "luna")
             t1 = token_local(Path(tmp))
             self.assertEqual(t1, token_local(Path(tmp)))
             self.assertGreater(len(t1), 30)

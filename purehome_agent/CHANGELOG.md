@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- A persona feminina se chama **Luna** (antes aparecia como Aluna). Quem tinha escolhido `aluna` passa a ser `luna` sozinho.
+
 ## 1.1.0
 
 - **Walter**, o agente de voz da PureHome (desligado por padrão): integração `walter` com a entidade

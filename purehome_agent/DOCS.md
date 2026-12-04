@@ -57,7 +57,7 @@ cuida da lista de compras.
 
 ### Ligar
 
-1. Aba **Configuração** do add-on: ligue **Ligar o Walter**, escolha a **Persona** (walter ou aluna), cole a
+1. Aba **Configuração** do add-on: ligue **Ligar o Walter**, escolha a **Persona** (walter ou luna), cole a
    **Chave da Anthropic** e salve. Reinicie o add-on.
 2. No Log deve aparecer `Walter ouvindo em http://...:8099` e `Integração Walter nova`.
    O add-on copia a integração para `custom_components/walter` e deixa um aviso no Home Assistant.
