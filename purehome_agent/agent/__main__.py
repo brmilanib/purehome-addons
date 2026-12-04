@@ -73,8 +73,20 @@ async def main() -> None:
 
         if args.once:
             await agent.run_once()
-        else:
+        elif args.dry_run:
             await agent.run_forever()
+        else:
+            await asyncio.gather(agent.run_forever(), _walter(session))
+
+
+async def _walter(session: aiohttp.ClientSession) -> None:
+    """O módulo Walter roda ao lado do agente do portal; uma falha nele não derruba o resto."""
+    from .walter.modulo import rodar
+
+    try:
+        await rodar(session)
+    except Exception:  # noqa: BLE001
+        logging.getLogger("purehome.walter").exception("Módulo Walter parou com erro; o agente do portal segue rodando.")
 
 
 if __name__ == "__main__":

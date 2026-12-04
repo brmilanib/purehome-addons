@@ -5,6 +5,7 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip3 install --no-cache-dir -r /tmp/requirements.txt && rm /tmp/requirements.txt
 
 COPY agent /opt/purehome/agent
+COPY integracao /opt/purehome/integracao
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

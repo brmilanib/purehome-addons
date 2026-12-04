@@ -1,0 +1,21 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Walter PureHome",
+        "description": "Conecta o Home Assistant ao agente Walter do add-on PureHome Agent. Os dados abaixo já vêm preenchidos pelo add-on.",
+        "data": {
+          "url": "Endereço do add-on",
+          "token": "Token de acesso"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Não consegui falar com o add-on. Confira se o PureHome Agent está rodando com o Walter ligado.",
+      "invalid_auth": "Token recusado pelo add-on."
+    },
+    "abort": {
+      "already_configured": "O Walter já está configurado."
+    }
+  }
+}
