@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.3
+
+- **Vai direto para o telão.** Um botão de YouTube no painel que chama um script (ex.: liga a tomada do telão e abre
+  o YouTube) agora conta como o aparelho preferido, mesmo com a TV indisponível porque a tomada está desligada. Um script
+  com YouTube no nome também conta. Com um só preferido, o Walter não pergunta em qual TV.
+- **Cômodo pelo painel.** Entidades sem cômodo no Home Assistant ganham o cômodo da vista do painel em que aparecem,
+  quando a vista tem o nome de um cômodo (ex.: vista "Escritório"). Isso vale para luzes, botões e a busca.
+- **"Só os LEDs" sem afirmar o que não leu.** A lista de luzes lê o estado de cada luz na hora (o mapa guarda o de até
+  10 minutos atrás). Interruptores de parede (nome ou aparelho com luz, spot, 2x2, interruptor...) contam como luz.
+  Outros switches aparecem à parte, e o Walter não mexe neles sem ter certeza. LEDs sem cômodo no HA também aparecem.
+  O Walter só fala do estado das luzes que leu.
+
 ## 1.4.2
 
 - **O vídeo do YouTube abre de verdade.** O link era mandado sem dizer qual app, e a Fire TV ficava na tela "Abrir

@@ -298,7 +298,9 @@ class Ferramentas:
             if self.mapa is None:
                 return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
             await self.mapa.atualizar()
-            return json.dumps(self.mapa.luzes(str(a.get("comodo", ""))), ensure_ascii=False)
+            luzes = self.mapa.luzes(str(a.get("comodo", "")))
+            await self._estados_agora(luzes)
+            return json.dumps(luzes, ensure_ascii=False)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a)
         if nome == "acoes_executar":
@@ -343,6 +345,17 @@ class Ferramentas:
         await self.mapa.ha.servico(dominio, servico, dados)
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
+
+    async def _estados_agora(self, luzes: dict[str, Any]) -> None:
+        """O mapa guarda o estado de até 10 min atrás: lê de novo cada luz antes de o Walter falar dela."""
+        itens = [i for k, v in luzes.items() if isinstance(v, list) for i in v if isinstance(i, dict)]
+        for item in itens[:60]:
+            try:
+                st = await self.mapa.ha.estado(item["entity_id"])
+            except HAErro:
+                item["estado"] = "não consegui ler agora"
+                continue
+            item["estado"] = (st or {}).get("state", "não existe mais")
 
     async def _acoes_executar(self, a: dict[str, Any], quem: Quem) -> str:
         if self.mapa is None or self.acoes is None:
