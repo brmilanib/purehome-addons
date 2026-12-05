@@ -46,6 +46,10 @@ class HAFalso:
     async def estados(self) -> list[dict[str, Any]]:
         return self.entidades
 
+    async def estado(self, entity_id: str) -> dict[str, Any] | None:
+        self.chamadas.append(("GET", "states", {"entity_id": entity_id}))
+        return next((e for e in self.entidades if e["entity_id"] == entity_id), None)
+
     async def servico(self, dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any:
         self.chamadas.append((dominio, servico, dados))
         ent = dados.get("entity_id")

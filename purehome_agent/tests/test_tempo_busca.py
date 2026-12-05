@@ -117,6 +117,19 @@ class TestClima(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(HAErro, "Met.no"):
             await Clima(HAClima([])).prever("agora", AGORA)
 
+    async def test_le_so_a_entidade_depois_da_primeira_vez(self) -> None:
+        ha = HAClima()
+        clima = Clima(ha)
+        await clima.prever("amanha", AGORA)
+        await clima.prever("amanha", AGORA)
+        leituras = [c for c in ha.chamadas if c[0] == "GET"]
+        self.assertEqual(leituras, [("GET", "states", {"entity_id": "weather.forecast_home"})])  # a 2ª não lê /states
+        ha.entidades = [{"entity_id": "weather.nova", "state": "sunny", "attributes": {}}]  # renomeada: acha de novo
+        self.assertEqual((await clima.prever("agora", AGORA))["local"], "weather.nova")
+        configurada = HAClima()
+        await Clima(configurada, "weather.forecast_home").prever("amanha", AGORA)
+        self.assertEqual([c[0] for c in configurada.chamadas], ["GET", "weather"])
+
     async def test_quando_invalido_vira_hoje(self) -> None:
         r = await Clima(HAClima()).prever("depois de amanhã", AGORA)
         self.assertEqual([d["dia"] for d in r["dias"]], ["hoje"])
@@ -143,11 +156,29 @@ class TestFerramentaTempo(Base):
         self.assertFalse(erro)
         self.assertEqual(len(json.loads(conteudo)["dias"]), 5)
 
-    async def test_sem_entidade_volta_erro_explicado(self) -> None:
+    async def test_sem_entidade_manda_instalar_o_met_no(self) -> None:
         self.ferr = Ferramentas(self.banco, ListaCompras(HAClima([])))
         conteudo, erro = await self.ferr.executar("tempo_previsao", {"quando": "agora"})
-        self.assertTrue(erro)
+        self.assertFalse(erro)  # resposta normal, para o modelo não virar "não tenho acesso"
         self.assertEqual(conteudo, SEM_ENTIDADE)
+        self.assertIn("Met.no", conteudo)
+        self.assertIn("Não diga apenas que não tem acesso", conteudo)
+
+    async def test_ha_fora_do_ar_vira_frase_para_tentar_de_novo(self) -> None:
+        class HAQuebrado(HAClima):
+            async def estados(self) -> list[dict[str, Any]]:
+                raise HAErro("GET /states: o Home Assistant não respondeu (HTTP 502)")
+        self.ferr = Ferramentas(self.banco, ListaCompras(HAQuebrado()))
+        conteudo, erro = await self.ferr.executar("tempo_previsao", {"quando": "agora"})
+        self.assertTrue(erro)
+        self.assertIn("tentar de novo", conteudo)
+        self.assertNotIn("502", conteudo)
+
+    async def test_entidade_configurada_que_nao_existe(self) -> None:
+        self.ferr = Ferramentas(self.banco, ListaCompras(self.ha), clima=Clima(self.ha, "weather.x"))
+        conteudo, erro = await self.ferr.executar("tempo_previsao", {"quando": "agora"})
+        self.assertTrue(erro)
+        self.assertIn("Entidade de clima", conteudo)
 
     async def test_no_laco_do_cerebro(self) -> None:
         cer, falso = await self.cerebro([

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1
+
+- **Previsão e lista de compras voltam sozinhas depois que o Home Assistant reinicia.** Na 1.3.0, logo depois de
+  reiniciar o HA, a previsão falhava com "HTTP 502 Bad Gateway" até reiniciar o add-on. Agora, em 502, 503 ou 504
+  ou com a conexão caída, o Walter tenta de novo (depois de 1, 2 e 4 s), numa conexão nova. Se o HA ainda não
+  responder, ele diz que não conseguiu ver a previsão agora e pede para tentar de novo, sem falar de erro técnico.
+- A previsão lê só a entidade de clima, em vez da lista inteira de entidades, depois da primeira vez.
+- Sem integração de clima na casa, o Walter explica que falta instalar o **Met.no** (grátis), em vez de dizer que
+  "não tem acesso".
+
 ## 1.3.0
 
 - **Previsão do tempo.** "Vai chover amanhã?", "como está o tempo?" e "previsão da semana" usam a entidade de clima

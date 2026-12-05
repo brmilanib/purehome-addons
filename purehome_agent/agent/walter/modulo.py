@@ -71,4 +71,5 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         await asyncio.Event().wait()
     finally:
         await runner.cleanup()
+        await ha.fechar()
         banco.fechar()
