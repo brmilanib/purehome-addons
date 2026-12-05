@@ -17,6 +17,12 @@ from .persona import PERSONAS
 log = logging.getLogger("purehome.walter")
 
 
+def _curto(valor: Any, n: int) -> str:
+    s = valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False, default=str)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n] + "…"
+
+
 def _obj(props: dict[str, Any], obrig: list[str]) -> dict[str, Any]:
     return {"type": "object", "properties": props, "required": obrig, "additionalProperties": False}
 
@@ -182,6 +188,11 @@ DEFINICOES: list[dict[str, Any]] = [
 NOMES = {d["name"] for d in DEFINICOES}
 
 
+# começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
+NAO_EXECUTOU = ("Precisa de confirmação", "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
+                "Só administradores", "Pelos satélites", "Nada no mapa", "Nada foi feito", "Não conheço",
+                "Para atualizar", "A sequência não terminou")
+
 SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
               "algo de todos.")
 
@@ -200,9 +211,11 @@ class Ferramentas:
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
         try:
-            return await self._executar(nome, args, quem if quem is not None else Quem()), False
+            r = await self._executar(nome, args, quem if quem is not None else Quem())
+            log.info("Ferramenta %s %s -> %s", nome, _curto(args, 400), _curto(r, 200))
+            return r, False
         except (HAErro, ValueError) as e:
-            log.warning("Ferramenta %s falhou: %s", nome, e)
+            log.warning("Ferramenta %s %s falhou: %s", nome, _curto(args, 400), e)
             return str(e), True
         except Exception as e:  # noqa: BLE001 - erro inesperado volta para o modelo, não derruba a conversa
             log.exception("Erro inesperado na ferramenta %s", nome)
@@ -328,11 +341,15 @@ class Ferramentas:
             return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
                     "sim, chame de novo com confirmado=true.")
         ex = Execucao(passos)
+        orientacao = await self.acoes.sem_quem_ligue(ex)
+        if orientacao:
+            return orientacao
         quem.ultima_sequencia = ex
         if await self.acoes.precisa_segundo_plano(ex):
             self.acoes.em_segundo_plano(ex)
-            return (f"Começou ({len(passos)} passos). Um aparelho estava desligado ou há esperas: o Walter liga, espera "
-                    "ele voltar e segue sozinho, em até 2 minutos. Avise a pessoa em uma frase que já está ligando.")
+            return (f"Começou ({len(passos)} passos), mas ainda NÃO terminou: um aparelho estava desligado e leva até "
+                    "2 minutos para voltar; o add-on segue sozinho e avisa no Home Assistant se falhar. Não diga "
+                    "'pronto' nem 'feito': diga em uma frase que já está ligando e que começa em instantes.")
         await self.acoes.executar(ex)
         if ex.erro:
             return (f"Fiz {ex.feitos} de {len(passos)} passos e parei: {ex.erro}. Diga o que ficou faltando, sem "

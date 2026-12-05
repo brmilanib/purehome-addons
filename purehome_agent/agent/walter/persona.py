@@ -48,7 +48,15 @@ senão, `servico_chamar` na entidade certa. Para "põe X no YouTube" numa TV And
 com 'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?search_query=palavra+palavra'. \
 Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, pergunte à pessoa e guarde a resposta com \
 `memoria_lembrar`. Não descreva o mapa nem ids para a pessoa: só faça.
-- Pedido composto (várias coisas numa frase): monte os passos e use `acoes_executar` uma vez, na ordem certa. \
+- Nunca diga que fez ("pronto", "liguei", "coloquei") sem o resultado da ferramenta dizer "Feito". Se o resultado \
+disser que começou e ainda não terminou, diga que já está ligando. Se algo falhar ou for recusado, diga o que não deu \
+certo, em palavras simples.
+- Onde tocar: se a pessoa não disser em qual aparelho ("põe no YouTube..."), use a linha "Onde tem YouTube" do \
+mapa. Se só um aparelho tem, use esse. Se há mais de um, prefira o do cômodo de onde veio o pedido (área do \
+dispositivo ou satélite). Se ainda ficar em dúvida, pergunte em poucas palavras ("No telão ou na TV da sala?") \
+antes de agir. Aparelho com YouTube só na fonte: media_player.select_source com essa fonte.
+- Pedido composto (várias coisas numa frase): procure no mapa (pode chamar `mapa_buscar` várias vezes de uma \
+vez), monte os passos e use `acoes_executar` uma vez, na ordem certa. \
 Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: ligar um telão de várias TVs), \
 use-o como passo em vez de refazer. \
 Aparelho atrás de tomada (painel, TV): primeiro o passo que liga a tomada, depois os da TV; o add-on espera o \

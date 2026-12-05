@@ -38,6 +38,7 @@ BLOQUEADOS = frozenset({"hassio", "shell_command", "python_script", "pyscript", 
                         "backup", "update", "homeassistant_restart"})
 SENSIVEIS_DOMINIOS = frozenset({"lock", "alarm_control_panel"})
 SENSIVEIS_CLASSES = frozenset({"garage", "gate", "door"})
+YOUTUBE = re.compile(r"youtube")
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
 
@@ -269,6 +270,20 @@ class MapaCasa:
         return {"atalhos": [a.como_dict() for n, a in ats if n > 0][:limite],
                 "entidades": [e.como_dict() for n, e in ents if n > 0][:limite]}
 
+    def onde_tem_youtube(self) -> list[str]:
+        """Aparelhos que abrem o YouTube: por botão de painel (adb/serviço com 'youtube') ou pela lista de fontes."""
+        m, achados = self.mapa, {}
+        for a in m.atalhos.values():
+            if YOUTUBE.search(normalizar(f"{a.nome} {json.dumps(a.dados, ensure_ascii=False)}")):
+                for e in a.entidades:
+                    if e.startswith("media_player.") and e in m.entidades:
+                        achados.setdefault(e, "botão do painel")
+        for e in m.entidades.values():
+            if e.extra.get("youtube_na_fonte"):
+                achados.setdefault(e.entity_id, "fonte " + str(e.extra["youtube_na_fonte"]))
+        return [f"{m.entidades[e].nome} ({m.entidades[e].area or 'sem cômodo'}; {e}; {via})"
+                for e, via in sorted(achados.items())]
+
     def resumo(self) -> str:
         """Resumo compacto para o contexto: por cômodo, aparelhos controláveis e botões dos painéis."""
         m = self.mapa
@@ -290,6 +305,9 @@ class MapaCasa:
             if botoes.get(area):
                 partes.append("botões do painel: " + ", ".join(sorted(set(botoes[area]))))
             linhas.append(f"- {area}: " + " | ".join(partes))
+        youtube = self.onde_tem_youtube()
+        if youtube:
+            linhas.insert(1, "- Onde tem YouTube: " + "; ".join(youtube))
         texto = "\n".join(linhas)
         return texto if len(texto) <= MAX_RESUMO else texto[:MAX_RESUMO].rsplit("\n", 1)[0] + "\n- (mais itens: use mapa_buscar)"
 
@@ -340,8 +358,15 @@ def _extra(eid: str, at: dict[str, Any]) -> dict[str, Any]:
     dom = eid.split(".")[0]
     if dom in ("input_number", "number"):
         return {k: at[k] for k in ("min", "max", "step", "unit_of_measurement") if at.get(k) is not None}
-    if dom == "media_player" and at.get("volume_level") is not None:
-        return {"volume_level": at["volume_level"]}
+    if dom == "media_player":
+        extra: dict[str, Any] = {}
+        if at.get("volume_level") is not None:
+            extra["volume_level"] = at["volume_level"]
+        fontes = [str(s) for s in at.get("source_list") or [] if isinstance(s, str)]
+        apps = [s for s in fontes if YOUTUBE.search(normalizar(s))]
+        if apps:
+            extra["youtube_na_fonte"] = apps[0]  # dá para abrir com media_player.select_source
+        return extra
     return {}
 
 

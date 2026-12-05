@@ -323,7 +323,7 @@ class TestCerebro(Base):
             await cer.continuar("nada", [])
 
     async def test_historico_entre_frases(self) -> None:
-        cer, falso = await self.cerebro([msg([texto("Qual cômodo?")]), msg([texto("Pronto.")])])
+        cer, falso = await self.cerebro([msg([texto("Qual cômodo?")]), msg([texto("Certo.")])])
         await cer.conversar("c1", "liga a luz", [])
         await cer.conversar("c1", "do escritório", [])
         self.assertEqual([m["role"] for m in falso.pedidos[1]["messages"]], ["user", "assistant", "user"])
@@ -393,7 +393,7 @@ class TestCerebro(Base):
         self.assertEqual(str(ctx.exception), "Não peguei essa, pode repetir?")
 
     async def test_so_a_palavra_de_ativacao_e_ignorada(self) -> None:
-        cer, falso = await self.cerebro([msg([texto("Pronto, liguei.")])])
+        cer, falso = await self.cerebro([msg([texto("Certo.")])])
         for frase in ("Ei, Jarvis.", "hey jarvis", "Jarvis!", "Ô Walter"):
             r = await cer.conversar("c1", frase, [])
             self.assertEqual(r, Resposta("Pois não?", True))
@@ -558,7 +558,7 @@ class TestConhecerACasa(Base):
             msg([uso("k1", "conhecer_salvar", {"confirmado": False, "nome": "", "como_chamar": "", "itens": []})],
                 "tool_use"),
             msg([texto("Tudo bem, fica para outra hora.")]),
-            msg([texto("Pronto.")]),
+            msg([texto("Certo.")]),
         ])
         await cer.conversar("c1", "agora não", [])
         self.assertIn("não guardei nada", falso.pedidos[1]["messages"][-1]["content"][0]["content"])
