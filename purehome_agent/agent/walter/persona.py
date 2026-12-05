@@ -57,7 +57,8 @@ mapa. Se só um aparelho tem botão de YouTube no painel (preferido), vá direto
 entram quando a pessoa cita a TV ou o cômodo dela. Com mais de um preferido, use o do cômodo de onde veio o pedido; \
 se ainda ficar em dúvida, pergunte em poucas palavras usando os nomes que o cliente usa (nome da vista do painel ou \
 apelido, ex.: "No telão ou na TV da sala?"), nunca o nome técnico da integração. Aparelho só com a fonte: \
-media_player.select_source com essa fonte.
+media_player.select_source com essa fonte. Se o preferido é um botão ou script que liga o aparelho e abre o YouTube (ex.: \
+telão numa tomada), use esse mesmo com o aparelho indisponível; ele cuida de ligar.
 - Pedido composto (várias coisas numa frase): procure no mapa (pode chamar `mapa_buscar` várias vezes de uma \
 vez), monte os passos e use `acoes_executar` uma vez, na ordem certa. \
 Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: ligar um telão de várias TVs), \
@@ -70,7 +71,9 @@ https://www.youtube.com/watch?v=ID'; senão, abra a busca (results?search_query=
 keyevent KEYCODE_DPAD_CENTER'. Volume médio: o meio da faixa da entidade de volume (veja min/max no mapa; ex.: 50 \
 de 0 a 100) com input_number.set_value, ou volume_level 0.5 no media_player. "Deixa só os LEDs": use `luzes_comodo` (cômodo do pedido ou do aparelho do \
 pedido); desligue só as outras luzes que estão acesas e ligue os LEDs que estão apagados. Nunca desligue um LED \
-nem apague tudo para religar depois; não use scripts de "desligar luzes" para isso. Depois de um \
+nem apague tudo para religar depois; não use scripts de "desligar luzes" para isso. Considere também \
+leds_sem_comodo_no_ha (podem ser do cômodo) e não mexa em outros_interruptores sem ter certeza. Só fale do estado das \
+luzes que veio de luzes_comodo; nunca diga que "só tal luz está ligada" sem ter lido. Depois de um \
 pedido composto que deu certo, pergunte "Quer que eu grave isso como uma cena? Qual nome?"; com o sim e o nome, use \
 `cena_gravar` com confirmado=true. Se o resultado disser que segue em segundo plano, avise em uma frase que já está \
 ligando.

@@ -39,6 +39,9 @@ BLOQUEADOS = frozenset({"hassio", "shell_command", "python_script", "pyscript", 
 SENSIVEIS_DOMINIOS = frozenset({"lock", "alarm_control_panel"})
 SENSIVEIS_CLASSES = frozenset({"garage", "gate", "door"})
 YOUTUBE = re.compile(r"youtube")
+INTERRUPTOR = re.compile(r"interruptor|\b\d ?x ?\d\b|keypad|parede|luz|luzes|lampada|lustre|spot|arandela|pendente")
+CHAVES_ENTIDADE = ("entity", "entities", "entity_id")
+ENTIDADE_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
 
@@ -88,6 +91,8 @@ class Entidade:
     exposta: bool
     classe: str = ""
     extra: dict[str, Any] = field(default_factory=dict)  # faixa de input_number/number, volume do media_player
+    vistas: list[str] = field(default_factory=list)       # vistas dos painéis onde aparece (ajuda quando não tem cômodo)
+    comodo_pelo_painel: bool = False                       # cômodo deduzido da vista do painel, não do HA
 
     @property
     def led(self) -> bool:
@@ -101,6 +106,10 @@ class Entidade:
             d["apelidos"] = self.apelidos
         if self.led:
             d["led"] = True
+        if self.comodo_pelo_painel:
+            d["comodo_pelo_painel"] = True
+        elif not self.area and self.vistas:
+            d["no_painel"] = self.vistas[:3]
         d.update(self.extra)
         return {k: v for k, v in d.items() if v is not None}
 
@@ -156,6 +165,48 @@ def extrair_atalhos(painel: str, config: dict[str, Any]) -> list[Atalho]:
     for a in achados:
         vistos.setdefault(a.id, a)
     return list(vistos.values())
+
+
+def vistas_das_entidades(config: dict[str, Any]) -> dict[str, list[str]]:
+    """Em qual vista de cada painel cada entidade aparece (cards, linhas de entities, elementos)."""
+    achadas: dict[str, list[str]] = {}
+
+    def coletar(v: Any, vista: str) -> None:
+        if isinstance(v, str) and ENTIDADE_ID.match(v):
+            lista = achadas.setdefault(v, [])
+            if vista not in lista:
+                lista.append(vista)
+        elif isinstance(v, list):
+            for x in v:
+                coletar(x, vista)
+        elif isinstance(v, dict):
+            andar(v, vista)
+
+    def andar(no: Any, vista: str) -> None:
+        if isinstance(no, list):
+            for x in no:
+                andar(x, vista)
+        elif isinstance(no, dict):
+            for k, v in no.items():
+                if k in CHAVES_ENTIDADE:
+                    coletar(v, vista)
+                elif isinstance(v, (dict, list)):
+                    andar(v, vista)
+
+    for vista in config.get("views") or []:
+        if isinstance(vista, dict):
+            andar(vista, _texto_ok(vista.get("title")) or str(vista.get("path") or "vista"))
+    return achadas
+
+
+def _area_da_vista(vistas: list[str], areas: list[str]) -> str:
+    for v in vistas:
+        nv = normalizar(v)
+        for a in areas:
+            na = normalizar(a)
+            if na and (na == nv or re.search(rf"\b{re.escape(na)}\b", nv) or re.search(rf"\b{re.escape(nv)}\b", na)):
+                return a
+    return ""
 
 
 def _atalho(painel: str, caminho: list[str], card: dict[str, Any], acao: dict[str, Any], entidade: str,
@@ -282,22 +333,33 @@ class MapaCasa:
             (a for a in self.mapa.areas if alvo and (alvo in normalizar(a) or normalizar(a) in alvo)), None)
         if alvo and area is None:
             return {"erro": f"Não achei o cômodo '{comodo}'. Cômodos: {', '.join(self.mapa.areas)}."}
-        leds, outras, leds_fora = [], [], []
+        leds, outras, incertos, leds_fora, leds_sem = [], [], [], [], []
         for e in self.mapa.entidades.values():
             if not e.entity_id.startswith(("light.", "switch.")):
                 continue
             item = {"entity_id": e.entity_id, "nome": e.nome, "estado": e.estado, "comodo": e.area or None}
+            if e.aparelho and e.aparelho != e.nome:
+                item["aparelho"] = e.aparelho
+            if e.comodo_pelo_painel:
+                item["comodo_pelo_painel"] = True
             if area is not None and e.area != area:
                 if e.led:
-                    leds_fora.append(item)
+                    (leds_sem if not e.area else leds_fora).append(item)
                 continue
+            texto = normalizar(f"{e.nome} {e.entity_id} {e.aparelho}")
             if e.led:
                 leds.append(item)
-            elif e.entity_id.startswith("light."):
+            elif e.entity_id.startswith("light.") or INTERRUPTOR.search(texto):
                 outras.append(item)
+            elif not re.search(r"tomada|socket|plug|outlet", texto):
+                incertos.append(item)
         r: dict[str, Any] = {"comodo": area or "casa toda", "leds": leds, "outras_luzes": outras}
+        if incertos:
+            r["outros_interruptores"] = incertos  # podem ser luz ou aparelho: não mexa sem ter certeza
         if leds_fora:
             r["leds_em_outros_comodos"] = leds_fora
+        if leds_sem:
+            r["leds_sem_comodo_no_ha"] = leds_sem
         return r
 
     def onde_tem_youtube(self) -> list[str]:
@@ -305,11 +367,21 @@ class MapaCasa:
         m = self.mapa
         botao: dict[str, str] = {}
         fonte: dict[str, str] = {}
+        outros: dict[str, str] = {}  # botão de YouTube que chama script/cena (ex.: liga o telão e abre o YouTube)
         for a in m.atalhos.values():
             if YOUTUBE.search(normalizar(f"{a.nome} {json.dumps(a.dados, ensure_ascii=False)}")):
-                for e in a.entidades:
-                    if e.startswith("media_player.") and e in m.entidades:
-                        botao.setdefault(e, a.onde)
+                tvs = [e for e in a.entidades if e.startswith("media_player.") and e in m.entidades]
+                for e in tvs:
+                    botao.setdefault(e, a.onde)
+                if not tvs:
+                    alvo = ", ".join(a.entidades) or f"{a.dominio}.{a.servico}"
+                    outros.setdefault(alvo, f"botão '{a.nome}' no painel '{a.onde}'{' — ' + a.area if a.area else ''}; "
+                                            f"atalho {a.id}; chama {a.dominio}.{a.servico} {alvo} (preferido)")
+        for e in m.entidades.values():
+            if e.entity_id.startswith("script.") and YOUTUBE.search(normalizar(f"{e.entity_id} {e.nome}")) \
+                    and e.entity_id not in outros:
+                outros[e.entity_id] = (f"script '{e.nome}'{' — ' + e.area if e.area else ''}; {e.entity_id} "
+                                       "(preferido; liga o que for preciso e abre o YouTube)")
         for e in m.entidades.values():
             if e.extra.get("youtube_na_fonte") and e.entity_id not in botao:
                 fonte[e.entity_id] = str(e.extra["youtube_na_fonte"])
@@ -320,6 +392,7 @@ class MapaCasa:
             return x.nome + (f" (também: {', '.join(dict.fromkeys(outros))})" if outros else "")
         linhas = [f"{nome(e)} — {m.entidades[e].area or 'sem cômodo'}; {e}; botão de YouTube no painel "
                   f"'{onde}' (preferido)" for e, onde in sorted(botao.items())]
+        linhas += [txt for _, txt in sorted(outros.items())]
         linhas += [f"{nome(e)} — {m.entidades[e].area or 'sem cômodo'}; {e}; só pela fonte {f}"
                    for e, f in sorted(fonte.items())]
         return linhas
@@ -450,8 +523,17 @@ def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registr
             m.entidades[eid] = Entidade(eid, str(at.get("friendly_name") or eid), "", "", [], str(e.get("state", "")),
                                         bool((expostas.get(eid) or {}).get("conversation")),
                                         str(at.get("device_class") or ""), _extra(eid, at))
+    for _painel, cfg in configs:
+        for eid, vistas in vistas_das_entidades(cfg).items():
+            if eid in m.entidades:
+                m.entidades[eid].vistas += [v for v in vistas if v not in m.entidades[eid].vistas]
+    for e in m.entidades.values():  # sem cômodo no HA: usa o da vista do painel, se a vista tiver nome de cômodo
+        if not e.area and e.vistas:
+            e.area = _area_da_vista(e.vistas, m.areas)
+            e.comodo_pelo_painel = bool(e.area)
     for painel, cfg in configs:
         for a in extrair_atalhos(painel, cfg):
-            a.area = next((m.entidades[x].area for x in a.entidades if x in m.entidades and m.entidades[x].area), "")
+            a.area = next((m.entidades[x].area for x in a.entidades if x in m.entidades and m.entidades[x].area),
+                          "") or _area_da_vista(a.onde.split(" › ")[1:], m.areas)
             m.atalhos[a.id] = a
     return m
