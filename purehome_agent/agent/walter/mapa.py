@@ -42,6 +42,10 @@ YOUTUBE = re.compile(r"youtube")
 INTERRUPTOR = re.compile(r"interruptor|\b\d ?x ?\d\b|keypad|parede|luz|luzes|lampada|lustre|spot|arandela|pendente")
 CHAVES_ENTIDADE = ("entity", "entities", "entity_id")
 ENTIDADE_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+TECLA_OK = re.compile(r"^(input keyevent )?(KEYCODE_)?(DPAD_CENTER|CENTER|ENTER|SELECT|23|66)$|^center$|^select$",
+                      re.IGNORECASE)
+TECLA_PLAY = re.compile(r"^(input keyevent )?(KEYCODE_)?(MEDIA_)?(PLAY_PAUSE|PLAYPAUSE|85)$|^media_play_pause$|^play_pause$",
+                        re.IGNORECASE)
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
 
@@ -468,6 +472,36 @@ class MapaCasa:
         if "fire" in normalizar(f"{entity_id} {info.nome if info else ''} {info.aparelho if info else ''}"):
             return PACOTE_YOUTUBE_FIRETV
         return ""
+
+    def botao_controle(self, tv: str, tecla: str) -> Atalho | None:
+        """Botão do controle remoto do painel para essa TV: tecla 'ok' (centro/confirmar) ou 'play' (play/pause).
+        Procura pelo comando (adb ou remote) e pelo nome; prefere o botão que mira a própria TV, depois o da mesma
+        vista do painel do botão de YouTube dela, depois o do mesmo cômodo."""
+        m = self.mapa
+        info = m.entidades.get(tv)
+        area = info.area if info else ""
+        raizes = {" › ".join(a.onde.split(" › ")[:2]) for a in m.atalhos.values()
+                  if tv in a.entidades and YOUTUBE.search(normalizar(f"{a.nome} {json.dumps(a.dados)}"))}
+        melhor, nota_melhor = None, 0
+        for a in m.atalhos.values():
+            if a.dominio not in ("androidtv", "remote", "media_player", "button", "script"):
+                continue
+            cmd = a.dados.get("command")
+            cmd = " ".join(cmd) if isinstance(cmd, list) else str(cmd or "")
+            if a.dominio == "media_player":
+                cmd = a.servico
+            nome = normalizar(a.nome)
+            if tecla == "ok":
+                bate = bool(TECLA_OK.search(cmd)) or nome in ("ok", "●", "confirmar", "selecionar", "enter", "center")
+            else:
+                bate = bool(TECLA_PLAY.search(cmd)) or bool(re.fullmatch(r"play ?/? ?pause|play|pausar|play pause", nome))
+            if not bate:
+                continue
+            nota = (3 if tv in a.entidades else 0) + (2 if " › ".join(a.onde.split(" › ")[:2]) in raizes else 0) \
+                + (1 if area and a.area == area else 0)
+            if nota > nota_melhor:
+                melhor, nota_melhor = a, nota
+        return melhor
 
     def tv_do_youtube(self, perto_de: list[str]) -> str:
         """TV que abre o YouTube perto destas entidades (ex.: o script do telão): mesmo cômodo ou mesma vista do painel;

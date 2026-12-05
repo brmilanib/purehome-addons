@@ -76,6 +76,8 @@ class HACasa(HAFalso):
         self.midia: int | None = None    # 3 = tocando, 2 = pausado
         self.comeca_pausado = False
         self.esconde_texto = False
+        self.aviso_controle = False    # Fire TV sem controle pareado: aviso que sai com OK
+        self.teclas: list[str] = []
         self._tv()["state"] = "idle" if tv_disponivel else "unavailable"
 
     def _tv(self) -> dict[str, Any]:
@@ -98,7 +100,14 @@ class HACasa(HAFalso):
         """Como uma Fire TV: link sem app = "Abrir com"; YouTube a frio = "Quem está assistindo?" (OK escolhe o
         perfil, mas o vídeo do link se perde); dumpsys/uiautomator respondem em adb_response."""
         at = self._tv().setdefault("attributes", {})
-        if cmd.startswith("am start"):
+        ok = cmd in ("input keyevent KEYCODE_DPAD_CENTER", "CENTER")
+        play = cmd in ("input keyevent KEYCODE_MEDIA_PLAY_PAUSE", "PLAY_PAUSE", "input keyevent KEYCODE_MEDIA_PLAY")
+        self.teclas += ["ok"] if ok else ["play"] if play else []
+        if cmd.startswith("am start") and self.aviso_controle:
+            self.tela, self.foco = "aviso", "com.amazon.tv.oobe/.RemoteDetectionActivity"
+        elif ok and self.tela == "aviso":
+            self.tela, self.foco, self.aviso_controle = "launcher", "com.amazon.tv.launcher/.ui.HomeActivity", False
+        elif cmd.startswith("am start"):
             if not cmd.split()[-1].startswith("com.exemplo.youtube"):
                 self.tela, self.foco = "launcher", "android/com.android.internal.app.ResolverActivity"
             elif self.frio:
@@ -106,9 +115,9 @@ class HACasa(HAFalso):
             else:
                 self.tela, self.foco = "video", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
                 self.midia = 2 if self.comeca_pausado else 3
-        elif cmd == "input keyevent KEYCODE_DPAD_CENTER" and self.tela == "perfil":
+        elif ok and self.tela == "perfil":
             self.tela, self.frio = "inicio", False
-        elif cmd in ("input keyevent KEYCODE_MEDIA_PLAY", "input keyevent KEYCODE_DPAD_CENTER") and self.midia == 2:
+        elif (ok or play) and self.midia == 2:
             self.midia = 3
         if not self.responde_foco:
             return
@@ -122,7 +131,8 @@ class HACasa(HAFalso):
         elif cmd.startswith("uiautomator") and self.esconde_texto:
             at["adb_response"] = "UI hierchary dumped to: /dev/tty"
         elif cmd.startswith("uiautomator"):
-            texto = {"perfil": "Quem está assistindo?", "inicio": "Início"}.get(self.tela, "")
+            texto = {"perfil": "Quem está assistindo?", "inicio": "Início",
+                     "aviso": "Não foi possível detectar o seu controle remoto"}.get(self.tela, "")
             at["adb_response"] = f'<node text="{texto}" /><node text="Assistir como visitante" />' if \
                 self.tela == "perfil" else f'<node text="{texto}" />'
 
@@ -393,7 +403,43 @@ class TestAcoes(Base):
         await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
         await self.esperar_fundo()
         self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
-        self.assertIn("input keyevent KEYCODE_MEDIA_PLAY", [c[2]["command"] for c in ha.chamadas if c[0] == "androidtv"])
+        self.assertEqual(ha.teclas, ["play"])
+
+    async def test_aviso_de_controle_e_perfil_com_botoes_do_painel(self) -> None:
+        # a frio: aviso "controle remoto" e depois "Quem está assistindo?", os dois saem com o botão OK do painel
+        ha = HACasa()
+        ha.aviso_controle = True
+        self.montar(ha)
+        await self.mapa.atualizar()
+        from agent.walter.mapa import Atalho
+        for aid, nome, cmd in (("aok", "●", "CENTER"), ("aplay", "play/pause", "PLAY_PAUSE"),
+                               ("acima", "cima", "UP")):
+            self.mapa.mapa.atalhos[aid] = Atalho(aid, nome, "androidtv", "adb_command",
+                                                 {"command": cmd, "entity_id": TV}, "Casa › Escritório › TV", [TV])
+        self.mapa.atualizar = lambda forcar=False: asyncio.sleep(0, self.mapa.mapa)  # mantém os botões de teste
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        adb = [c[2]["command"] for c in ha.chamadas if c[0] == "androidtv"]
+        self.assertEqual(adb.count("CENTER"), 2, adb)  # aviso + perfil, pelo botão ● do painel
+        self.assertNotIn("input keyevent KEYCODE_DPAD_CENTER", adb)
+        self.assertEqual(adb.count(VIDEO + " com.exemplo.youtube.tv"), 3)
+
+    def test_botao_do_controle_no_mapa(self) -> None:
+        from agent.walter.mapa import Atalho, Mapa, MapaCasa as MC
+        m = MC(None, None)
+        m.mapa = Mapa(areas=["Sala"])
+        m.mapa.atalhos = {
+            "x1": Atalho("x1", "OK", "remote", "send_command", {"command": "DPAD_CENTER", "entity_id": "remote.r"},
+                         "Casa › Sala › Telas", ["remote.r"], "Sala"),
+            "x2": Atalho("x2", "●", "androidtv", "adb_command", {"command": "CENTER", "entity_id": TV},
+                         "Casa › Sala › Telas", [TV], "Sala"),
+            "x3": Atalho("x3", "Play", "media_player", "media_play_pause", {"entity_id": TV}, "Casa › Sala", [TV]),
+        }
+        self.assertEqual(m.botao_controle(TV, "ok").id, "x2")  # o que mira a própria TV
+        self.assertEqual(m.botao_controle(TV, "play").id, "x3")
+        self.assertIsNone(m.botao_controle("media_player.outra", "play"))
 
     def test_sessao_de_midia(self) -> None:
         dump = ("  Sessions Stack - have 2 sessions:\n    package=com.amazon.tv.launcher\n"

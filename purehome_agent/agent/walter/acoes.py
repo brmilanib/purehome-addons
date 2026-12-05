@@ -41,6 +41,10 @@ COMANDO_TELA = "uiautomator dump /dev/tty"
 TENTATIVAS_TOCAR = 4
 ESPERA_PERFIL_S = 3.0
 # tela de escolher a conta do YouTube (aparece quando o app abre a frio)
+# outros diálogos que aparecem logo depois de ligar a TV e saem com OK (ex.: Fire TV sem controle pareado)
+AVISO_OK = re.compile(r"detectar o seu controle|detectar seu controle|controle remoto nao|couldn.?t detect your remote|"
+                      r"remote not detected|pressione ok|press ok")
+FOCO_DIALOGO = re.compile(r"dialog|alert|remote|bluetooth|pairing|oobe", re.IGNORECASE)
 SELETOR_PERFIL = re.compile(r"quem esta assistindo|assistir como visitante|who.?s watching|watch as guest|"
                             r"escolha uma conta|choose an account")     # esperas somadas acima disto também vão para segundo plano
 ROTULO = "Walter"
@@ -161,6 +165,16 @@ class Acoes:
         tv = self.mapa.tv_do_youtube(p.entidades)
         return (tv, self.mapa.pacote_youtube(tv) or "youtube") if tv else None
 
+    async def _tecla(self, tv: str, tecla: str, reserva: str) -> None:
+        """Aperta OK ou play/pause pelo botão do controle do painel (o mesmo que o cliente usa); sem botão no painel,
+        manda a tecla direto pelo adb."""
+        botao = self.mapa.botao_controle(tv, tecla)
+        if botao is not None:
+            log.info("Walter: apertando o botão '%s' do painel (%s.%s).", botao.nome, botao.dominio, botao.servico)
+            await self.ha.servico(botao.dominio, botao.servico, dict(botao.dados))
+        else:
+            await self.ha.servico("androidtv", "adb_command", {"entity_id": tv, "command": reserva})
+
     async def _adb(self, tv: str, comando: str) -> str:
         """Manda um comando adb e devolve a resposta (atributo adb_response da entidade); '' se não respondeu."""
         await self.ha.servico("androidtv", "adb_command", {"entity_id": tv, "command": comando})
@@ -188,6 +202,7 @@ class Acoes:
             return False, "a TV não ligou (a integração continua indisponível no Home Assistant)"
         frio = frio or bool(voltou)  # acabou de ligar: o YouTube abre pedindo o perfil
         apertou_play = passou_perfil = False
+        reabriu = 0
         for tentativa in range(TENTATIVAS_TOCAR):
             await asyncio.sleep(CONFERIR_APP_S)
             try:
@@ -204,15 +219,29 @@ class Acoes:
                 if SELETOR_PERFIL.search(tela) or (frio and no_youtube and not titulo and not passou_perfil):
                     passou_perfil = True
                     log.info("Walter: YouTube pediu o perfil em %s; escolhendo o primeiro e abrindo de novo.", tv)
-                    await self._adb(tv, "input keyevent KEYCODE_DPAD_CENTER")
+                    await self._tecla(tv, "ok", "input keyevent KEYCODE_DPAD_CENTER")
                     await asyncio.sleep(ESPERA_PERFIL_S)
                     await self.ha.servico(passo.dominio, passo.servico, passo.dados)
                     continue
                 if not foco and not tela:
                     return None, "a TV não respondeu o que está na tela; não deu para conferir se está tocando"
+                if foco and not no_youtube and tentativa < TENTATIVAS_TOCAR - 1:
+                    # outra tela na frente: diálogo conhecido sai com OK; tela desconhecida só reabre o vídeo
+                    # (OK na tela inicial abriria outro app)
+                    if AVISO_OK.search(tela) or FOCO_DIALOGO.search(foco.split("/")[-1]):
+                        log.info("Walter: aviso na tela de %s; apertando OK e abrindo de novo.", tv)
+                        await self._tecla(tv, "ok", "input keyevent KEYCODE_DPAD_CENTER")
+                        await asyncio.sleep(ESPERA_PERFIL_S)
+                    elif reabriu >= 2:
+                        return False, f"outra tela ficou na frente do YouTube ({foco.strip()[-60:]})"
+                    reabriu += 1
+                    await self.ha.servico(passo.dominio, passo.servico, passo.dados)
+                    continue
                 if no_youtube and tentativa < TENTATIVAS_TOCAR - 1:
-                    await self._adb(tv, "input keyevent " + ("KEYCODE_DPAD_CENTER" if apertou_play else
-                                                              "KEYCODE_MEDIA_PLAY"))
+                    if apertou_play:
+                        await self._tecla(tv, "ok", "input keyevent KEYCODE_DPAD_CENTER")
+                    else:
+                        await self._tecla(tv, "play", "input keyevent KEYCODE_MEDIA_PLAY_PAUSE")
                     apertou_play = True
             except HAErro as e:
                 return None, f"não consegui conferir a TV ({e})"

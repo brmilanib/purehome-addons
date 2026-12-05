@@ -9,6 +9,12 @@
   e o título aparece no resultado.
 - O seletor é reconhecido pelo texto da tela. Como o YouTube da Fire TV pode esconder esse texto, também conta como
   seletor a TV recém-ligada, no YouTube e sem vídeo na sessão de mídia.
+- **Aviso "Não foi possível detectar o seu controle remoto"** (Fire TV sem controle pareado, logo depois de ligar):
+  também sai com OK. Enquanto o app pedido não estiver na frente, o Walter reconhece os diálogos conhecidos, aperta OK,
+  espera e reabre o vídeo. Numa tela desconhecida, só reabre o vídeo, porque um OK na tela inicial abriria outro app.
+- **Usa os botões do controle do painel.** OK e play/pause são apertados pelos botões do controle remoto do painel
+  daquela TV (ex.: ● e play/pause do card da TV), achados no mapa pelo comando ou pelo nome. Sem botão no painel, manda a
+  tecla direto.
 - Vale também quando o YouTube é aberto por um botão ou script (ex.: o script que liga o telão e abre o YouTube): o
   Walter acha a TV do mesmo cômodo ou da mesma vista do painel e confere nela.
 - Antes de conferir, ele espera a TV voltar e recarrega a integração Android TV, agora até 8 vezes.
