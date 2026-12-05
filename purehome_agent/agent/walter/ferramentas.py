@@ -1,4 +1,5 @@
-"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato e lista de compras."""
+"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato, lista de compras e
+previsão do tempo."""
 from __future__ import annotations
 
 import json
@@ -6,6 +7,7 @@ import logging
 from typing import Any
 
 from .banco import CATEGORIAS, Banco
+from .clima import QUANDO, Clima
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .persona import PERSONAS
@@ -105,6 +107,15 @@ DEFINICOES: list[dict[str, Any]] = [
         "input_schema": _obj({}, []),
         "strict": True,
     },
+    {
+        "name": "tempo_previsao",
+        "description": "Clima e previsão do tempo da casa, pela integração de clima do Home Assistant. Use para "
+                       "'vai chover?', 'como está o tempo?', 'qual a temperatura lá fora?', 'previsão para amanhã'. "
+                       "agora = condição atual e próximas horas; hoje = resto do dia; amanha = amanhã; proximos_dias = "
+                       "até 5 dias. Prefira esta ferramenta à busca na web para o tempo da casa.",
+        "input_schema": _obj({"quando": {"type": "string", "enum": list(QUANDO)}}, ["quando"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
@@ -115,10 +126,11 @@ SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar)
 
 
 class Ferramentas:
-    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter") -> None:
+    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None) -> None:
         self.banco = banco
         self.compras = compras
         self.persona = persona
+        self.clima = clima or Clima(compras.ha)
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -186,6 +198,8 @@ class Ferramentas:
         if nome == "compras_ler":
             itens = await self.compras.ler()
             return json.dumps({"itens": itens}, ensure_ascii=False) if itens else "A lista de compras está vazia."
+        if nome == "tempo_previsao":
+            return json.dumps(await self.clima.prever(str(a.get("quando", "hoje"))), ensure_ascii=False)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:

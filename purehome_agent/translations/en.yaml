@@ -29,3 +29,12 @@ configuration:
   instrucoes_extras:
     name: House instructions (optional)
     description: Extra rules for Walter in this house.
+  pesquisa_web:
+    name: Web search
+    description: Lets Walter search the web (news, results, opening hours). Each search costs US$ 0.01 and counts toward this home's usage.
+  limite_buscas_dia:
+    name: Daily search limit
+    description: Maximum web searches per day in this home (default 50).
+  entidade_clima:
+    name: Weather entity (optional)
+    description: Weather entity used for forecasts (e.g. weather.forecast_home). Leave blank to use the home's.

@@ -12,6 +12,7 @@ from aiohttp import web
 from ..config import data_dir
 from .banco import Banco
 from .cerebro import Cerebro
+from .clima import Clima
 from .config import PORTA, OpcoesWalter, carregar, token_local
 from .ferramentas import Ferramentas
 from .ha import HACoreREST, HAErro, ListaCompras
@@ -42,8 +43,9 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     ha = HACoreREST(session)
     cerebro = Cerebro(
         anthropic.AsyncAnthropic(api_key=opts.anthropic_api_key, timeout=20.0, max_retries=1),
-        banco, Ferramentas(banco, ListaCompras(ha, opts.lista_compras)),
+        banco, Ferramentas(banco, ListaCompras(ha, opts.lista_compras), clima=Clima(ha, opts.entidade_clima)),
         persona=opts.persona, modelo=opts.modelo, esforco=opts.esforco, instrucoes_extras=opts.instrucoes_extras,
+        pesquisa_web=opts.pesquisa_web, limite_buscas_dia=opts.limite_buscas_dia,
     )
     token = token_local()
     url = f"http://{socket.gethostname()}:{PORTA}"
@@ -51,7 +53,8 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     runner = web.AppRunner(criar_app(cerebro, token), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORTA).start()
-    log.info("Walter ouvindo em %s (persona %s, modelo %s).", url, opts.persona, opts.modelo)
+    log.info("Walter ouvindo em %s (persona %s, modelo %s, pesquisa na web %s).", url, opts.persona, opts.modelo,
+             f"ligada, até {opts.limite_buscas_dia} por dia" if opts.pesquisa_web else "desligada")
 
     estado = instalar(url, token)
     if estado in ("nova", "atualizada"):

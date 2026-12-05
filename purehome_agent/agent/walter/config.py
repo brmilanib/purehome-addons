@@ -10,6 +10,7 @@ from ..config import data_dir
 
 MODELO_PADRAO = "claude-haiku-5-5"
 PORTA = 8099
+LIMITE_BUSCAS_PADRAO = 50
 
 
 @dataclass
@@ -21,6 +22,9 @@ class OpcoesWalter:
     esforco: str = "low"
     lista_compras: str = ""
     instrucoes_extras: str = ""
+    pesquisa_web: bool = True
+    limite_buscas_dia: int = LIMITE_BUSCAS_PADRAO
+    entidade_clima: str = ""
 
 
 def carregar(caminho: Path | None = None) -> OpcoesWalter:
@@ -33,6 +37,10 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
     if persona == "aluna":  # nome antigo (1.1.0)
         persona = "luna"
     esforco = str(raw.get("esforco") or "low").strip().lower()
+    try:
+        limite = max(0, int(raw.get("limite_buscas_dia", LIMITE_BUSCAS_PADRAO)))
+    except (TypeError, ValueError):
+        limite = LIMITE_BUSCAS_PADRAO
     return OpcoesWalter(
         ativo=bool(raw.get("walter_ativo")),
         persona=persona if persona in ("walter", "luna") else "walter",
@@ -41,6 +49,9 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         esforco=esforco if esforco in ("low", "medium", "high") else "low",
         lista_compras=str(raw.get("lista_compras") or "").strip(),
         instrucoes_extras=str(raw.get("instrucoes_extras") or "").strip(),
+        pesquisa_web=bool(raw.get("pesquisa_web", True)),  # instalações da 1.2.0 não têm a chave: vale o padrão
+        limite_buscas_dia=limite,
+        entidade_clima=str(raw.get("entidade_clima") or "").strip(),
     )
 
 

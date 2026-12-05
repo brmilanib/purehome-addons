@@ -53,8 +53,8 @@ Para trocar o equipamento de instalação: no portal, **Revogar agente**, e repi
 ## Walter (agente de voz)
 
 O Walter é um agente de conversa para o assistente de voz do Home Assistant. O cérebro é o Claude (Anthropic) e roda
-neste add-on. Ele controla a casa com as mesmas ferramentas do Assist, lembra do que o cliente conta (memória local) e
-cuida da lista de compras.
+neste add-on. Ele controla a casa com as mesmas ferramentas do Assist, lembra do que o cliente conta (memória local),
+cuida da lista de compras, fala a previsão do tempo e pesquisa na internet.
 
 ### Ligar
 
@@ -79,11 +79,24 @@ cuida da lista de compras.
 | "Lembra que eu gosto do escritório a 23 graus" | Guarda na memória local (`/data/walter.db`), como da pessoa ou da casa. A memória da casa entra em toda conversa; a de cada pessoa, só na conversa com ela. |
 | "O que você sabe de mim?", "esquece isso" | Conta ou apaga o que guardou de quem está falando. |
 | "Põe leite e pão na lista", "o que tem na lista?" | Usa a lista de compras nativa do HA (entidade `todo`). |
+| "Vai chover amanhã?", "como está o tempo?" | Usa a entidade de clima do HA (`weather`). Sem nenhuma, adicione a integração **Met.no** (grátis) em Dispositivos e serviços. |
+| "Quais as notícias de hoje?", "quanto foi o jogo?" | Pesquisa na web (no máximo 2 buscas por pergunta) e responde citando a fonte. Precisa da opção **Pesquisa na internet** ligada. |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
 satélites de voz respeitam isso).
 
-O uso do Claude (tokens) fica registrado em `/data/walter.db`, para o Portal cobrar depois.
+O uso do Claude (tokens) e as buscas na web ficam registrados em `/data/walter.db`, para o Portal cobrar depois.
+
+### Pesquisa na internet: custo e limite
+
+- Cada busca custa **US$ 0,01** (preço da Anthropic), mais alguns tokens com o resultado. Uma pergunta costuma usar
+  uma ou duas buscas.
+- **Limite de buscas por dia** (padrão 50, ou seja, no máximo uns US$ 15 por mês por casa). Ao chegar no limite, as
+  conversas novas seguem sem busca até a meia-noite, e o Walter avisa que a pesquisa acabou por hoje. O limite é
+  conferido no começo de cada conversa: uma conversa já em andamento pode passar um pouco.
+- Para desligar, desmarque **Pesquisa na internet** e reinicie o add-on.
+- A busca precisa estar liberada na conta da Anthropic (Console, configurações de privacidade). Se não estiver, o
+  Walter segue sem ela e o log mostra `A Anthropic recusou a busca na web`.
 
 ### Problemas comuns do Walter
 
@@ -93,11 +106,15 @@ O uso do Claude (tokens) fica registrado em `/data/walter.db`, para o Portal cob
 | Walter responde "Minha chave de acesso ... foi recusada" | Chave inválida ou sem crédito na Anthropic. |
 | Walter responde "Não consegui falar com o meu cérebro no add-on" | O add-on está parado ou com o Walter desligado. |
 | Integração não aparece na busca | Reinicie o Home Assistant depois de iniciar o add-on com o Walter ligado. |
+| Walter diz que a casa não tem previsão do tempo | Adicione a integração **Met.no** em Dispositivos e serviços (usa a localização da casa) ou preencha **Entidade de clima**. |
+| Walter diz que a pesquisa está desligada ou acabou por hoje | Ligue **Pesquisa na internet** ou aumente o **Limite de buscas por dia**. |
 
 ## Privacidade
 
 O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa para o portal. Com o Walter ligado, a frase
 falada, a lista de entidades expostas ao Assist, a memória da casa e a de quem está falando, o nome do usuário do HA e
-o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Claude responder. A memória e os
+o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Claude responder. Com a pesquisa na
+internet ligada, o Claude transforma a pergunta em termos de busca, que vão para o serviço de busca da Anthropic; a
+memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória e os
 consentimentos ficam só em `/data/walter.db`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.
