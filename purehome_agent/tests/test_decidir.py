@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.ferramentas import Ferramentas  # noqa: E402
 from agent.walter.ha import ListaCompras  # noqa: E402
-from agent.walter.mapa import Atalho, MapaCasa  # noqa: E402
+from agent.walter.mapa import Atalho, Entidade, MapaCasa  # noqa: E402
 from agent.walter.persona import montar_sistema  # noqa: E402
 from test_telao import ESTADOS, WS  # noqa: E402
 from test_walter import Base, HAFalso, msg, texto  # noqa: E402
@@ -88,6 +88,36 @@ class TestDecidir(Base):
         ctx = str(falso.pedidos[-1]["messages"][-1]["content"][0]["text"])
         self.assertIn("Decidido para este pedido: tocar em", ctx)
         self.assertIn('comodo="Estúdio"', ctx)
+
+    def _barra(self, eid: str = "input_number.volume_telao", area: str = "Estúdio", **faixa) -> None:
+        self.mapa.mapa.entidades[eid] = Entidade(
+            eid, "Volume telão", area, "", [], "20", False,
+            extra={"min": 0, "max": 100, "step": 5, **faixa}, vistas=[area])
+
+    def test_volume_pela_barra_do_painel(self) -> None:
+        self._barra()
+        self.assertEqual(self.mapa.decidir_volume(FRASE, "Estúdio"), ("input_number.volume_telao", 50, 50))
+        self.assertEqual(self.mapa.decidir_volume("põe o volume baixinho")[1:], (20, 20))
+        self.assertEqual(self.mapa.decidir_volume("volume alto")[1:], (75, 75))
+        self.assertEqual(self.mapa.decidir_volume("volume em 30 por cento")[1:], (30, 30))
+        self.assertIsNone(self.mapa.decidir_volume("aumenta o volume"))  # sem nível: fica com o modelo
+
+    def test_volume_arredonda_no_passo_da_faixa(self) -> None:
+        self._barra(max=15, step=1)
+        self.assertEqual(self.mapa.decidir_volume("volume médio")[1], 8)  # 7,5 de 0 a 15
+
+    def test_volume_escolhe_a_barra_do_comodo(self) -> None:
+        self._barra()
+        self._barra("number.volume_cozinha", "Cozinha")
+        self.assertIsNone(self.mapa.decidir_volume("volume médio"))  # duas barras e sem cômodo: o modelo decide
+        self.assertEqual(self.mapa.decidir_volume("volume médio", "Cozinha")[0], "number.volume_cozinha")
+
+    async def test_volume_vai_no_contexto(self) -> None:
+        self._barra()
+        cer = await self._cerebro()
+        linhas = cer.decisoes(Quem(), FRASE)
+        self.assertTrue(any("input_number.set_value em input_number.volume_telao com value=50" in x
+                            and "não teclas" in x for x in linhas), linhas)
 
     def test_prompt(self) -> None:
         self.assertIn("Decidido para este pedido", montar_sistema("walter"))

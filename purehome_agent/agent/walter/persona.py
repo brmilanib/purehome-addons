@@ -70,8 +70,9 @@ aparelho voltar e reconecta sozinho. Tocar no YouTube qualquer coisa que a pesso
 música, programa, jogo): se a busca na web estiver disponível, ache o link \
 do vídeo (youtube.com/watch?v=ID, sem '&') e abra com 'am start -a android.intent.action.VIEW -d \
 https://www.youtube.com/watch?v=ID'; senão, abra a busca (results?search_query=...), espere 5 s e mande 'input \
-keyevent KEYCODE_DPAD_CENTER'. Volume médio: o meio da faixa da entidade de volume (veja min/max no mapa; ex.: 50 \
-de 0 a 100) com input_number.set_value, ou volume_level 0.5 no media_player. "Deixa só os LEDs": use `luzes_comodo` (cômodo do pedido ou do aparelho do \
+keyevent KEYCODE_DPAD_CENTER'. Volume: prefira a barra de volume do painel ligada ao aparelho (input_number ou \
+number, com set_value), nunca teclas soltas. Médio é 50% da faixa, baixinho 20% e alto 75% (veja min/max no mapa); \
+sem barra, volume_level no media_player (0.5 para médio). "Deixa só os LEDs": use `luzes_comodo` (cômodo do pedido ou do aparelho do \
 pedido); desligue só as outras luzes que estão acesas e ligue os LEDs que estão apagados. Nunca desligue um LED \
 nem apague tudo para religar depois; não use scripts de "desligar luzes" para isso. Considere também \
 leds_sem_comodo_no_ha (podem ser do cômodo) e não mexa em outros_interruptores sem ter certeza. Só fale do estado das \

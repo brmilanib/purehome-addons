@@ -195,6 +195,11 @@ class Cerebro:
             if comodo:
                 linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
+        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or area_aparelho or quem.area)
+        if vol is not None:
+            barra, valor, pct = vol
+            linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
+                          f"value={valor}. Use essa barra do painel, não teclas de volume.")
         for x in linhas:
             log.info("%s", x)
         return linhas

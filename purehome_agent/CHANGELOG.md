@@ -9,7 +9,11 @@
   aparelho ou cômodo, quem decide continua sendo o modelo.
 - **Cômodo das luzes sem perguntar.** Em "deixa só os LEDs" sem cômodo, vale o cômodo do satélite de onde veio o
   pedido. Se o satélite não tiver cômodo, vale o do aparelho escolhido para o vídeo.
-- As duas escolhas aparecem no log como "Decidido para este pedido".
+- **Volume pela barra do painel.** Em "volume médio", "baixinho", "alto" ou "N por cento", o add-on acha a barra de
+  volume do painel (input_number ou number com "volume" no nome, do cômodo do aparelho ou a única da casa) e calcula
+  o valor pela faixa: médio é 50%, baixinho 20% e alto 75%, arredondados ao passo da barra. O Walter usa essa barra
+  com set_value, e não teclas de volume. Sem barra no painel, segue com o volume_level do media_player.
+- Essas escolhas aparecem no log como "Decidido para este pedido".
 
 ## 1.4.4
 

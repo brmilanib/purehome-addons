@@ -48,6 +48,7 @@ TECLA_PLAY = re.compile(r"^(input keyevent )?(KEYCODE_)?(MEDIA_)?(PLAY_PAUSE|PLA
                         re.IGNORECASE)
 VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
 LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
+NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
 _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
               "abrir", "fire"}
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
@@ -418,6 +419,31 @@ class MapaCasa:
             return preferidos[0][0], preferidos[0][1]
         no_comodo = [p for p in preferidos if area_pedido and p[1] == area_pedido]
         return (no_comodo[0][0], no_comodo[0][1]) if len({p[1] for p in no_comodo}) == 1 and no_comodo else None
+
+    def barra_volume(self, area: str = "") -> Entidade | None:
+        """Barra de volume (input_number/number com 'volume' no nome) que está num painel: a do cômodo, ou a única."""
+        barras = [e for e in self.mapa.entidades.values()
+                  if e.entity_id.split(".")[0] in ("input_number", "number") and e.vistas
+                  and "volume" in normalizar(f"{e.entity_id} {e.nome}") and "max" in e.extra]
+        no_comodo = [e for e in barras if area and e.area == area]
+        if len(no_comodo) == 1:
+            return no_comodo[0]
+        return barras[0] if len(barras) == 1 and not no_comodo else None
+
+    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
+        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível."""
+        t = normalizar(texto)
+        if not re.search(r"\bvolume\b|\bsom\b", t):
+            return None
+        n = re.search(r"\b(\d{1,3})\s*(%|por cento)", t)
+        pct = int(n.group(1)) if n else next((p for r, p in NIVEIS_VOLUME if re.search(r, t)), None)
+        barra = self.barra_volume(area) if pct is not None else None
+        if barra is None:
+            return None
+        lo, hi = float(barra.extra.get("min", 0)), float(barra.extra["max"])
+        passo = float(barra.extra.get("step") or 1)
+        valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo
+        return barra.entity_id, (int(valor) if valor == int(valor) else round(valor, 2)), min(pct, 100)
 
     def comodo_citado(self, texto: str) -> str:
         t = normalizar(texto)
