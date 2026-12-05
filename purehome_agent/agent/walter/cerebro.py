@@ -11,6 +11,10 @@ prompt de sistema, às ferramentas e a todas as mensagens anteriores):
 - Os blocos de thinking dos turnos anteriores saem do histórico enviado (remover a sequência inicial de blocos é
   permitido); os do turno em andamento (ciclo de ferramentas) voltam intactos.
 - Se mesmo assim a API recusar um bloco de thinking (400), tenta de novo uma vez sem nenhum bloco de thinking.
+
+Busca na web (1.3.0): ferramenta de servidor da Anthropic (`web_search`), cobrada por busca. Entra na conversa só se a
+casa deixou ligada e ainda não passou do limite do dia; a decisão vale para a conversa inteira (as ferramentas não
+podem mudar no meio). Cada busca é registrada no uso, separada dos tokens.
 """
 from __future__ import annotations
 
@@ -39,6 +43,11 @@ MAX_MENSAGENS = 40       # acima disso a conversa recomeça (frases de voz são 
 MAX_TOKENS = 2048
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 TIPOS_THINKING = ("thinking", "redacted_thinking")
+BUSCAS_POR_PERGUNTA = 2
+BUSCA_WEB = {
+    "type": "web_search_20250305", "name": "web_search", "max_uses": BUSCAS_POR_PERGUNTA,
+    "user_location": {"type": "approximate", "country": "BR", "timezone": "America/Sao_Paulo"},
+}
 # "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
@@ -69,6 +78,7 @@ class _Sessao:
     ultimo_prompt_ha: str | None = None   # o texto do HA só volta ao contexto quando muda
     ultima_memoria: str | None = None     # idem para a memória
     ultimo_quem: str | None = None        # idem para quem está falando
+    busca: bool = False                   # busca na web liberada nesta conversa (decidido no primeiro turno)
     quem: Quem = field(default_factory=Quem)
     turnos: int = 0
     rodadas: int = 0
@@ -85,7 +95,7 @@ class ErroCerebro(Exception):
 class Cerebro:
     def __init__(self, cliente: anthropic.AsyncAnthropic, banco: Banco, ferramentas: Ferramentas, *,
                  persona: str = "walter", modelo: str = "claude-haiku-5-5", esforco: str = "low",
-                 instrucoes_extras: str = "") -> None:
+                 instrucoes_extras: str = "", pesquisa_web: bool = False, limite_buscas_dia: int = 0) -> None:
         self.cliente = cliente
         self.banco = banco
         self.ferramentas = ferramentas
@@ -93,6 +103,8 @@ class Cerebro:
         self.persona = persona
         self.modelo = modelo
         self.esforco = esforco
+        self.pesquisa_web = pesquisa_web
+        self.limite_buscas_dia = limite_buscas_dia
         self.sistema_fixo = montar_sistema(persona, instrucoes_extras)
         self.sessoes: dict[str, _Sessao] = {}
         self.rodadas: dict[str, str] = {}  # rodada -> conversa
@@ -110,7 +122,8 @@ class Cerebro:
             s = self.sessoes[conversa_id] = _Sessao()
         s.atualizada = time.monotonic()
         if s.ferramentas_ha is None:
-            s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES]
+            s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES | {"web_search"}]
+            s.busca = self.busca_liberada()
         self._identificar(s.quem, usuario or {}, dispositivo or {})
         s.rodadas = 0
         s.turnos += 1
@@ -119,6 +132,17 @@ class Cerebro:
             {"type": "text", "text": comando},
         ]})
         return await self._laco(conversa_id, s)
+
+    def busca_liberada(self, agora: datetime | None = None) -> bool:
+        """Busca ligada nesta casa e ainda abaixo do limite de hoje (dia local, desde a meia-noite)."""
+        if not self.pesquisa_web or self.limite_buscas_dia <= 0:
+            return False
+        meia_noite = (agora or datetime.now().astimezone()).replace(hour=0, minute=0, second=0, microsecond=0)
+        feitas = self.banco.buscas_desde(meia_noite.astimezone(timezone.utc).isoformat(timespec="seconds"))
+        if feitas >= self.limite_buscas_dia:
+            log.info("Limite de %d buscas na web por dia atingido; conversa sem busca.", self.limite_buscas_dia)
+            return False
+        return True
 
     def _identificar(self, quem: Quem, usuario: dict[str, Any], dispositivo: dict[str, Any]) -> None:
         """Pelo app/painel, o usuário logado no HA identifica a pessoa (se já estiver ligado a alguém da casa)."""
@@ -179,6 +203,8 @@ class Cerebro:
 
             if msg.stop_reason == "refusal":
                 return self._final(s, "Desculpe, não posso ajudar com isso.")
+            if msg.stop_reason == "pause_turn":  # a busca no servidor pausou: manda de volta para continuar
+                continue
             usos = [b for b in msg.content if b.type == "tool_use"]
             if msg.stop_reason != "tool_use" or not usos:
                 return self._final(s, _texto(msg.content) or "Pronto.")
@@ -206,18 +232,26 @@ class Cerebro:
         return self._final(s, "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?")
 
     async def _chamar(self, s: _Sessao) -> Any:
-        ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES
+        ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES + ([BUSCA_WEB] if s.busca else [])
         inicio = time.monotonic()
         try:
             try:
                 msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens))
             except anthropic.BadRequestError as e:
-                if "thinking" not in str(e):
+                if s.busca and "web_search" in str(e):
+                    # busca desligada na organização da Anthropic (ou indisponível): segue sem ela até reiniciar
+                    log.error("A Anthropic recusou a busca na web; seguindo sem ela: %s", e)
+                    self.pesquisa_web, s.busca = False, False
+                    ferramentas = ferramentas[:-1]
+                    s.mensagens = [_sem_thinking(m) for m in s.mensagens]
+                    msg = await self._criar(ferramentas, s.mensagens)
+                elif "thinking" in str(e):
+                    # assinatura de thinking recusada: tira todos os blocos de thinking (permitido) e tenta mais uma vez
+                    log.warning("A Anthropic recusou um bloco de thinking; repetindo sem os blocos: %s", e)
+                    s.mensagens = [_sem_thinking(m) for m in s.mensagens]
+                    msg = await self._criar(ferramentas, s.mensagens)
+                else:
                     raise
-                # assinatura de thinking recusada: tira todos os blocos de thinking (permitido) e tenta mais uma vez
-                log.warning("A Anthropic recusou um bloco de thinking; repetindo sem os blocos: %s", e)
-                s.mensagens = [_sem_thinking(m) for m in s.mensagens]
-                msg = await self._criar(ferramentas, s.mensagens)
         except anthropic.AuthenticationError as e:
             log.error("Chave da Anthropic recusada: %s", e)
             raise ErroCerebro("Minha chave de acesso à inteligência artificial foi recusada. Avise a PureHome.") from e
@@ -235,6 +269,7 @@ class Cerebro:
             "claude", self.modelo, u.input_tokens or 0, u.output_tokens or 0,
             getattr(u, "cache_read_input_tokens", 0) or 0, getattr(u, "cache_creation_input_tokens", 0) or 0,
             segundos=time.monotonic() - inicio, pessoa_id=s.quem.pessoa_id,
+            buscas=int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0),
         )
         return msg
 
@@ -271,7 +306,15 @@ def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:
 
 
 def _texto(blocos: list[Any]) -> str:
-    return " ".join(b.text for b in blocos if b.type == "text" and b.text).strip()
+    """Junta os blocos de texto da resposta. Com busca na web, uma frase vem picada em vários blocos (um por citação):
+    junta sem espaço extra, mas separa duas frases coladas ("Pronto." + "Liguei")."""
+    partes = [b.text for b in blocos if b.type == "text" and b.text]
+    texto = ""
+    for p in partes:
+        if texto and not texto[-1].isspace() and not p[0].isspace() and texto[-1] in ".!?:;," and p[0].isalnum():
+            texto += " "
+        texto += p
+    return re.sub(r"\s+", " ", texto).strip()
 
 
 def _tipo(bloco: Any) -> str | None:

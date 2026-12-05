@@ -1,5 +1,5 @@
 name: PureHome Agent
-version: "1.2.0"
+version: "1.3.0"
 slug: purehome_agent
 description: Conecta este Home Assistant ao Portal PureHome e traz o Walter, o agente de voz da PureHome.
 url: https://github.com/brmilanib/purehome-addons/tree/main/purehome_agent
@@ -23,6 +23,8 @@ options:
   persona: walter
   modelo: claude-haiku-5-5
   esforco: low
+  pesquisa_web: true
+  limite_buscas_dia: 50
 schema:
   activation_code: str?
   portal_url: url
@@ -34,3 +36,6 @@ schema:
   esforco: list(low|medium|high)
   lista_compras: str?
   instrucoes_extras: str?
+  pesquisa_web: bool
+  limite_buscas_dia: int(0,1000)
+  entidade_clima: str?

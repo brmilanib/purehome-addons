@@ -29,3 +29,12 @@ configuration:
   instrucoes_extras:
     name: Instruções desta casa (opcional)
     description: Regras extras para o Walter nesta casa, em português.
+  pesquisa_web:
+    name: Pesquisa na internet
+    description: Deixa o Walter pesquisar na web (notícias, resultados, horários). Cada busca custa US$ 0,01 e entra no consumo da casa.
+  limite_buscas_dia:
+    name: Limite de buscas por dia
+    description: Máximo de buscas na web por dia nesta casa (padrão 50). Ao chegar no limite, o Walter avisa que a pesquisa acabou por hoje.
+  entidade_clima:
+    name: Entidade de clima (opcional)
+    description: Entidade weather usada na previsão do tempo (ex. weather.forecast_home). Em branco, o Walter usa a da casa.

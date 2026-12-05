@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS consentimentos (
 );
 """
 # colunas novas em tabelas da 1.1.x (o ALTER só roda se a coluna ainda não existir)
-MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"))
+MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"),
+             ("uso", "buscas", "INTEGER NOT NULL DEFAULT 0"))  # 1.3.0: buscas na web (cobradas à parte)
 
 CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo")
 
@@ -292,21 +293,29 @@ class Banco:
     # ───────────── uso ─────────────
     def registrar_uso(self, servico: str, modelo: str, entrada: int = 0, saida: int = 0,
                       cache_leitura: int = 0, cache_escrita: int = 0, segundos: float = 0,
-                      pessoa_id: int | None = None) -> None:
+                      pessoa_id: int | None = None, buscas: int = 0) -> None:
         with self._lock:
             self._con.execute(
-                "INSERT INTO uso (quando, servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, pessoa_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (agora(), servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, pessoa_id),
+                "INSERT INTO uso (quando, servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, "
+                "pessoa_id, buscas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (agora(), servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, pessoa_id, buscas),
             )
             self._con.commit()
+
+    def buscas_desde(self, desde: str) -> int:
+        """Buscas na web feitas desde `desde` (ISO em UTC), para o limite diário."""
+        with self._lock:
+            linha = self._con.execute("SELECT COALESCE(SUM(buscas), 0) FROM uso WHERE quando >= ?", (desde,)).fetchone()
+        return int(linha[0])
 
     def resumo_uso(self, desde: str = "") -> list[dict[str, object]]:
         with self._lock:
             linhas = self._con.execute(
-                "SELECT servico, modelo, COUNT(*), SUM(entrada), SUM(saida), SUM(cache_leitura), SUM(cache_escrita), SUM(segundos) "
+                "SELECT servico, modelo, COUNT(*), SUM(entrada), SUM(saida), SUM(cache_leitura), SUM(cache_escrita), "
+                "SUM(segundos), SUM(buscas) "
                 "FROM uso WHERE quando >= ? GROUP BY servico, modelo ORDER BY servico, modelo",
                 (desde,),
             ).fetchall()
-        chaves = ("servico", "modelo", "chamadas", "entrada", "saida", "cache_leitura", "cache_escrita", "segundos")
+        chaves = ("servico", "modelo", "chamadas", "entrada", "saida", "cache_leitura", "cache_escrita", "segundos",
+                  "buscas")
         return [dict(zip(chaves, linha)) for linha in linhas]

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+- **Previsão do tempo.** "Vai chover amanhã?", "como está o tempo?" e "previsão da semana" usam a entidade de clima
+  do Home Assistant (ex.: Met.no, grátis). O Walter fala a condição, a temperatura e a chance de chuva. Se a casa não
+  tiver previsão, ele avisa para adicionar a integração Met.no. A opção **Entidade de clima** escolhe outra entidade.
+- **Pesquisa na internet e notícias.** Para notícias, resultados de jogos, horários de funcionamento e outros fatos
+  recentes, o Walter pesquisa na web (busca do próprio Claude, no Brasil) e responde em poucas frases, citando a fonte
+  pelo nome. No máximo 2 buscas por pergunta.
+- Cada busca custa US$ 0,01 e é registrada no uso da casa, separada dos tokens, para o Portal repassar ao cliente.
+- Opções novas: **Pesquisa na internet** (ligada por padrão) e **Limite de buscas por dia** (padrão 50). Ao chegar
+  no limite, as conversas novas seguem sem busca até a meia-noite.
+- Se a busca na web estiver desligada na conta da Anthropic, o Walter segue sem ela e registra o aviso no log.
+
 ## 1.2.0
 
 - **Conhecer a casa.** Na primeira conversa, se ainda não conhece ninguém, o Walter se apresenta e conduz um primeiro
