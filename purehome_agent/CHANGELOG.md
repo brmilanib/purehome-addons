@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.5
+
+- **Aparelho do YouTube decidido no código.** Quando o pedido é de YouTube ou vídeo e não diz onde, o próprio add-on
+  escolhe o aparelho e manda a escolha pronta para o Claude, sem depender do modelo. Ele escolhe quando existe um só
+  destino com botão de YouTube no painel (na TV ou num script que liga tudo, como o telão), ou quando todos ficam no
+  mesmo cômodo. Se houver destinos em mais de um cômodo, vale o do cômodo de onde veio o pedido. Se a pessoa citar um
+  aparelho ou cômodo, quem decide continua sendo o modelo.
+- **Cômodo das luzes sem perguntar.** Em "deixa só os LEDs" sem cômodo, vale o cômodo do satélite de onde veio o
+  pedido. Se o satélite não tiver cômodo, vale o do aparelho escolhido para o vídeo.
+- **Volume pela barra do painel.** Em "volume médio", "baixinho", "alto" ou "N por cento", o add-on acha a barra de
+  volume do painel (input_number ou number com "volume" no nome, do cômodo do aparelho ou a única da casa) e calcula
+  o valor pela faixa: médio é 50%, baixinho 20% e alto 75%, arredondados ao passo da barra. O Walter usa essa barra
+  com set_value, e não teclas de volume. Sem barra no painel, segue com o volume_level do media_player.
+- **Vídeo ou app na TV sempre pelo executor.** Com o YouTube já tocando, o modelo tinha chamado `servico_chamar`
+  com o link do vídeo sem o app, e a Fire TV abriu "Abrir com". Agora `servico_chamar` com `am start` ou `monkey`, e
+  `atalho_executar` num botão de YouTube, seguem pelo mesmo caminho do `acoes_executar`. Esse caminho põe o pacote do
+  YouTube da TV no link, passa dos diálogos e confere a sessão de mídia.
+- **O vídeo que já tocava não conta como o novo.** Antes de abrir, o Walter anota o título que está tocando. Só
+  confirma quando a sessão de mídia mostra outro título. Enquanto o vídeo antigo segue na tela, ele espera sem apertar
+  play, que pausaria esse vídeo. Se no fim continuar o mesmo título, o resultado diz isso.
+- O Walter não pede mais para a pessoa "conferir na tela": quem confere é o add-on.
+- Essas escolhas aparecem no log como "Decidido para este pedido".
+
 ## 1.4.4
 
 - **Passa da tela "Quem está assistindo?" do YouTube.** Com a TV recém-ligada na tomada, o YouTube abre pedindo o

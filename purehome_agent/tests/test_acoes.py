@@ -78,6 +78,8 @@ class HACasa(HAFalso):
         self.esconde_texto = False
         self.aviso_controle = False    # Fire TV sem controle pareado: aviso que sai com OK
         self.teclas: list[str] = []
+        self.titulo = "Vídeo de teste"   # título do vídeo na sessão de mídia
+        self.ignora_link = False         # o YouTube segue no vídeo antigo e não abre o link novo
         self._tv()["state"] = "idle" if tv_disponivel else "unavailable"
 
     def _tv(self) -> dict[str, Any]:
@@ -112,9 +114,10 @@ class HACasa(HAFalso):
                 self.tela, self.foco = "launcher", "android/com.android.internal.app.ResolverActivity"
             elif self.frio:
                 self.tela, self.foco = "perfil", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
-            else:
+            elif not self.ignora_link:
                 self.tela, self.foco = "video", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
                 self.midia = 2 if self.comeca_pausado else 3
+                self.titulo = "Vídeo de teste"
         elif ok and self.tela == "perfil":
             self.tela, self.frio = "inicio", False
         elif (ok or play) and self.midia == 2:
@@ -127,7 +130,7 @@ class HACasa(HAFalso):
             at["adb_response"] = (
                 "    package=com.exemplo.youtube.tv\n"
                 f"      state=PlaybackState {{state={self.midia or 0}, position=1000, speed=1.0}}\n"
-                "      metadata: size=3, description=" + ("Vídeo de teste, Canal, null" if self.midia else "null") + "\n")
+                "      metadata: size=3, description=" + (f"{self.titulo}, Canal, null" if self.midia else "null") + "\n")
         elif cmd.startswith("uiautomator") and self.esconde_texto:
             at["adb_response"] = "UI hierchary dumped to: /dev/tty"
         elif cmd.startswith("uiautomator"):
@@ -450,6 +453,49 @@ class TestAcoes(Base):
         self.assertEqual(acoes.Acoes.sessao_de_midia(dump.replace("Show ao vivo (completo), Canal X, null", "null"),
                                                      "youtube"), (3, ""))
         self.assertEqual(acoes.Acoes.sessao_de_midia("nada", "youtube"), (None, ""))
+
+    def _tocando_outro(self) -> HACasa:
+        ha = HACasa(tv_disponivel=True)
+        ha.frio, ha.midia, ha.titulo = False, 3, "Show antigo"
+        ha.tela, ha.foco = "video", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
+        self.montar(ha)
+        return ha
+
+    async def test_outro_video_com_youtube_ja_tocando_pelo_servico_chamar(self) -> None:
+        # bug da 1.4.4: com o YouTube tocando, o modelo chamou servico_chamar com o link sem o app -> "Abrir com"
+        ha = self._tocando_outro()
+        quem = Quem()
+        r, erro = await self.ferr.executar("servico_chamar", {
+            "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+            "dados_json": json.dumps({"command": VIDEO}), "confirmado": False}, quem)
+        self.assertFalse(erro, r)
+        self.assertIn("NÃO terminou", r)
+        await self.esperar_fundo()
+        enviados = [d["command"] for dm, s, d in ha.chamadas if (dm, s) == ("androidtv", "adb_command")
+                    and str(d.get("command", "")).startswith("am start")]
+        self.assertTrue(enviados and all(c.endswith("com.exemplo.youtube.tv") for c in enviados), enviados)
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        self.assertEqual(ha.teclas, [])  # nada de play, que pausaria o vídeo
+
+    async def test_video_antigo_nao_conta_como_o_novo(self) -> None:
+        ha = self._tocando_outro()
+        ha.ignora_link = True
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados,
+                         ["tocando no YouTube: Show antigo (o mesmo que já estava tocando)"])
+        self.assertEqual(ha.teclas, [])
+
+    async def test_botao_de_youtube_vai_pelo_executor(self) -> None:
+        from agent.walter.mapa import Atalho
+        await self.mapa.atualizar()
+        self.mapa.mapa.atalhos["yt_x"] = Atalho("yt_x", "YouTube", "androidtv", "adb_command",
+                                                {"command": VIDEO + " com.exemplo.youtube.tv", "entity_id": TV},
+                                                "Casa › Escritório", [TV])
+        self.assertTrue(self.ferr._abre_video_ou_app("atalho_executar", {"id": "yt_x"}))
+        self.assertFalse(self.ferr._abre_video_ou_app("servico_chamar", {
+            "dominio": "androidtv", "servico": "adb_command", "dados_json": '{"command": "BACK"}'}))
 
     async def test_pacote_do_youtube(self) -> None:
         await self.mapa.atualizar()

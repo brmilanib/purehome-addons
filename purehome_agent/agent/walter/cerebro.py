@@ -33,6 +33,7 @@ import anthropic
 from .banco import Banco
 from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
+from .mapa import LUZES_PEDIDO, normalizar
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -147,7 +148,7 @@ class Cerebro:
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
         s.mensagens.append({"role": "user", "content": [
-            {"type": "text", "text": self._contexto(s, prompt_ha)},
+            {"type": "text", "text": self._contexto(s, prompt_ha, comando)},
             {"type": "text", "text": comando},
         ]})
         return await self._laco(conversa_id, s)
@@ -176,7 +177,34 @@ class Cerebro:
         quem.dispositivo = str(dispositivo.get("nome") or quem.dispositivo)
         quem.area = str(dispositivo.get("area") or quem.area)
 
-    def _contexto(self, s: _Sessao, prompt_ha: str) -> str:
+    def decisoes(self, quem: Quem, comando: str) -> list[str]:
+        """Escolhas tomadas no código para este pedido, para não depender do modelo: aparelho do YouTube quando a
+        pessoa não disse onde, e cômodo das luzes quando ela não disse qual."""
+        mapa = self.ferramentas.mapa
+        if mapa is None:
+            return []
+        linhas, area_aparelho = [], ""
+        yt = mapa.decidir_youtube(comando, quem.area)
+        if yt is not None:
+            desc, area_aparelho = yt
+            linhas.append(f"Decidido para este pedido: tocar em {desc}"
+                          f"{' — cômodo ' + area_aparelho if area_aparelho else ''}. Não pergunte em qual aparelho.")
+        t = normalizar(comando)
+        if LUZES_PEDIDO.search(t) and not mapa.comodo_citado(comando):
+            comodo = quem.area if quem.area in mapa.mapa.areas else (area_aparelho or quem.area)
+            if comodo:
+                linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
+                              f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
+        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or area_aparelho or quem.area)
+        if vol is not None:
+            barra, valor, pct = vol
+            linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
+                          f"value={valor}. Use essa barra do painel, não teclas de volume.")
+        for x in linhas:
+            log.info("%s", x)
+        return linhas
+
+    def _contexto(self, s: _Sessao, prompt_ha: str, comando: str = "") -> str:
         """Bloco de contexto do turno: hora sempre; o resto só quando mudou desde o último turno."""
         pessoas = self.banco.pessoas()
         memoria = texto_memoria(self.banco.buscar(limite=40, pessoa_id=s.quem.pessoa_id))
@@ -196,6 +224,7 @@ class Cerebro:
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
             partes.append("Resultado do pedido anterior que rodou em segundo plano: " + self.ferramentas.acoes.relatorio(ex))
+        partes += self.decisoes(s.quem, comando)
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
         elif not pessoas and s.turnos == 1:

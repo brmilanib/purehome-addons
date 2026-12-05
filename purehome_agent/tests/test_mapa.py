@@ -301,7 +301,7 @@ class TestFerramentasDoMapa(Base):
             "dominio": "androidtv", "servico": "adb_command", "entity_id": "media_player.tv_escritorio",
             "dados_json": json.dumps({"command": busca}), "confirmado": False})
         self.assertFalse(erro)
-        self.assertEqual(self.ha.chamadas[-1][2]["command"], busca)
+        self.assertIn("NÃO terminou", conteudo)  # 1.4.5: vídeo vai pelo executor, que confere se começou a tocar
 
     async def test_servico_chamar_recusado(self) -> None:
         n = len(self.ha.chamadas)

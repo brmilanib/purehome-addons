@@ -46,6 +46,11 @@ TECLA_OK = re.compile(r"^(input keyevent )?(KEYCODE_)?(DPAD_CENTER|CENTER|ENTER|
                       re.IGNORECASE)
 TECLA_PLAY = re.compile(r"^(input keyevent )?(KEYCODE_)?(MEDIA_)?(PLAY_PAUSE|PLAYPAUSE|85)$|^media_play_pause$|^play_pause$",
                         re.IGNORECASE)
+VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
+LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
+NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
+_GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
+              "abrir", "fire"}
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
 
@@ -365,6 +370,84 @@ class MapaCasa:
         if leds_sem:
             r["leds_sem_comodo_no_ha"] = leds_sem
         return r
+
+    def _preferidos_youtube(self) -> list[tuple[str, str, set[str]]]:
+        """(descrição, cômodo, palavras dos nomes) de cada destino preferido: botão de YouTube no painel (na TV ou num
+        script que liga tudo) ou script com YouTube no nome."""
+        m, achados, vistos = self.mapa, [], set()
+
+        def palavras(*textos: str) -> set[str]:
+            return {w for x in textos for w in normalizar(x).split() if len(w) > 2 and w not in _GENERICAS}
+        for a in m.atalhos.values():
+            if not YOUTUBE.search(normalizar(f"{a.nome} {json.dumps(a.dados, ensure_ascii=False)}")):
+                continue
+            chave = tuple(sorted(a.entidades)) or (a.id,)
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            refs = [m.entidades[e] for e in a.entidades if e in m.entidades]
+            area = a.area or next((r.area for r in refs if r.area), "")
+            alvo = ", ".join(a.entidades) or f"{a.dominio}.{a.servico}"
+            achados.append((f"o botão '{a.nome}' do painel '{a.onde}' (atalho {a.id}; {a.dominio}.{a.servico} {alvo})",
+                            area, palavras(a.onde, *[f"{r.nome} {r.aparelho} {' '.join(r.apelidos)}" for r in refs])))
+        for e in m.entidades.values():
+            if e.entity_id.startswith("script.") and YOUTUBE.search(normalizar(f"{e.entity_id} {e.nome}")) \
+                    and (e.entity_id,) not in vistos:
+                achados.append((f"o script '{e.nome}' ({e.entity_id})", e.area, palavras(e.nome, *e.vistas)))
+        return achados
+
+    def decidir_youtube(self, texto: str, area_pedido: str = "") -> tuple[str, str] | None:
+        """Pedido de vídeo/YouTube sem lugar: escolhe o destino sem depender do modelo. Devolve (descrição, cômodo)
+        quando há um só preferido (ou um só no cômodo do pedido); None se a pessoa citou um lugar ou ficou ambíguo."""
+        t = normalizar(texto)
+        if not VIDEO.search(t):
+            return None
+        preferidos = self._preferidos_youtube()
+        if not preferidos:
+            return None
+        # citou um lugar ou aparelho (nome de cômodo ou de qualquer TV com YouTube)? quem decide é o modelo
+        tvs = [e for e in self.mapa.entidades.values() if e.entity_id.startswith("media_player.")]
+        nomes = {w for e in tvs for w in normalizar(f"{e.nome} {e.aparelho} {' '.join(e.apelidos)}").split()
+                 if len(w) > 2 and w not in _GENERICAS}
+        nomes |= {w for _, _, ws in preferidos for w in ws}
+        nomes |= {w for a in self.mapa.areas for w in normalizar(a).split() if len(w) > 2}
+        if any(re.search(rf"\b{re.escape(w)}\b", t) for w in nomes):
+            return None
+        preferidos.sort(key=lambda p: "media_player." in p[0])  # botão/script que liga o aparelho vem primeiro
+        areas = {area for _, area, _ in preferidos}
+        if len(preferidos) == 1 or len(areas) == 1:
+            return preferidos[0][0], preferidos[0][1]
+        no_comodo = [p for p in preferidos if area_pedido and p[1] == area_pedido]
+        return (no_comodo[0][0], no_comodo[0][1]) if len({p[1] for p in no_comodo}) == 1 and no_comodo else None
+
+    def barra_volume(self, area: str = "") -> Entidade | None:
+        """Barra de volume (input_number/number com 'volume' no nome) que está num painel: a do cômodo, ou a única."""
+        barras = [e for e in self.mapa.entidades.values()
+                  if e.entity_id.split(".")[0] in ("input_number", "number") and e.vistas
+                  and "volume" in normalizar(f"{e.entity_id} {e.nome}") and "max" in e.extra]
+        no_comodo = [e for e in barras if area and e.area == area]
+        if len(no_comodo) == 1:
+            return no_comodo[0]
+        return barras[0] if len(barras) == 1 and not no_comodo else None
+
+    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
+        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível."""
+        t = normalizar(texto)
+        if not re.search(r"\bvolume\b|\bsom\b", t):
+            return None
+        n = re.search(r"\b(\d{1,3})\s*(%|por cento)", t)
+        pct = int(n.group(1)) if n else next((p for r, p in NIVEIS_VOLUME if re.search(r, t)), None)
+        barra = self.barra_volume(area) if pct is not None else None
+        if barra is None:
+            return None
+        lo, hi = float(barra.extra.get("min", 0)), float(barra.extra["max"])
+        passo = float(barra.extra.get("step") or 1)
+        valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo
+        return barra.entity_id, (int(valor) if valor == int(valor) else round(valor, 2)), min(pct, 100)
+
+    def comodo_citado(self, texto: str) -> str:
+        t = normalizar(texto)
+        return next((a for a in self.mapa.areas if normalizar(a) and re.search(rf"\b{re.escape(normalizar(a))}\b", t)), "")
 
     def onde_tem_youtube(self) -> list[str]:
         """Aparelhos que abrem o YouTube: por botão de painel (adb/serviço com 'youtube') ou pela lista de fontes."""
