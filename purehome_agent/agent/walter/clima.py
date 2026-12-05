@@ -31,11 +31,13 @@ def _num(v: Any) -> float | int | None:
     return round(v) if abs(v) >= 1 or v == 0 else round(v, 1)
 
 
-def _data_local(texto: Any) -> datetime | None:
+def _data_local(texto: Any, fuso: Any) -> datetime | None:
+    """Data da previsão (ISO, em geral UTC) no fuso da casa (o do `agora`)."""
     try:
-        return datetime.fromisoformat(str(texto).replace("Z", "+00:00")).astimezone()
+        d = datetime.fromisoformat(str(texto).replace("Z", "+00:00"))
     except ValueError:
         return None
+    return d.astimezone(fuso) if d.tzinfo else d.replace(tzinfo=fuso)
 
 
 def nome_do_dia(d: date, hoje: date) -> str:
@@ -93,7 +95,7 @@ class Clima:
             }.items() if v is not None}
             horas = []
             for f in await self._previsao(ent, "hourly"):
-                t = _data_local(f.get("datetime"))
+                t = _data_local(f.get("datetime"), agora.tzinfo)
                 if t is None or t < agora - timedelta(hours=1):
                     continue
                 if (quando == "agora" and len(horas) >= 6) or (quando == "hoje" and t.date() != hoje):
@@ -108,7 +110,7 @@ class Clima:
         if quando != "agora":
             dias = []
             for f in await self._previsao(ent, "daily"):
-                t = _data_local(f.get("datetime"))
+                t = _data_local(f.get("datetime"), agora.tzinfo)
                 if t is None or t.date() < hoje:
                     continue
                 if quando == "hoje" and t.date() != hoje:
