@@ -1,5 +1,5 @@
-"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato, lista de compras e
-previsão do tempo."""
+"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato, lista de compras,
+previsão do tempo e mapa da casa (botões dos painéis e chamada de serviço com lista branca)."""
 from __future__ import annotations
 
 import json
@@ -10,6 +10,7 @@ from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
+from .mapa import MapaCasa
 from .persona import PERSONAS
 
 log = logging.getLogger("purehome.walter")
@@ -116,6 +117,38 @@ DEFINICOES: list[dict[str, Any]] = [
         "input_schema": _obj({"quando": {"type": "string", "enum": list(QUANDO)}}, ["quando"]),
         "strict": True,
     },
+    {
+        "name": "mapa_buscar",
+        "description": "Procura no mapa da casa: aparelhos e entidades (inclusive as que não estão expostas ao Assist, "
+                       "com cômodo, apelidos e estado) e botões dos painéis do cliente (com o id do atalho e a ação que "
+                       "fazem). Use quando o pedido não bate com as ferramentas do Assist: 'liga o painel das telas', "
+                       "'põe no YouTube', 'aumenta o som do receiver'. Busque por palavras do pedido.",
+        "input_schema": _obj({"texto": {"type": "string"}}, ["texto"]),
+        "strict": True,
+    },
+    {
+        "name": "atalho_executar",
+        "description": "Aperta um botão de painel do cliente (o mesmo efeito do toque na tela), pelo id que veio de "
+                       "mapa_buscar. Portão, porta, fechadura e alarme: confirme com a pessoa antes e só então chame com "
+                       "confirmado=true.",
+        "input_schema": _obj({"id": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["id", "confirmado"]),
+        "strict": True,
+    },
+    {
+        "name": "servico_chamar",
+        "description": "Chama um serviço do Home Assistant numa entidade que existe no mapa, quando não há ferramenta "
+                       "do Assist nem botão de painel para o pedido. Domínios: media_player (volume_up, volume_set, "
+                       "select_source, media_play_pause...), remote, androidtv (adb_command: teclas, abrir app ou link "
+                       "do YouTube/Netflix/Spotify), light, switch, climate, cover, fan, script, scene, button, input_*, "
+                       "select, number. dados_json: os dados extras em JSON (ex.: '{\"volume_level\": 0.4}') ou '{}'. "
+                       "Portão, porta, fechadura e alarme: confirme antes e use confirmado=true.",
+        "input_schema": _obj({
+            "dominio": {"type": "string"}, "servico": {"type": "string"},
+            "entity_id": {"type": "string", "description": "Entidade alvo (ex.: media_player.tv_sala)."},
+            "dados_json": {"type": "string"}, "confirmado": {"type": "boolean"},
+        }, ["dominio", "servico", "entity_id", "dados_json", "confirmado"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
@@ -126,11 +159,13 @@ SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar)
 
 
 class Ferramentas:
-    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None) -> None:
+    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None,
+                 mapa: MapaCasa | None = None) -> None:
         self.banco = banco
         self.compras = compras
         self.persona = persona
         self.clima = clima or Clima(compras.ha)
+        self.mapa = mapa  # None = mapa da casa desligado nesta casa
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -209,7 +244,46 @@ class Ferramentas:
                 log.warning("Previsão do tempo falhou: %s", e)
                 raise HAErro("O Home Assistant não respondeu agora. Diga que não conseguiu ver a previsão neste momento "
                              "e peça para tentar de novo em alguns segundos.") from e
+        if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
+            return await self._mapa(nome, a)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
+
+    async def _mapa(self, nome: str, a: dict[str, Any]) -> str:
+        if self.mapa is None:
+            return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
+        await self.mapa.atualizar()
+        if nome == "mapa_buscar":
+            achados = self.mapa.buscar(str(a.get("texto", "")))
+            if not achados["atalhos"] and not achados["entidades"]:
+                return "Nada no mapa com essas palavras. Tente outras palavras ou pergunte à pessoa qual aparelho é."
+            return json.dumps(achados, ensure_ascii=False)
+        if nome == "atalho_executar":
+            atalho = self.mapa.mapa.atalhos.get(str(a.get("id", "")))
+            if atalho is None:
+                raise ValueError("Atalho não encontrado. Use mapa_buscar para achar o id certo.")
+            dominio, servico, dados = atalho.dominio, atalho.servico, dict(atalho.dados)
+            rotulo = f"o botão '{atalho.nome}'"
+            livre = False
+        else:
+            dominio, servico = str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip()
+            try:
+                dados = json.loads(str(a.get("dados_json") or "{}"))
+            except ValueError as e:
+                raise ValueError("dados_json não é um JSON válido.") from e
+            if not isinstance(dados, dict):
+                raise ValueError("dados_json precisa ser um objeto JSON.")
+            if str(a.get("entity_id", "")).strip():
+                dados["entity_id"] = str(a["entity_id"]).strip()
+            rotulo, livre = f"{dominio}.{servico}", True
+        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis())
+        if veredito == "negado":
+            raise ValueError(motivo)
+        if veredito == "confirmar" and not a.get("confirmado"):
+            return (f"Precisa de confirmação ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+                    "com confirmado=true.")
+        await self.mapa.ha.servico(dominio, servico, dados)
+        log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
+        return f"Feito: {rotulo} foi acionado."
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
         modo, quem.modo_conhecer = quem.modo_conhecer, None

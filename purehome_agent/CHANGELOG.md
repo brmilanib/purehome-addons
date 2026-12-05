@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0
+
+- **Mapa da casa.** O Walter lê os painéis do Home Assistant (todos os dashboards), os cômodos, os aparelhos, as
+  entidades (inclusive as que não estão expostas ao Assist), as cenas e os scripts. Com isso monta um mapa do que
+  existe em cada cômodo e do que cada botão do painel faz, e usa esse mapa para atender pedidos como "abre o YouTube
+  na TV do escritório" com o mesmo comando do botão. O mapa é refeito a cada 10 minutos.
+- Ferramentas novas: buscar no mapa, apertar um botão do painel e chamar um serviço do HA. O serviço livre só vale
+  para domínios de controle comum (luz, tomada, clima, mídia, cortina, cena, script etc.) e para entidades que
+  existem na casa.
+- **Segurança.** Portão, porta, fechadura e alarme sempre pedem confirmação antes. Serviços de sistema (add-ons,
+  shell, reinício, gravação) nunca são chamados. Comandos `adb` só valem se já estiverem num botão do painel ou
+  forem teclas, abrir um app ou abrir um link do YouTube, Netflix ou Spotify.
+- Quando um botão não tem nome claro, o Walter pergunta o que ele faz e guarda a resposta na memória da casa.
+- Opção nova: **Mapa da casa** (ligada por padrão).
+
 ## 1.3.1
 
 - **Previsão e lista de compras voltam sozinhas depois que o Home Assistant reinicia.** Na 1.3.0, logo depois de

@@ -78,6 +78,7 @@ class _Sessao:
     ultimo_prompt_ha: str | None = None   # o texto do HA só volta ao contexto quando muda
     ultima_memoria: str | None = None     # idem para a memória
     ultimo_quem: str | None = None        # idem para quem está falando
+    ultimo_mapa: str | None = None        # idem para o resumo do mapa da casa
     busca: bool = False                   # busca na web liberada nesta conversa (decidido no primeiro turno)
     quem: Quem = field(default_factory=Quem)
     turnos: int = 0
@@ -125,6 +126,8 @@ class Cerebro:
             s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES | {"web_search"}]
             s.busca = self.busca_liberada()
         self._identificar(s.quem, usuario or {}, dispositivo or {})
+        if self.ferramentas.mapa is not None:
+            await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
         s.turnos += 1
         s.mensagens.append({"role": "user", "content": [
@@ -167,6 +170,10 @@ class Cerebro:
         if memoria != s.ultima_memoria:
             partes.append(memoria)
             s.ultima_memoria = memoria
+        mapa = self.ferramentas.mapa.resumo() if self.ferramentas.mapa is not None else ""
+        if mapa and mapa != s.ultimo_mapa:
+            partes.append(mapa)
+            s.ultimo_mapa = mapa
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
         elif not pessoas and s.turnos == 1:

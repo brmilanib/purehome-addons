@@ -38,3 +38,6 @@ configuration:
   entidade_clima:
     name: Entidade de clima (opcional)
     description: Entidade weather usada na previsão do tempo (ex. weather.forecast_home). Em branco, o Walter usa a da casa.
+  mapa_da_casa:
+    name: Mapa da casa
+    description: O Walter lê os painéis, cômodos, aparelhos, cenas e scripts do Home Assistant para saber o que cada botão faz e usar os mesmos atalhos. Portão, porta, fechadura e alarme sempre pedem confirmação.
