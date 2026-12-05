@@ -14,6 +14,9 @@
   tomadas, scripts e botões do painel do mesmo cômodo (ou com nome parecido) e monta de novo pondo primeiro o que liga.
 - **Pedido em segundo plano:** o Walter diz que está ligando, não "pronto". Se falhar, aparece uma notificação
   "Walter" no Home Assistant, e na conversa seguinte ele sabe em que passo parou.
+- **Onde tocar.** O mapa lista os aparelhos que abrem o YouTube (por botão do painel ou pela lista de fontes da TV).
+  Se o pedido não diz onde ("coloca no YouTube..."), o Walter usa o único aparelho com YouTube, ou o do cômodo de onde
+  veio o pedido; se ficar em dúvida, pergunta ("no telão ou na TV da sala?").
 - **Log para depurar:** cada pedido, cada ferramenta (com os argumentos e o resultado resumido), cada ferramenta do
   Assist pedida ao HA e a resposta final aparecem no log do add-on (nível INFO).
 

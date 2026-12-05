@@ -128,8 +128,23 @@ class TestProntoHonesto(Base):
         await cer.conversar("c1", "e aí?", [LUZ])
         self.assertIn("parou no passo 2 de 5", falso.pedidos[2]["messages"][-1]["content"][0]["text"])
 
+    async def test_onde_tem_youtube(self) -> None:
+        self.ha.entidades.append({"entity_id": "media_player.tv_sala", "state": "on", "attributes": {
+            "friendly_name": "TV da sala", "source_list": ["HDMI 1", "Netflix", "YouTube"]}})
+        await self.mapa.atualizar()
+        onde = self.mapa.onde_tem_youtube()
+        self.assertEqual(len(onde), 2, onde)
+        self.assertIn("TV da sala (sem cômodo; media_player.tv_sala; fonte YouTube)", onde)
+        self.assertTrue(any(TV in o and "botão do painel" in o for o in onde))
+        self.assertIn("- Onde tem YouTube: ", self.mapa.resumo().split("\n")[1])
+        sala = self.mapa.buscar("tv da sala")["entidades"][0]
+        self.assertEqual(sala["youtube_na_fonte"], "YouTube")
+
     def test_prompt(self) -> None:
-        self.assertIn('sem o resultado da ferramenta dizer "Feito"', montar_sistema("walter"))
+        s = montar_sistema("walter")
+        self.assertIn('sem o resultado da ferramenta dizer "Feito"', s)
+        self.assertIn("Onde tem YouTube", s)
+        self.assertIn("pergunte em poucas palavras", s)
 
 
 if __name__ == "__main__":

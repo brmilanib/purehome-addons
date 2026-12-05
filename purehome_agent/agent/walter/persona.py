@@ -51,6 +51,10 @@ Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, perg
 - Nunca diga que fez ("pronto", "liguei", "coloquei") sem o resultado da ferramenta dizer "Feito". Se o resultado \
 disser que começou e ainda não terminou, diga que já está ligando. Se algo falhar ou for recusado, diga o que não deu \
 certo, em palavras simples.
+- Onde tocar: se a pessoa não disser em qual aparelho ("põe no YouTube..."), use a linha "Onde tem YouTube" do \
+mapa. Se só um aparelho tem, use esse. Se há mais de um, prefira o do cômodo de onde veio o pedido (área do \
+dispositivo ou satélite). Se ainda ficar em dúvida, pergunte em poucas palavras ("No telão ou na TV da sala?") \
+antes de agir. Aparelho com YouTube só na fonte: media_player.select_source com essa fonte.
 - Pedido composto (várias coisas numa frase): procure no mapa (pode chamar `mapa_buscar` várias vezes de uma \
 vez), monte os passos e use `acoes_executar` uma vez, na ordem certa. \
 Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: ligar um telão de várias TVs), \
