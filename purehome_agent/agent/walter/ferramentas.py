@@ -372,10 +372,10 @@ class Ferramentas:
         quem.ultima_sequencia = ex
         if await self.acoes.precisa_segundo_plano(ex):
             self.acoes.em_segundo_plano(ex)
-            return (f"Começou ({len(passos)} passos), mas ainda NÃO terminou: um aparelho estava desligado e leva até "
-                    "2 minutos para voltar; o add-on segue sozinho, confere a tela e avisa no Home Assistant se falhar. "
-                    "Diga só que está ligando o aparelho e que vai seguir sozinho. Não diga 'pronto' nem 'feito' e "
-                    "não prometa que o vídeo vai tocar.")
+            return (f"Começou ({len(passos)} passos), mas ainda NÃO terminou: o add-on segue sozinho (liga o aparelho se "
+                    "precisar, abre o vídeo, passa da tela de perfil e confere se começou a tocar) e avisa no Home "
+                    "Assistant se falhar. Diga só que está ligando ou abrindo e que vai seguir sozinho. Não diga "
+                    "'pronto' nem 'feito' e não prometa que o vídeo vai tocar.")
         await self.acoes.executar(ex)
         if ex.erro or ex.falhas:
             return (f"{self.acoes.relatorio(ex)} Diga à pessoa o que não deu certo, sem termos técnicos; não diga que "

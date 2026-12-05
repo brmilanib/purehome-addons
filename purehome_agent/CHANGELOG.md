@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.4.4
+
+- **Passa da tela "Quem está assistindo?" do YouTube.** Com a TV recém-ligada na tomada, o YouTube abre pedindo o
+  perfil e perde o vídeo. Agora o Walter confere se o vídeo está mesmo tocando, pela sessão de mídia da TV (estado
+  "tocando" e o título do vídeo). Se aparecer o seletor de perfil, ele aperta OK (o primeiro perfil já vem marcado),
+  espera e abre o vídeo de novo; se o vídeo estiver parado, manda play. Só diz que está tocando com essa confirmação,
+  e o título aparece no resultado.
+- O seletor é reconhecido pelo texto da tela. Como o YouTube da Fire TV pode esconder esse texto, também conta como
+  seletor a TV recém-ligada, no YouTube e sem vídeo na sessão de mídia.
+- **Aviso "Não foi possível detectar o seu controle remoto"** (Fire TV sem controle pareado, logo depois de ligar):
+  também sai com OK. Enquanto o app pedido não estiver na frente, o Walter reconhece os diálogos conhecidos, aperta OK,
+  espera e reabre o vídeo. Numa tela desconhecida, só reabre o vídeo, porque um OK na tela inicial abriria outro app.
+- **Usa os botões do controle do painel.** OK e play/pause são apertados pelos botões do controle remoto do painel
+  daquela TV (ex.: ● e play/pause do card da TV), achados no mapa pelo comando ou pelo nome. Sem botão no painel, manda a
+  tecla direto.
+- Vale também quando o YouTube é aberto por um botão ou script (ex.: o script que liga o telão e abre o YouTube): o
+  Walter acha a TV do mesmo cômodo ou da mesma vista do painel e confere nela.
+- Antes de conferir, ele espera a TV voltar e recarrega a integração Android TV, agora até 8 vezes.
+- Pedidos com YouTube rodam em segundo plano, porque a conferência leva de 10 a 40 segundos. O resultado vai para a
+  conversa seguinte e, se falhar, para uma notificação no HA.
+- Cena gravada a partir de um pedido com a TV desligada: se não estiver tocando 8 s depois de abrir, aperta OK e abre
+  de novo.
+
 ## 1.4.3
 
 - **Vai direto para o telão.** Um botão de YouTube no painel que chama um script (ex.: liga a tomada do telão e abre
