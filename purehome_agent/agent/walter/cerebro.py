@@ -21,12 +21,13 @@ import time
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import anthropic
 
 from .banco import Banco
+from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
 from .ferramentas import DEFINICOES, NOMES, Ferramentas
 from .persona import linha_agora, montar_sistema, texto_memoria
 
@@ -67,6 +68,9 @@ class _Sessao:
     ferramentas_ha: list[dict[str, Any]] | None = None  # congeladas no primeiro turno da conversa
     ultimo_prompt_ha: str | None = None   # o texto do HA só volta ao contexto quando muda
     ultima_memoria: str | None = None     # idem para a memória
+    ultimo_quem: str | None = None        # idem para quem está falando
+    quem: Quem = field(default_factory=Quem)
+    turnos: int = 0
     rodadas: int = 0
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
@@ -85,6 +89,7 @@ class Cerebro:
         self.cliente = cliente
         self.banco = banco
         self.ferramentas = ferramentas
+        self.ferramentas.persona = persona
         self.persona = persona
         self.modelo = modelo
         self.esforco = esforco
@@ -94,7 +99,8 @@ class Cerebro:
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
-                        prompt_ha: str = "") -> Resposta | PedidoFerramentas:
+                        prompt_ha: str = "", usuario: dict[str, Any] | None = None,
+                        dispositivo: dict[str, Any] | None = None) -> Resposta | PedidoFerramentas:
         self._limpar()
         comando = sem_palavra_de_ativacao(texto)
         if not comando:  # só "Ei, Jarvis": não vai para o Claude nem entra no histórico; volta a ouvir
@@ -105,20 +111,44 @@ class Cerebro:
         s.atualizada = time.monotonic()
         if s.ferramentas_ha is None:
             s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES]
+        self._identificar(s.quem, usuario or {}, dispositivo or {})
         s.rodadas = 0
+        s.turnos += 1
         s.mensagens.append({"role": "user", "content": [
             {"type": "text", "text": self._contexto(s, prompt_ha)},
             {"type": "text", "text": comando},
         ]})
         return await self._laco(conversa_id, s)
 
+    def _identificar(self, quem: Quem, usuario: dict[str, Any], dispositivo: dict[str, Any]) -> None:
+        """Pelo app/painel, o usuário logado no HA identifica a pessoa (se já estiver ligado a alguém da casa)."""
+        uid = str(usuario.get("id") or "") or None
+        if uid and uid != quem.ha_user_id:
+            quem.ha_user_id, quem.ha_user_nome = uid, str(usuario.get("nome") or "")
+            p = self.banco.pessoa_por_ha_user(uid)
+            if p is not None:
+                quem.pessoa_id = p.id
+        quem.dispositivo = str(dispositivo.get("nome") or quem.dispositivo)
+        quem.area = str(dispositivo.get("area") or quem.area)
+
     def _contexto(self, s: _Sessao, prompt_ha: str) -> str:
-        """Bloco de contexto do turno: hora sempre; memória e texto do HA só quando mudaram desde o último turno."""
-        memoria = texto_memoria(self.banco.buscar(limite=40))
+        """Bloco de contexto do turno: hora sempre; o resto só quando mudou desde o último turno."""
+        pessoas = self.banco.pessoas()
+        memoria = texto_memoria(self.banco.buscar(limite=40, pessoa_id=s.quem.pessoa_id))
+        quem = texto_quem(s.quem, self.banco.pessoa(s.quem.pessoa_id), pessoas)
         partes = [linha_agora(datetime.now())]
+        if quem != s.ultimo_quem:
+            partes.append(quem)
+            s.ultimo_quem = quem
         if memoria != s.ultima_memoria:
             partes.append(memoria)
             s.ultima_memoria = memoria
+        if s.quem.modo_conhecer:
+            partes.append(EM_ANDAMENTO)
+        elif not pessoas and s.turnos == 1:
+            desde = (datetime.now(timezone.utc) - timedelta(days=DIAS_SEM_INSISTIR)).isoformat(timespec="seconds")
+            if not self.banco.recusou_conhecer_desde(desde):
+                partes.append(OFERECER_PRIMEIRA_VEZ)
         if prompt_ha.strip() and prompt_ha != s.ultimo_prompt_ha:
             partes.append("Informações do Home Assistant:\n" + prompt_ha.strip())
             s.ultimo_prompt_ha = prompt_ha
@@ -158,7 +188,7 @@ class Cerebro:
             for b in usos:
                 args = b.input if isinstance(b.input, dict) else {}
                 if b.name in NOMES:
-                    conteudo, erro = await self.ferramentas.executar(b.name, args)
+                    conteudo, erro = await self.ferramentas.executar(b.name, args, s.quem)
                     resultados[b.id] = _tool_result(b.id, conteudo, erro)
                 else:
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
@@ -204,7 +234,7 @@ class Cerebro:
         self.banco.registrar_uso(
             "claude", self.modelo, u.input_tokens or 0, u.output_tokens or 0,
             getattr(u, "cache_read_input_tokens", 0) or 0, getattr(u, "cache_creation_input_tokens", 0) or 0,
-            segundos=time.monotonic() - inicio,
+            segundos=time.monotonic() - inicio, pessoa_id=s.quem.pessoa_id,
         )
         return msg
 

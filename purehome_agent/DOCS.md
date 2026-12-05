@@ -73,8 +73,11 @@ cuida da lista de compras.
 | Pedido | O que acontece |
 |---|---|
 | "Liga o escritório", "fecha o portão" | Usa as ferramentas do Assist (só entidades expostas). |
-| "Lembra que eu gosto do escritório a 23 graus" | Guarda na memória local (`/data/walter.db`). A memória entra em toda conversa. |
-| "Esquece que eu gosto de 23 graus" | Procura e apaga da memória. |
+| Primeira conversa depois de instalar | Se ainda não conhece ninguém, se apresenta e faz algumas perguntas, uma por vez (nome, quem mora ali, rotina, preferências). No fim pergunta se pode guardar; sem o sim, não grava nada. |
+| "Vamos nos conhecer de novo", "cadastra uma pessoa nova" | Refaz o primeiro contato de quem está falando, ou faz o de outra pessoa. |
+| "Sou o Bruno" | Passa a saber quem está falando até o fim da conversa. Pelo app ou painel do HA, usa o usuário logado. |
+| "Lembra que eu gosto do escritório a 23 graus" | Guarda na memória local (`/data/walter.db`), como da pessoa ou da casa. A memória da casa entra em toda conversa; a de cada pessoa, só na conversa com ela. |
+| "O que você sabe de mim?", "esquece isso" | Conta ou apaga o que guardou de quem está falando. |
 | "Põe leite e pão na lista", "o que tem na lista?" | Usa a lista de compras nativa do HA (entidade `todo`). |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
@@ -94,6 +97,7 @@ O uso do Claude (tokens) fica registrado em `/data/walter.db`, para o Portal cob
 ## Privacidade
 
 O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa para o portal. Com o Walter ligado, a frase
-falada, a lista de entidades expostas ao Assist e a memória da casa vão para a Anthropic a cada conversa, para o Claude
-responder. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
+falada, a lista de entidades expostas ao Assist, a memória da casa e a de quem está falando, o nome do usuário do HA e
+o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Claude responder. A memória e os
+consentimentos ficam só em `/data/walter.db`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.

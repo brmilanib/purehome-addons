@@ -433,6 +433,208 @@ class TestCerebro(Base):
             self.assertFalse(d["input_schema"]["additionalProperties"])
 
 
+# ───────────── conhecer a casa (pessoas e primeiro contato) ─────────────
+class TestPessoasNoBanco(Base):
+    def test_migracao_do_banco_da_1_1_3(self) -> None:
+        import sqlite3
+        caminho = Path(self.tmp.name) / "antigo.db"
+        con = sqlite3.connect(caminho)
+        con.executescript("""
+            CREATE TABLE memoria (id INTEGER PRIMARY KEY AUTOINCREMENT, categoria TEXT NOT NULL DEFAULT 'fato',
+              texto TEXT NOT NULL, busca TEXT NOT NULL, criado TEXT NOT NULL, atualizado TEXT NOT NULL,
+              ativo INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE uso (id INTEGER PRIMARY KEY AUTOINCREMENT, quando TEXT NOT NULL, servico TEXT NOT NULL,
+              modelo TEXT NOT NULL, entrada INTEGER NOT NULL DEFAULT 0, saida INTEGER NOT NULL DEFAULT 0,
+              cache_leitura INTEGER NOT NULL DEFAULT 0, cache_escrita INTEGER NOT NULL DEFAULT 0,
+              segundos REAL NOT NULL DEFAULT 0, enviado INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO memoria (categoria, texto, busca, criado, atualizado)
+              VALUES ('fato', 'O portão é da garagem', 'o portao e da garagem', 'x', 'x');
+        """)
+        con.commit()
+        con.close()
+        b = Banco(caminho)
+        self.addCleanup(b.fechar)
+        antigas = b.buscar("portao")
+        self.assertEqual([(m.texto, m.pessoa_id) for m in antigas], [("O portão é da garagem", None)])  # virou da casa
+        b.registrar_uso("claude", "m", 1, 1, pessoa_id=None)
+        Banco(caminho).fechar()  # abrir de novo não tenta migrar outra vez
+
+    def test_pessoas(self) -> None:
+        a = self.banco.salvar_pessoa("  Bruno ", "Bru")
+        self.assertEqual(self.banco.salvar_pessoa("bruno").id, a.id)  # mesmo nome não duplica
+        self.assertEqual(self.banco.pessoa(a.id).como_chamar, "Bru")  # como chamar não some
+        self.assertEqual(self.banco.pessoa_por_nome("bru").id, a.id)
+        self.assertEqual(self.banco.pessoa_por_nome("BRUNO").id, a.id)
+        self.assertIsNone(self.banco.pessoa_por_nome("Ana"))
+        ana = self.banco.salvar_pessoa("Ana")
+        self.banco.vincular_ha_user(a.id, "u1")
+        self.banco.vincular_ha_user(ana.id, "u1")  # o usuário do HA passa para a Ana
+        self.assertEqual(self.banco.pessoa_por_ha_user("u1").id, ana.id)
+        self.assertIsNone(self.banco.pessoa(a.id).ha_user_id)
+
+    def test_memoria_de_uma_pessoa_nao_aparece_para_outra(self) -> None:
+        bruno, ana = self.banco.salvar_pessoa("Bruno"), self.banco.salvar_pessoa("Ana")
+        casa = self.banco.lembrar("O portão é da garagem", "fato")
+        mb = self.banco.lembrar("Gosta do ar a 23 graus", "preferencia", bruno.id)
+        ma = self.banco.lembrar("Gosta do ar a 21 graus", "preferencia", ana.id)
+        self.assertEqual({m.id for m in self.banco.buscar(pessoa_id=bruno.id)}, {casa.id, mb.id})
+        self.assertEqual({m.id for m in self.banco.buscar(pessoa_id=None)}, {casa.id})
+        self.assertEqual({m.id for m in self.banco.buscar(pessoa_id=ana.id, escopo="pessoa")}, {ma.id})
+        self.assertEqual(self.banco.esquecer([ma.id], bruno.id), 0)  # o Bruno não apaga a memória da Ana
+        self.assertEqual(self.banco.esquecer([ma.id], ana.id), 1)
+        # o mesmo texto pode existir na casa e na pessoa sem se misturar
+        self.assertNotEqual(self.banco.lembrar("Gosta de jazz", "preferencia", bruno.id).id,
+                            self.banco.lembrar("Gosta de jazz", "preferencia").id)
+
+    def test_consentimentos(self) -> None:
+        p = self.banco.salvar_pessoa("Bruno")
+        self.banco.registrar_consentimento(p.id, "conhecer", "Posso guardar?", True)
+        c = self.banco.consentimentos(p.id, "conhecer")
+        self.assertEqual((len(c), c[0].aceito, c[0].revogado), (1, True, None))
+        self.assertFalse(self.banco.recusou_conhecer_desde(""))
+        self.banco.registrar_consentimento(None, "conhecer", "Posso guardar?", False)
+        self.assertTrue(self.banco.recusou_conhecer_desde(""))
+
+
+def _contexto_do_pedido(pedido: dict[str, Any], indice: int = -1) -> str:
+    """Texto do bloco <contexto> da última (ou da indice-ésima) mensagem do usuário com texto."""
+    turnos = [m for m in pedido["messages"] if m["role"] == "user" and isinstance(m["content"], list)
+              and m["content"] and m["content"][0].get("type") == "text"]
+    return turnos[indice]["content"][0]["text"]
+
+
+SALVAR_BRUNO = {
+    "confirmado": True, "nome": "Bruno", "como_chamar": "Bru",
+    "itens": [
+        {"texto": "O Bruno acorda às 6h30", "categoria": "rotina", "escopo": "pessoa"},
+        {"texto": "O Bruno gosta do ar a 23 graus", "categoria": "preferencia", "escopo": "pessoa"},
+        {"texto": "Moram na casa o Bruno e a Ana", "categoria": "pessoa", "escopo": "casa"},
+    ],
+}
+
+
+class TestConhecerACasa(Base):
+    async def test_primeiro_contato_completo(self) -> None:
+        cer, falso = await self.cerebro([
+            msg([uso("k1", "conhecer_iniciar", {"modo": "primeira_vez"})], "tool_use"),
+            msg([texto("Oi! Eu sou o Walter, o assistente da casa. Como você se chama?")]),
+            msg([texto("Prazer, Bru! Quem mais mora aí?")]),
+            msg([texto("Que horas você costuma acordar?")]),
+            msg([texto("E o ar, você gosta mais frio ou mais quente?")]),
+            msg([texto("Então: você é o Bru, mora com a Ana, acorda às 6h30 e gosta do ar a 23 graus. "
+                       "Posso guardar o que aprendi para lembrar de você?")]),
+            msg([uso("k2", "conhecer_salvar", SALVAR_BRUNO)], "tool_use"),
+            msg([texto("Guardado. Obrigado, Bru!")]),
+        ])
+        falas = ["oi", "Bruno, pode me chamar de Bru", "minha esposa Ana", "seis e meia", "23 graus", "pode sim"]
+        respostas = [await cer.conversar("c1", f, []) for f in falas[:5]]
+        self.assertTrue(all(r.continuar for r in respostas))  # perguntas mantêm o satélite ouvindo
+        self.assertEqual(self.banco.pessoas(), [])  # nada é gravado antes do "pode sim"
+        self.assertEqual((await cer.conversar("c1", falas[5], [])).texto, "Guardado. Obrigado, Bru!")
+
+        # 1º turno: oferece se conhecer; o roteiro volta no tool_result de conhecer_iniciar
+        self.assertIn("ainda não conhece ninguém", _contexto_do_pedido(falso.pedidos[0]))
+        roteiro = falso.pedidos[1]["messages"][-1]["content"][0]["content"]
+        self.assertIn("UMA pergunta por vez", roteiro)
+        self.assertIn("Eu sou Walter", roteiro)
+        # turnos seguintes: lembrete curto
+        self.assertIn("Primeiro contato em andamento", _contexto_do_pedido(falso.pedidos[2]))
+
+        bruno = self.banco.pessoa_por_nome("Bruno")
+        self.assertEqual(bruno.como_chamar, "Bru")
+        self.assertEqual({m.texto for m in self.banco.buscar(pessoa_id=bruno.id, escopo="pessoa")},
+                         {"O Bruno acorda às 6h30", "O Bruno gosta do ar a 23 graus"})
+        self.assertEqual([m.texto for m in self.banco.buscar(escopo="casa")], ["Moram na casa o Bruno e a Ana"])
+        self.assertEqual(self.banco.status_conhecer(bruno.id), "concluido")
+        self.assertTrue(self.banco.consentimentos(bruno.id, "conhecer")[0].aceito)
+        self.assertEqual(cer.sessoes["c1"].quem.pessoa_id, bruno.id)  # passa a saber quem está falando
+
+    async def test_nao_guarda_sem_o_sim_e_nao_insiste(self) -> None:
+        cer, falso = await self.cerebro([
+            msg([uso("k1", "conhecer_salvar", {"confirmado": False, "nome": "", "como_chamar": "", "itens": []})],
+                "tool_use"),
+            msg([texto("Tudo bem, fica para outra hora.")]),
+            msg([texto("Pronto.")]),
+        ])
+        await cer.conversar("c1", "agora não", [])
+        self.assertIn("não guardei nada", falso.pedidos[1]["messages"][-1]["content"][0]["content"])
+        self.assertEqual((self.banco.pessoas(), self.banco.buscar()), ([], []))
+        self.assertFalse(self.banco.consentimentos(tipo="conhecer")[0].aceito)
+        await cer.conversar("c2", "liga a luz", [])  # outra conversa: não oferece de novo tão cedo
+        self.assertNotIn("ainda não conhece ninguém", _contexto_do_pedido(falso.pedidos[2]))
+
+    async def test_conhecer_salvar_sem_nome_e_erro(self) -> None:
+        conteudo, erro = await self.ferr.executar("conhecer_salvar", {**SALVAR_BRUNO, "nome": ""})
+        self.assertTrue(erro)
+        self.assertIn("Falta o nome", conteudo)
+        self.assertEqual(self.banco.pessoas(), [])
+
+    async def test_o_que_voce_sabe_de_mim(self) -> None:
+        from agent.walter.conhecer import Quem
+        bruno = self.banco.salvar_pessoa("Bruno")
+        self.banco.lembrar("Gosta de jazz", "preferencia", bruno.id)
+        self.banco.lembrar("Gosta de samba", "preferencia", self.banco.salvar_pessoa("Ana").id)
+        quem = Quem()
+        conteudo, erro = await self.ferr.executar("memoria_buscar", {"consulta": "", "escopo": "pessoa"}, quem)
+        self.assertTrue(erro)  # sem saber quem fala, não responde sobre "mim"
+        await self.ferr.executar("pessoa_identificar", {"nome": "bruno"}, quem)
+        self.assertEqual(quem.pessoa_id, bruno.id)
+        conteudo, _ = await self.ferr.executar("memoria_buscar", {"consulta": "", "escopo": "pessoa"}, quem)
+        self.assertIn("jazz", conteudo)
+        self.assertNotIn("samba", conteudo)
+        conteudo, erro = await self.ferr.executar("memoria_lembrar",
+                                                  {"texto": "Não gosta de ser chamado de senhor",
+                                                   "categoria": "preferencia", "escopo": "pessoa"}, quem)
+        self.assertFalse(erro)
+        self.assertEqual(self.banco.buscar("senhor"), [])  # não virou memória da casa
+        self.assertEqual(len(self.banco.buscar("senhor", pessoa_id=bruno.id, escopo="pessoa")), 1)
+        conteudo, erro = await self.ferr.executar("pessoa_identificar", {"nome": "Carlos"}, quem)
+        self.assertIn("Não conheço", conteudo)
+
+    async def test_de_novo_e_nova_pessoa(self) -> None:
+        from agent.walter.conhecer import Quem
+        quem = Quem()
+        conteudo, _ = await self.ferr.executar("conhecer_iniciar", {"modo": "de_novo"}, quem)
+        self.assertIn("primeiro pergunte o nome", conteudo)
+        self.assertIsNone(quem.modo_conhecer)
+        bruno = self.banco.salvar_pessoa("Bruno")
+        quem.pessoa_id = bruno.id
+        conteudo, _ = await self.ferr.executar("conhecer_iniciar", {"modo": "de_novo"}, quem)
+        self.assertIn("já é conhecida (Bruno)", conteudo)
+        # de novo, sem repetir o nome: atualiza a mesma pessoa
+        await self.ferr.executar("conhecer_salvar", {"confirmado": True, "nome": "", "como_chamar": "Bru", "itens": []}, quem)
+        self.assertEqual((len(self.banco.pessoas()), self.banco.pessoa(bruno.id).como_chamar), (1, "Bru"))
+        # "cadastra uma pessoa nova": quem fala passa a ser a pessoa nova
+        await self.ferr.executar("conhecer_iniciar", {"modo": "nova_pessoa"}, quem)
+        self.assertEqual(quem.modo_conhecer, "nova_pessoa")
+        await self.ferr.executar("conhecer_salvar", {"confirmado": True, "nome": "Ana", "como_chamar": "",
+                                                     "itens": []}, quem)
+        self.assertEqual(self.banco.pessoa(quem.pessoa_id).nome, "Ana")
+        self.assertIsNone(quem.modo_conhecer)
+
+    async def test_usuario_do_ha_e_dispositivo(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        self.banco.lembrar("Gosta de jazz", "preferencia", bruno.id)
+        cer, falso = await self.cerebro([msg([texto("Oi, Bruno!")]), msg([texto("Oi!")])])
+        await cer.conversar("c1", "oi", [], usuario={"id": "u-bruno", "nome": "bruno"},
+                            dispositivo={"id": "d1", "nome": "Walter Mac mini", "area": "Escritório"})
+        ctx = _contexto_do_pedido(falso.pedidos[0])
+        self.assertIn("Quem está falando: Bruno", ctx)
+        self.assertIn("Gosta de jazz", ctx)
+        self.assertIn('"Walter Mac mini" (área: Escritório)', ctx)
+        self.assertNotIn("ainda não conhece ninguém", ctx)
+        with self.banco._lock:
+            self.assertEqual(self.banco._con.execute("SELECT pessoa_id FROM uso").fetchone()[0], bruno.id)
+        # usuário do HA que ainda não é ninguém da casa: aparece pelo nome, e se identificar liga os dois
+        await cer.conversar("c2", "oi", [], usuario={"id": "u-novo", "nome": "Ana"})
+        ctx = _contexto_do_pedido(falso.pedidos[1])
+        self.assertIn('usuário do Home Assistant "Ana"', ctx)
+        self.assertNotIn("Gosta de jazz", ctx)  # memória do Bruno não aparece para outra pessoa
+        ana = self.banco.salvar_pessoa("Ana")
+        await self.ferr.executar("pessoa_identificar", {"nome": "Ana"}, cer.sessoes["c2"].quem)
+        self.assertEqual(self.banco.pessoa(ana.id).ha_user_id, "u-novo")
+
+
 # ───────────── servidor e instalação ─────────────
 class TestServidor(Base):
     async def test_autenticacao_e_rotas(self) -> None:

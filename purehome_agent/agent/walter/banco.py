@@ -1,4 +1,5 @@
-"""Banco local do Walter (SQLite em /data/walter.db): memória do cliente e medição de uso."""
+"""Banco local do Walter (SQLite em /data/walter.db): pessoas, memória (da casa ou de cada pessoa), primeiro contato,
+consentimentos e medição de uso. Tudo fica no equipamento do cliente."""
 from __future__ import annotations
 
 import sqlite3
@@ -31,7 +32,32 @@ CREATE TABLE IF NOT EXISTS uso (
     segundos REAL NOT NULL DEFAULT 0,
     enviado INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS pessoas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    busca TEXT NOT NULL,
+    como_chamar TEXT NOT NULL DEFAULT '',
+    ha_user_id TEXT,
+    criado TEXT NOT NULL,
+    ativo INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS conhecer (
+    pessoa_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL,
+    atualizado TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS consentimentos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pessoa_id INTEGER,
+    tipo TEXT NOT NULL,
+    pergunta TEXT NOT NULL,
+    aceito INTEGER NOT NULL,
+    quando TEXT NOT NULL,
+    revogado TEXT
+);
 """
+# colunas novas em tabelas da 1.1.x (o ALTER só roda se a coluna ainda não existir)
+MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"))
 
 CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo")
 
@@ -52,6 +78,30 @@ class Lembranca:
     categoria: str
     texto: str
     atualizado: str
+    pessoa_id: int | None = None  # None = memória da casa
+
+
+@dataclass
+class Pessoa:
+    id: int
+    nome: str
+    como_chamar: str
+    ha_user_id: str | None
+
+    @property
+    def chamar(self) -> str:
+        return self.como_chamar or self.nome
+
+
+@dataclass
+class Consentimento:
+    id: int
+    pessoa_id: int | None
+    tipo: str
+    pergunta: str
+    aceito: bool
+    quando: str
+    revogado: str | None
 
 
 class Banco:
@@ -60,38 +110,58 @@ class Banco:
         self._lock = threading.Lock()
         self._con = sqlite3.connect(self.caminho, check_same_thread=False)
         self._con.executescript(ESQUEMA)
+        for tabela, coluna, tipo in MIGRACOES:
+            colunas = {linha[1] for linha in self._con.execute(f"PRAGMA table_info({tabela})")}
+            if coluna not in colunas:
+                self._con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
+        self._con.execute("CREATE INDEX IF NOT EXISTS memoria_pessoa ON memoria (pessoa_id, ativo)")
         self._con.commit()
 
     def fechar(self) -> None:
         self._con.close()
 
     # ───────────── memória ─────────────
-    def lembrar(self, texto: str, categoria: str = "fato") -> Lembranca:
+    def lembrar(self, texto: str, categoria: str = "fato", pessoa_id: int | None = None) -> Lembranca:
+        """Guarda na memória da casa (pessoa_id None) ou de uma pessoa. Texto igual no mesmo escopo só é atualizado."""
         texto = " ".join(texto.split())
         if not texto:
             raise ValueError("texto vazio")
         categoria = categoria if categoria in CATEGORIAS else "fato"
         busca = normalizar(texto)
         with self._lock:
-            ja = self._con.execute("SELECT id FROM memoria WHERE ativo = 1 AND busca = ?", (busca,)).fetchone()
+            ja = self._con.execute("SELECT id FROM memoria WHERE ativo = 1 AND busca = ? AND pessoa_id IS ?",
+                                   (busca, pessoa_id)).fetchone()
             quando = agora()
             if ja:
                 self._con.execute("UPDATE memoria SET atualizado = ?, categoria = ? WHERE id = ?", (quando, categoria, ja[0]))
                 mid = ja[0]
             else:
                 cur = self._con.execute(
-                    "INSERT INTO memoria (categoria, texto, busca, criado, atualizado) VALUES (?, ?, ?, ?, ?)",
-                    (categoria, texto, busca, quando, quando),
+                    "INSERT INTO memoria (categoria, texto, busca, criado, atualizado, pessoa_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (categoria, texto, busca, quando, quando, pessoa_id),
                 )
                 mid = cur.lastrowid
             self._con.commit()
-        return Lembranca(int(mid), categoria, texto, quando)
+        return Lembranca(int(mid), categoria, texto, quando, pessoa_id)
 
-    def buscar(self, consulta: str = "", limite: int = 20) -> list[Lembranca]:
+    @staticmethod
+    def _escopo(sql: str, args: list[object], escopo: str, pessoa_id: int | None) -> str:
+        """casa = só da casa; pessoa = só da pessoa; visivel = da casa + da pessoa (nunca a de outra pessoa)."""
+        if escopo == "casa" or (escopo == "visivel" and pessoa_id is None):
+            return sql + " AND pessoa_id IS NULL"
+        if escopo == "pessoa":
+            args.append(pessoa_id if pessoa_id is not None else -1)
+            return sql + " AND pessoa_id = ?"
+        args.append(pessoa_id)
+        return sql + " AND (pessoa_id IS NULL OR pessoa_id = ?)"
+
+    def buscar(self, consulta: str = "", limite: int = 20, pessoa_id: int | None = None,
+               escopo: str = "visivel") -> list[Lembranca]:
         """Lembranças ativas que têm todas as palavras da consulta (sem acento). Consulta vazia = mais recentes."""
         palavras = [p for p in normalizar(consulta).split() if len(p) > 2]
-        sql = "SELECT id, categoria, texto, atualizado FROM memoria WHERE ativo = 1"
         args: list[object] = []
+        sql = self._escopo("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1",
+                           args, escopo, pessoa_id)
         for p in palavras:
             sql += " AND busca LIKE ?"
             args.append(f"%{p}%")
@@ -101,25 +171,133 @@ class Banco:
             linhas = self._con.execute(sql, args).fetchall()
         return [Lembranca(*linha) for linha in linhas]
 
-    def esquecer(self, ids: list[int]) -> int:
+    def esquecer(self, ids: list[int], pessoa_id: int | None = None) -> int:
+        """Apaga lembranças da casa ou da própria pessoa; a memória de outra pessoa não é apagada."""
         if not ids:
             return 0
+        args: list[object] = [agora(), *ids]
+        sql = self._escopo(f"UPDATE memoria SET ativo = 0, atualizado = ? WHERE ativo = 1 AND id IN ({','.join('?' * len(ids))})",
+                           args, "visivel", pessoa_id)
         with self._lock:
-            cur = self._con.execute(
-                f"UPDATE memoria SET ativo = 0, atualizado = ? WHERE ativo = 1 AND id IN ({','.join('?' * len(ids))})",
-                [agora(), *ids],
-            )
+            cur = self._con.execute(sql, args)
             self._con.commit()
         return cur.rowcount
 
+    # ───────────── pessoas ─────────────
+    _COLS_PESSOA = "id, nome, como_chamar, ha_user_id"
+
+    def pessoas(self) -> list[Pessoa]:
+        with self._lock:
+            linhas = self._con.execute(f"SELECT {self._COLS_PESSOA} FROM pessoas WHERE ativo = 1 ORDER BY id").fetchall()
+        return [Pessoa(*linha) for linha in linhas]
+
+    def pessoa(self, pessoa_id: int | None) -> Pessoa | None:
+        if pessoa_id is None:
+            return None
+        with self._lock:
+            linha = self._con.execute(f"SELECT {self._COLS_PESSOA} FROM pessoas WHERE ativo = 1 AND id = ?",
+                                      (pessoa_id,)).fetchone()
+        return Pessoa(*linha) if linha else None
+
+    def pessoa_por_nome(self, nome: str) -> Pessoa | None:
+        """Acha pelo nome ou pelo jeito de chamar, sem acento e sem diferença de maiúsculas."""
+        alvo = normalizar(" ".join(nome.split()))
+        if not alvo:
+            return None
+        for p in self.pessoas():
+            if alvo in (normalizar(p.nome), normalizar(p.como_chamar)):
+                return p
+        return None
+
+    def pessoa_por_ha_user(self, ha_user_id: str) -> Pessoa | None:
+        if not ha_user_id:
+            return None
+        with self._lock:
+            linha = self._con.execute(f"SELECT {self._COLS_PESSOA} FROM pessoas WHERE ativo = 1 AND ha_user_id = ?",
+                                      (ha_user_id,)).fetchone()
+        return Pessoa(*linha) if linha else None
+
+    def salvar_pessoa(self, nome: str, como_chamar: str = "", ha_user_id: str | None = None) -> Pessoa:
+        """Cria a pessoa ou atualiza a que tem o mesmo nome (como chamar e usuário do HA só mudam se vierem)."""
+        nome = " ".join(nome.split())
+        if not nome:
+            raise ValueError("nome vazio")
+        como_chamar = " ".join(como_chamar.split())
+        existente = self.pessoa_por_nome(nome)
+        with self._lock:
+            if existente:
+                self._con.execute(
+                    "UPDATE pessoas SET como_chamar = COALESCE(NULLIF(?, ''), como_chamar), "
+                    "ha_user_id = COALESCE(?, ha_user_id) WHERE id = ?", (como_chamar, ha_user_id, existente.id))
+                pid = existente.id
+            else:
+                cur = self._con.execute(
+                    "INSERT INTO pessoas (nome, busca, como_chamar, ha_user_id, criado) VALUES (?, ?, ?, ?, ?)",
+                    (nome, normalizar(nome), como_chamar, ha_user_id, agora()))
+                pid = int(cur.lastrowid)
+            self._con.commit()
+        p = self.pessoa(pid)
+        assert p is not None
+        return p
+
+    def vincular_ha_user(self, pessoa_id: int, ha_user_id: str) -> None:
+        with self._lock:
+            self._con.execute("UPDATE pessoas SET ha_user_id = NULL WHERE ha_user_id = ?", (ha_user_id,))
+            self._con.execute("UPDATE pessoas SET ha_user_id = ? WHERE id = ?", (ha_user_id, pessoa_id))
+            self._con.commit()
+
+    # ───────────── primeiro contato e consentimentos ─────────────
+    def marcar_conhecer(self, pessoa_id: int, status: str) -> None:
+        with self._lock:
+            self._con.execute("INSERT INTO conhecer (pessoa_id, status, atualizado) VALUES (?, ?, ?) "
+                              "ON CONFLICT(pessoa_id) DO UPDATE SET status = excluded.status, atualizado = excluded.atualizado",
+                              (pessoa_id, status, agora()))
+            self._con.commit()
+
+    def status_conhecer(self, pessoa_id: int) -> str | None:
+        with self._lock:
+            linha = self._con.execute("SELECT status FROM conhecer WHERE pessoa_id = ?", (pessoa_id,)).fetchone()
+        return linha[0] if linha else None
+
+    def registrar_consentimento(self, pessoa_id: int | None, tipo: str, pergunta: str, aceito: bool) -> Consentimento:
+        quando = agora()
+        with self._lock:
+            cur = self._con.execute(
+                "INSERT INTO consentimentos (pessoa_id, tipo, pergunta, aceito, quando) VALUES (?, ?, ?, ?, ?)",
+                (pessoa_id, tipo, pergunta, int(aceito), quando))
+            self._con.commit()
+        return Consentimento(int(cur.lastrowid), pessoa_id, tipo, pergunta, aceito, quando, None)
+
+    def consentimentos(self, pessoa_id: int | None = None, tipo: str = "") -> list[Consentimento]:
+        sql = "SELECT id, pessoa_id, tipo, pergunta, aceito, quando, revogado FROM consentimentos WHERE 1 = 1"
+        args: list[object] = []
+        if pessoa_id is not None:
+            sql += " AND pessoa_id = ?"
+            args.append(pessoa_id)
+        if tipo:
+            sql += " AND tipo = ?"
+            args.append(tipo)
+        with self._lock:
+            linhas = self._con.execute(sql + " ORDER BY id", args).fetchall()
+        return [Consentimento(i, p, t, pg, bool(a), q, r) for i, p, t, pg, a, q, r in linhas]
+
+    def recusou_conhecer_desde(self, desde: str) -> bool:
+        """Alguém recusou o primeiro contato da casa (sem pessoa) depois de `desde`? Evita insistir."""
+        with self._lock:
+            linha = self._con.execute(
+                "SELECT 1 FROM consentimentos WHERE tipo = 'conhecer' AND aceito = 0 AND quando >= ? LIMIT 1",
+                (desde,)).fetchone()
+        return linha is not None
+
     # ───────────── uso ─────────────
     def registrar_uso(self, servico: str, modelo: str, entrada: int = 0, saida: int = 0,
-                      cache_leitura: int = 0, cache_escrita: int = 0, segundos: float = 0) -> None:
+                      cache_leitura: int = 0, cache_escrita: int = 0, segundos: float = 0,
+                      pessoa_id: int | None = None) -> None:
         with self._lock:
             self._con.execute(
-                "INSERT INTO uso (quando, servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (agora(), servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos),
+                "INSERT INTO uso (quando, servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, pessoa_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (agora(), servico, modelo, entrada, saida, cache_leitura, cache_escrita, segundos, pessoa_id),
             )
             self._con.commit()
 

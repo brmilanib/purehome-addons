@@ -47,9 +47,11 @@ class ClienteWalter:
     async def saude(self) -> dict[str, Any]:
         return await self._req("GET", "/v1/saude")
 
-    async def conversar(self, conversa_id: str, texto: str, ferramentas: list[dict[str, Any]], prompt_ha: str) -> dict[str, Any]:
+    async def conversar(self, conversa_id: str, texto: str, ferramentas: list[dict[str, Any]], prompt_ha: str,
+                        usuario: dict[str, Any] | None = None, dispositivo: dict[str, Any] | None = None) -> dict[str, Any]:
         return await self._req("POST", "/v1/conversa", {
             "conversa_id": conversa_id, "texto": texto, "ferramentas": ferramentas, "prompt_ha": prompt_ha,
+            "usuario": usuario, "dispositivo": dispositivo,
         })
 
     async def continuar(self, rodada: str, resultados: list[dict[str, Any]]) -> dict[str, Any]:
