@@ -148,7 +148,7 @@ class TestProntoHonesto(Base):
         self.assertIn("pergunte em poucas palavras", s)
         self.assertIn("vá direto nele, sem perguntar", s)
         self.assertIn("nomes que o cliente usa", s)
-        self.assertIn('"Conferido: YouTube aberto"', s)
+        self.assertIn('"Conferido: tocando no YouTube"', s)
 
 
 if __name__ == "__main__":

@@ -469,6 +469,20 @@ class MapaCasa:
             return PACOTE_YOUTUBE_FIRETV
         return ""
 
+    def tv_do_youtube(self, perto_de: list[str]) -> str:
+        """TV que abre o YouTube perto destas entidades (ex.: o script do telão): mesmo cômodo ou mesma vista do painel;
+        com mais de uma, a que tem app de YouTube conhecido (botão no painel ou Fire TV). '' = não sei qual."""
+        m = self.mapa
+        refs = [m.entidades[e] for e in perto_de if e in m.entidades]
+        areas = {r.area for r in refs if r.area}
+        vistas = {v for r in refs for v in r.vistas}
+        tvs = [e for e in m.entidades.values() if e.entity_id.startswith("media_player.")
+               and ((e.area and e.area in areas) or (vistas & set(e.vistas)))]
+        com_app = [e.entity_id for e in tvs if self.pacote_youtube(e.entity_id)]
+        if len(com_app) == 1:
+            return com_app[0]
+        return tvs[0].entity_id if len(tvs) == 1 else ""
+
     def adb_dos_paineis(self) -> set[str]:
         return {str(a.dados.get("command")) for a in self.mapa.atalhos.values()
                 if a.dominio == "androidtv" and a.servico == "adb_command" and a.dados.get("command")}

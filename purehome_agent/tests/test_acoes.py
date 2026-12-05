@@ -71,6 +71,11 @@ class HACasa(HAFalso):
         self.scripts: dict[str, dict[str, Any]] = {}
         self.foco = "com.amazon.tv.launcher/.ui.HomeActivity"
         self.responde_foco = True
+        self.frio = not tv_disponivel   # ligou agora: o YouTube abre pedindo o perfil
+        self.tela = "launcher"
+        self.midia: int | None = None    # 3 = tocando, 2 = pausado
+        self.comeca_pausado = False
+        self.esconde_texto = False
         self._tv()["state"] = "idle" if tv_disponivel else "unavailable"
 
     def _tv(self) -> dict[str, Any]:
@@ -85,16 +90,41 @@ class HACasa(HAFalso):
                 self._tv()["state"] = "idle"
         if dominio == "androidtv" and self._tv()["state"] == "unavailable":
             raise AssertionError("adb com a TV indisponível")
-        if dominio == "androidtv":  # a TV de verdade: link sem app = tela "Abrir com"; dumpsys responde o foco
-            cmd = str(dados.get("command", ""))
-            at = self._tv().setdefault("attributes", {})
-            if cmd.startswith("am start"):
-                fim = cmd.split()[-1]
-                self.foco = ("com.exemplo.youtube.tv/dev.cobalt.app.MainActivity" if fim.startswith("com.exemplo.youtube")
-                             else "android/com.android.internal.app.ResolverActivity")
-            if cmd.startswith("dumpsys") and self.responde_foco:
-                at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
+        if dominio == "androidtv":
+            self._tv_responde(str(dados.get("command", "")))
         return await super().servico(dominio, servico, dados, resposta)
+
+    def _tv_responde(self, cmd: str) -> None:
+        """Como uma Fire TV: link sem app = "Abrir com"; YouTube a frio = "Quem está assistindo?" (OK escolhe o
+        perfil, mas o vídeo do link se perde); dumpsys/uiautomator respondem em adb_response."""
+        at = self._tv().setdefault("attributes", {})
+        if cmd.startswith("am start"):
+            if not cmd.split()[-1].startswith("com.exemplo.youtube"):
+                self.tela, self.foco = "launcher", "android/com.android.internal.app.ResolverActivity"
+            elif self.frio:
+                self.tela, self.foco = "perfil", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
+            else:
+                self.tela, self.foco = "video", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
+                self.midia = 2 if self.comeca_pausado else 3
+        elif cmd == "input keyevent KEYCODE_DPAD_CENTER" and self.tela == "perfil":
+            self.tela, self.frio = "inicio", False
+        elif cmd in ("input keyevent KEYCODE_MEDIA_PLAY", "input keyevent KEYCODE_DPAD_CENTER") and self.midia == 2:
+            self.midia = 3
+        if not self.responde_foco:
+            return
+        if cmd.startswith("dumpsys window"):
+            at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
+        elif cmd.startswith("dumpsys media_session"):
+            at["adb_response"] = (
+                "    package=com.exemplo.youtube.tv\n"
+                f"      state=PlaybackState {{state={self.midia or 0}, position=1000, speed=1.0}}\n"
+                "      metadata: size=3, description=" + ("Vídeo de teste, Canal, null" if self.midia else "null") + "\n")
+        elif cmd.startswith("uiautomator") and self.esconde_texto:
+            at["adb_response"] = "UI hierchary dumped to: /dev/tty"
+        elif cmd.startswith("uiautomator"):
+            texto = {"perfil": "Quem está assistindo?", "inicio": "Início"}.get(self.tela, "")
+            at["adb_response"] = f'<node text="{texto}" /><node text="Assistir como visitante" />' if \
+                self.tela == "perfil" else f'<node text="{texto}" />'
 
     async def salvar_script(self, object_id: str, config: dict[str, Any]) -> Any:
         self.scripts[object_id] = config
@@ -122,11 +152,14 @@ class WSCasa(WSFalso):
 
 
 def _rapido(teste: unittest.TestCase) -> None:
-    antigos = (acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S)
-    acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S = 0.03, 0.03, 0.01, 0.0
+    nomes = ("ESPERA_LIGAR_S", "ESPERA_RECARGA_S", "CONSULTA_S", "CONFERIR_APP_S", "ESPERA_PERFIL_S")
+    antigos = {n: getattr(acoes, n) for n in nomes}
+    for n, v in zip(nomes, (0.03, 0.03, 0.01, 0.0, 0.0)):
+        setattr(acoes, n, v)
 
     def voltar() -> None:
-        acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S = antigos
+        for n, v in antigos.items():
+            setattr(acoes, n, v)
     teste.addCleanup(voltar)
 
 
@@ -173,14 +206,17 @@ class TestAcoes(Base):
         await self.esperar_fundo()
         ex = quem.ultima_sequencia
         self.assertEqual((ex.feitos, ex.erro, ex.terminou), (5, "", True))
-        self.assertEqual(self.servicos(), [
+        self.assertEqual([s for s in self.servicos() if s[0] != "androidtv"], [
             ("switch", "turn_on"), ("homeassistant", "reload_config_entry"), ("homeassistant", "reload_config_entry"),
-            ("androidtv", "adb_command"), ("androidtv", "adb_command"),  # abre o vídeo e confere a tela
             ("input_number", "set_value"), ("light", "turn_off"), ("light", "turn_on")])
         self.assertIn(TV, ex.precisou_ligar)
-        self.assertEqual((ex.confirmados, ex.falhas), (["YouTube aberto na TV"], []))
+        # a frio: abre, vê o seletor de perfil, aperta OK, abre o vídeo de novo e confere que está tocando
+        self.assertEqual((ex.confirmados, ex.falhas), (["tocando no YouTube: Vídeo de teste"], []))
         adb = [c[2]["command"] for c in self.ha.chamadas if c[0] == "androidtv"]
-        self.assertEqual(adb, [VIDEO + " com.exemplo.youtube.tv", "dumpsys window | grep mCurrentFocus"])
+        aberturas = [i for i, c in enumerate(adb) if c == VIDEO + " com.exemplo.youtube.tv"]
+        self.assertEqual(len(aberturas), 2, adb)
+        self.assertIn("input keyevent KEYCODE_DPAD_CENTER", adb[aberturas[0]:aberturas[1]])
+        self.assertIn("uiautomator dump /dev/tty", adb[aberturas[0]:aberturas[1]])
 
     async def test_aparelho_que_nao_volta_para_a_sequencia(self) -> None:
         self.montar(HACasa(recargas=99))
@@ -195,8 +231,13 @@ class TestAcoes(Base):
 
     async def test_tudo_disponivel_executa_na_hora(self) -> None:
         self.montar(HACasa(tv_disponivel=True))
-        r, erro = await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, Quem())
-        self.assertEqual((r, erro), ("Feito: 5 passos. Conferido: YouTube aberto na TV.", False))
+        quem = Quem()
+        r, erro = await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        self.assertTrue(r.startswith("Começou (5 passos)"), r)  # conferir o vídeo vai para o segundo plano
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        adb = [c[2]["command"] for c in self.ha.chamadas if c[0] == "androidtv"]
+        self.assertEqual(adb.count(VIDEO + " com.exemplo.youtube.tv"), 1)  # já ligada: sem tela de perfil
         self.assertNotIn(("homeassistant", "reload_config_entry"), self.servicos())
 
     async def test_espera_e_atalho(self) -> None:
@@ -252,7 +293,12 @@ class TestAcoes(Base):
         self.assertEqual(seq[2]["repeat"]["sequence"][0]["action"], "homeassistant.reload_config_entry")
         self.assertEqual(seq[3], {"action": "androidtv.adb_command", "target": {"entity_id": TV},
                                   "data": {"command": VIDEO + " com.exemplo.youtube.tv"}})
-        self.assertEqual(acoes_[4:], ["input_number.set_value", "light.turn_off", "light.turn_on"])
+        # a frio: espera, e se não estiver tocando aperta OK (perfil) e abre de novo
+        self.assertEqual(seq[4], {"delay": {"seconds": 8}})
+        self.assertIn(TV, seq[5]["if"][0]["value_template"])
+        self.assertEqual(seq[5]["then"][0]["data"], {"command": "input keyevent KEYCODE_DPAD_CENTER"})
+        self.assertEqual(seq[5]["then"][2], seq[3])
+        self.assertEqual(acoes_[6:], ["input_number.set_value", "light.turn_off", "light.turn_on"])
         tipos = [t for t, _ in self.ws.dados]
         self.assertIn("config/label_registry/create", tipos)
         upd = next(d for t, d in self.ws.dados if t == "config/entity_registry/update")
@@ -312,18 +358,52 @@ class TestAcoes(Base):
     async def test_youtube_que_nao_abre_e_dito(self) -> None:
         self.montar(HACasa(tv_disponivel=True))
         outro = [dict(PASSOS[1], dados_json=json.dumps({"command": VIDEO + " com.outro.app"}))]
-        r, erro = await self.ferr.executar("acoes_executar", {"passos": outro, "confirmado": False}, Quem())
-        self.assertFalse(erro)
-        self.assertIn("'Abrir com'", r)
-        self.assertNotIn("Feito", r)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": outro, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertIn("'Abrir com'", quem.ultima_sequencia.falhas[0])
+        self.assertIn("'Abrir com'", acoes.Acoes.relatorio(quem.ultima_sequencia))
+        self.assertIn(("persistent_notification", "create"), self.servicos())
 
     async def test_tv_que_nao_responde_o_foco(self) -> None:
         ha = HACasa(tv_disponivel=True)
         ha.responde_foco = False
         self.montar(ha)
-        r, _ = await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, Quem())
-        self.assertIn("não respondeu qual app", r)
-        self.assertNotIn("Feito", r)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertIn("não respondeu o que está na tela", quem.ultima_sequencia.falhas[0])
+        self.assertEqual(quem.ultima_sequencia.confirmados, [])
+
+    async def test_perfil_sem_texto_na_tela(self) -> None:
+        # o uiautomator não enxerga o texto do YouTube: a frio, no app e sem vídeo, trata como seletor de perfil
+        ha = HACasa()
+        ha.esconde_texto = True
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+
+    async def test_video_parado_recebe_play(self) -> None:
+        ha = HACasa(tv_disponivel=True)
+        ha.comeca_pausado = True
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        self.assertIn("input keyevent KEYCODE_MEDIA_PLAY", [c[2]["command"] for c in ha.chamadas if c[0] == "androidtv"])
+
+    def test_sessao_de_midia(self) -> None:
+        dump = ("  Sessions Stack - have 2 sessions:\n    package=com.amazon.tv.launcher\n"
+                "      state=PlaybackState {state=0, position=0}\n      metadata: size=0, description=null\n"
+                "    package=com.amazon.firetv.youtube\n      state=PlaybackState {state=3, position=81234, speed=1.0}\n"
+                "      metadata: size=7, description=Show ao vivo (completo), Canal X, null\n")
+        self.assertEqual(acoes.Acoes.sessao_de_midia(dump, "com.amazon.firetv.youtube"), (3, "Show ao vivo (completo)"))
+        self.assertEqual(acoes.Acoes.sessao_de_midia(dump.replace("Show ao vivo (completo), Canal X, null", "null"),
+                                                     "youtube"), (3, ""))
+        self.assertEqual(acoes.Acoes.sessao_de_midia("nada", "youtube"), (None, ""))
 
     async def test_pacote_do_youtube(self) -> None:
         await self.mapa.atualizar()

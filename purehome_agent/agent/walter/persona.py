@@ -50,7 +50,7 @@ Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, perg
 `memoria_lembrar`. Não descreva o mapa nem ids para a pessoa: só faça.
 - Nunca diga que fez ("pronto", "liguei", "coloquei") sem o resultado da ferramenta dizer "Feito". Se o resultado \
 disser que começou e ainda não terminou, diga que já está ligando. Só diga que o vídeo está \
-tocando se o resultado trouxer "Conferido: YouTube aberto"; sem isso, diga que mandou abrir. Se algo falhar ou for recusado, diga o que não deu \
+tocando se o resultado trouxer "Conferido: tocando no YouTube"; sem isso, diga que mandou abrir. Se algo falhar ou for recusado, diga o que não deu \
 certo, em palavras simples.
 - Onde tocar: se a pessoa não disser em qual aparelho ("põe no YouTube..."), use a linha "Onde tem YouTube" do \
 mapa. Se só um aparelho tem botão de YouTube no painel (preferido), vá direto nele, sem perguntar; TVs só com a fonte \

@@ -28,14 +28,21 @@ from .mapa import YOUTUBE_SEM_APP, MapaCasa, normalizar
 log = logging.getLogger("purehome.walter")
 
 ESPERA_LIGAR_S = 25.0
-RECARGAS = 6
+RECARGAS = 8
 ESPERA_RECARGA_S = 15.0
 CONSULTA_S = 2.5
 MAX_PASSOS = 20
 MAX_ESPERA_PASSO_S = 30.0
 ESPERA_CURTA_S = 10.0
 CONFERIR_APP_S = 5.0      # depois de abrir um link na TV, espera isto e confere qual app está na tela
-COMANDO_FOCO = "dumpsys window | grep mCurrentFocus"     # esperas somadas acima disto também vão para segundo plano
+COMANDO_FOCO = "dumpsys window | grep mCurrentFocus"
+COMANDO_MIDIA = 'dumpsys media_session | grep -E "package=|state=PlaybackState|description="'
+COMANDO_TELA = "uiautomator dump /dev/tty"
+TENTATIVAS_TOCAR = 4
+ESPERA_PERFIL_S = 3.0
+# tela de escolher a conta do YouTube (aparece quando o app abre a frio)
+SELETOR_PERFIL = re.compile(r"quem esta assistindo|assistir como visitante|who.?s watching|watch as guest|"
+                            r"escolha uma conta|choose an account")     # esperas somadas acima disto também vão para segundo plano
 ROTULO = "Walter"
 LIGA = frozenset({"turn_on", "toggle"})
 TOMADA = re.compile(r"tomada|socket|plug|outlet|energia|power|rele|relay")
@@ -137,31 +144,79 @@ class Acoes:
         if pacote:
             p.dados["command"] = f"{cmd} {pacote}"
 
-    @staticmethod
-    def _abre_youtube(p: Passo) -> str:
+    def _alvo_youtube(self, p: Passo) -> tuple[str, str] | None:
+        """(TV, app) quando o passo abre o YouTube: link adb na TV, ou botão/script/cena com YouTube no nome ou nos
+        dados (ex.: script que liga o telão e abre o YouTube). None = não é passo de YouTube."""
         cmd = str(p.dados.get("command", ""))
-        if p.dominio == "androidtv" and cmd.startswith("am start") and "youtu" in cmd:
-            partes = cmd.split()
-            return partes[-1].split("/")[0] if not partes[-1].startswith("https://") else "youtube"
-        return ""
+        if p.dominio == "androidtv":
+            if not (cmd.startswith("am start") and "youtu" in cmd) or not p.entidades:
+                return None
+            fim = cmd.split()[-1]
+            return p.entidades[0], (fim.split("/")[0] if not fim.startswith("https://") else "youtube")
+        texto = normalizar(f"{p.rotulo} {' '.join(p.entidades)} {json.dumps(p.dados, ensure_ascii=False)}")
+        if p.dominio not in ("script", "scene", "homeassistant", "button") and not p.rotulo.startswith("o botão"):
+            return None
+        if "youtube" not in texto:
+            return None
+        tv = self.mapa.tv_do_youtube(p.entidades)
+        return (tv, self.mapa.pacote_youtube(tv) or "youtube") if tv else None
 
-    async def conferir_app(self, entity_id: str, app: str) -> tuple[bool | None, str]:
-        """Pergunta à TV qual janela está na frente. (True, ...) = o app abriu; (False, motivo); (None, ...) = não deu
-        para saber (integração sem adb_response)."""
-        await asyncio.sleep(CONFERIR_APP_S)
-        try:
-            await self.ha.servico("androidtv", "adb_command", {"entity_id": entity_id, "command": COMANDO_FOCO})
-            st = await self.ha.estado(entity_id) or {}
-        except HAErro as e:
-            return None, f"não consegui conferir a tela ({e})"
-        foco = str((st.get("attributes") or {}).get("adb_response") or "")
-        if not foco:
-            return None, "a TV não respondeu qual app está na tela"
-        if "ResolverActivity" in foco or "ChooserActivity" in foco:
-            return False, "a TV ficou na tela 'Abrir com' em vez de abrir o YouTube"
-        if app.lower() in foco.lower() or "youtube" in foco.lower():
-            return True, "YouTube aberto na TV"
-        return False, f"o YouTube não ficou na tela (na frente: {foco.strip()[-80:]})"
+    async def _adb(self, tv: str, comando: str) -> str:
+        """Manda um comando adb e devolve a resposta (atributo adb_response da entidade); '' se não respondeu."""
+        await self.ha.servico("androidtv", "adb_command", {"entity_id": tv, "command": comando})
+        st = await self.ha.estado(tv) or {}
+        return str((st.get("attributes") or {}).get("adb_response") or "")
+
+    @staticmethod
+    def sessao_de_midia(texto: str, app: str) -> tuple[int | None, str]:
+        """(estado, título) da sessão de mídia do app no 'dumpsys media_session'. Estado 3 = tocando."""
+        blocos = re.split(r"package=", texto)[1:]
+        bloco = next((b for b in blocos if b.strip().lower().startswith(app.lower())), None) or next(
+            (b for b in blocos if "youtube" in b[:80].lower()), None)
+        if bloco is None:
+            return None, ""
+        est = re.search(r"PlaybackState \{state=(\d+)", bloco)
+        desc = re.search(r"description=([^\n]*)", bloco)
+        titulo = (desc.group(1).split(",")[0].strip() if desc else "")
+        return (int(est.group(1)) if est else None), ("" if titulo == "null" else titulo)
+
+    async def confirmar_tocando(self, tv: str, app: str, passo: Passo, frio: bool = False) -> tuple[bool | None, str]:
+        """Confere se o vídeo está tocando. YouTube aberto a frio mostra 'Quem está assistindo?': aperta OK (o primeiro
+        perfil já vem selecionado), espera e repete o passo que abriu o vídeo. Parado no app: manda play."""
+        voltou = await self.preparar(tv)
+        if voltou is False:
+            return False, "a TV não ligou (a integração continua indisponível no Home Assistant)"
+        frio = frio or bool(voltou)  # acabou de ligar: o YouTube abre pedindo o perfil
+        apertou_play = passou_perfil = False
+        for tentativa in range(TENTATIVAS_TOCAR):
+            await asyncio.sleep(CONFERIR_APP_S)
+            try:
+                foco = await self._adb(tv, COMANDO_FOCO)
+                if "ResolverActivity" in foco or "ChooserActivity" in foco:
+                    return False, "a TV ficou na tela 'Abrir com' em vez de abrir o YouTube"
+                estado, titulo = self.sessao_de_midia(await self._adb(tv, COMANDO_MIDIA), app)
+                if estado == 3 and titulo:
+                    return True, f"tocando no YouTube: {titulo}"
+                tela = normalizar(await self._adb(tv, COMANDO_TELA))
+                no_youtube = app.lower() in foco.lower() or "youtube" in foco.lower()
+                # o YouTube da Fire TV desenha a própria tela e o uiautomator pode não ver o texto: ligada agora, no app
+                # e sem vídeo na sessão de mídia é o mesmo sintoma do seletor de perfil
+                if SELETOR_PERFIL.search(tela) or (frio and no_youtube and not titulo and not passou_perfil):
+                    passou_perfil = True
+                    log.info("Walter: YouTube pediu o perfil em %s; escolhendo o primeiro e abrindo de novo.", tv)
+                    await self._adb(tv, "input keyevent KEYCODE_DPAD_CENTER")
+                    await asyncio.sleep(ESPERA_PERFIL_S)
+                    await self.ha.servico(passo.dominio, passo.servico, passo.dados)
+                    continue
+                if not foco and not tela:
+                    return None, "a TV não respondeu o que está na tela; não deu para conferir se está tocando"
+                if no_youtube and tentativa < TENTATIVAS_TOCAR - 1:
+                    await self._adb(tv, "input keyevent " + ("KEYCODE_DPAD_CENTER" if apertou_play else
+                                                              "KEYCODE_MEDIA_PLAY"))
+                    apertou_play = True
+            except HAErro as e:
+                return None, f"não consegui conferir a TV ({e})"
+        return False, "o YouTube abriu, mas o vídeo não começou a tocar"
 
     # ───────────── executar ─────────────
     async def _indisponivel(self, entity_id: str) -> bool:
@@ -210,10 +265,10 @@ class Acoes:
                 await self.ha.servico(p.dominio, p.servico, p.dados)
                 ex.feitos += 1
                 log.info("Walter acionou %s (%s.%s)", p.rotulo, p.dominio, p.servico)
-                app = self._abre_youtube(p)
-                if app and p.entidades:
-                    ok, motivo = await self.conferir_app(p.entidades[0], app)
-                    log.info("Walter conferiu a tela de %s: %s", p.entidades[0], motivo)
+                alvo = self._alvo_youtube(p)
+                if alvo:
+                    ok, motivo = await self.confirmar_tocando(alvo[0], alvo[1], p, frio=alvo[0] in ex.precisou_ligar)
+                    log.info("Walter conferiu %s: %s", alvo[0], motivo)
                     (ex.confirmados if ok else ex.falhas).append(motivo)
         except HAErro as e:
             ex.erro = str(e)
@@ -251,7 +306,9 @@ class Acoes:
         """Marca em ex.precisou_ligar os alvos já indisponíveis (a cena gravada espera por eles) e diz se a
         sequência deve rodar em segundo plano."""
         demorada = sum(p.espera for p in ex.passos) > ESPERA_CURTA_S
-        for e in sorted({e for p in ex.passos for e in p.entidades}):
+        tvs = {alvo[0] for p in ex.passos if (alvo := self._alvo_youtube(p))}
+        demorada = demorada or bool(tvs)  # conferir se o vídeo está tocando leva de 10 a 40 s
+        for e in sorted({e for p in ex.passos for e in p.entidades} | tvs):
             try:
                 if await self._indisponivel(e):
                     ex.precisou_ligar.add(e)
@@ -339,6 +396,20 @@ class Acoes:
             }},
         ]
 
+    @staticmethod
+    def _bloco_perfil(tv: str, abrir: dict[str, Any]) -> list[dict[str, Any]]:
+        """YouTube aberto a frio pede o perfil: se não estiver tocando depois de uns segundos, OK e abre de novo."""
+        return [
+            {"delay": {"seconds": 8}},
+            {"if": [{"condition": "template", "value_template": f"{{{{ not is_state('{tv}', 'playing') }}}}"}],
+             "then": [
+                 {"action": "androidtv.adb_command", "target": {"entity_id": tv},
+                  "data": {"command": "input keyevent KEYCODE_DPAD_CENTER"}, "continue_on_error": True},
+                 {"delay": {"seconds": 3}},
+                 dict(abrir),
+             ]},
+        ]
+
     def script(self, nome: str, ex: Execucao) -> dict[str, Any]:
         sequencia: list[dict[str, Any]] = []
         preparadas: set[str] = set()
@@ -357,6 +428,12 @@ class Acoes:
             if dados:
                 passo["data"] = dados
             sequencia.append(passo)
+            alvo = self._alvo_youtube(p)
+            if alvo and alvo[0] in ex.precisou_ligar:
+                if alvo[0] not in preparadas:  # TV ligada por um script: espera ela voltar antes de conferir
+                    sequencia += self._bloco_espera(alvo[0])
+                    preparadas.add(alvo[0])
+                sequencia += self._bloco_perfil(alvo[0], passo)
         return {"alias": f"{ROTULO} · {nome.strip()}", "description": "Cena criada pelo Walter a pedido do cliente.",
                 "icon": "mdi:robot-happy", "mode": "restart", "sequence": sequencia}
 

@@ -141,6 +141,14 @@ class TestTelao(Base):
         self.assertEqual([x["entity_id"] for x in d["leds_sem_comodo_no_ha"]], ["switch.led_varanda"])
         self.assertNotIn("switch.telao_tomada", r)  # tomada não é luz
 
+    def test_script_de_youtube_confere_a_tv_certa(self) -> None:
+        from agent.walter.acoes import Acoes, Passo
+        ac = Acoes(self.mapa)
+        p = Passo("script", "turn_on", {"entity_id": "script.telao_youtube"}, "script.turn_on")
+        self.assertEqual(ac._alvo_youtube(p), ("media_player.fire_tv_estudio", "com.amazon.firetv.youtube"))
+        luz = Passo("switch", "turn_on", {"entity_id": "switch.led_mesa_a"}, "switch.turn_on")
+        self.assertIsNone(ac._alvo_youtube(luz))
+
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
         for trecho in ("use esse mesmo com o aparelho indisponível", "leds_sem_comodo_no_ha",
