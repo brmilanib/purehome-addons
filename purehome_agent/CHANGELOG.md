@@ -25,6 +25,9 @@
 - Quando um botão não tem nome claro, o Walter pergunta o que ele faz e guarda a resposta na memória da casa.
 - Opções novas: **Mapa da casa** (ligada por padrão) e **Gravar cenas pelos satélites de voz** (desligada).
 - A integração passa a informar se o usuário logado é administrador do HA.
+- **Cópia local do mapa** em `/data/mapa_da_casa.json` (cômodos, entidades, botões dos painéis e cenas do Walter),
+  refeita a cada leitura. Fica no equipamento do cliente e entra no backup do Home Assistant; as cenas gravadas ficam
+  nos scripts do HA, que também entram no backup.
 
 ## 1.3.1
 

@@ -15,7 +15,8 @@ import logging
 import re
 import time
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 from .ha import HACore
@@ -177,9 +178,10 @@ def _atalho(painel: str, caminho: list[str], card: dict[str, Any], acao: dict[st
 
 
 class MapaCasa:
-    def __init__(self, ha: HACore, ws_factory: Callable[[], Any] | None) -> None:
+    def __init__(self, ha: HACore, ws_factory: Callable[[], Any] | None, arquivo: Path | None = None) -> None:
         self.ha = ha
         self.ws_factory = ws_factory
+        self.arquivo = arquivo  # cópia local do mapa (em /data: entra no backup do HA, nunca sai da casa)
         self.mapa = Mapa()
 
     # ───────────── leitura ─────────────
@@ -221,9 +223,28 @@ class MapaCasa:
             self.mapa.atualizado = time.monotonic() - ATUALIZAR_A_CADA_S + 60  # tenta de novo em 1 min, não a cada frase
             return self.mapa
         self.mapa = montar(areas, aparelhos, registro, completos, expostas, configs, estados)
+        self._salvar()
         log.info("Mapa da casa: %d cômodos, %d entidades, %d botões de painel.", len(self.mapa.areas),
                  len(self.mapa.entidades), len(self.mapa.atalhos))
         return self.mapa
+
+    def _salvar(self) -> None:
+        if self.arquivo is None:
+            return
+        m = self.mapa
+        dados = {
+            "atualizado_em": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "comodos": m.areas,
+            "entidades": [asdict(e) for e in m.entidades.values()],
+            "botoes_dos_paineis": [asdict(a) for a in m.atalhos.values()],
+            "cenas_do_walter": sorted(e for e in m.entidades if e.startswith("script.walter_")),
+        }
+        try:
+            tmp = self.arquivo.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.arquivo)
+        except OSError as e:
+            log.warning("Não consegui salvar a cópia do mapa em %s: %s", self.arquivo, e)
 
     # ───────────── consulta ─────────────
     def buscar(self, texto: str, limite: int = 12) -> dict[str, Any]:

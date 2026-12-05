@@ -47,7 +47,8 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     mapa = None
     if opts.mapa_da_casa:
         ws_url = os.environ.get("SUPERVISOR_URL", "http://supervisor").replace("http", "ws", 1) + "/core/websocket"
-        mapa = MapaCasa(ha, lambda: HAWebSocket(session, ws_url, os.environ.get("SUPERVISOR_TOKEN", "")))
+        mapa = MapaCasa(ha, lambda: HAWebSocket(session, ws_url, os.environ.get("SUPERVISOR_TOKEN", "")),
+                        arquivo=data_dir() / "mapa_da_casa.json")
     cerebro = Cerebro(
         anthropic.AsyncAnthropic(api_key=opts.anthropic_api_key, timeout=20.0, max_retries=1),
         banco, Ferramentas(banco, ListaCompras(ha, opts.lista_compras), clima=Clima(ha, opts.entidade_clima), mapa=mapa,

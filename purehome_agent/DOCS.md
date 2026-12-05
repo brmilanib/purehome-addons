@@ -132,6 +132,10 @@ Cenas gravadas pelo Walter:
 - pelos satélites de voz o Walter não sabe quem fala, então gravar fica desligado, a não ser que a opção **Gravar
   cenas pelos satélites de voz** esteja ligada.
 
+Cópia local: a cada leitura o mapa é salvo em `/data/mapa_da_casa.json`, dentro do add-on. O arquivo e as cenas
+gravadas (scripts do HA) ficam só no equipamento do cliente e entram no backup do Home Assistant (inclua o add-on
+PureHome Agent no backup).
+
 Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a usar só as ferramentas do Assist.
 
 ### Problemas comuns do Walter
@@ -156,6 +160,6 @@ o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Cl
 ligado, também vão um resumo dos cômodos, aparelhos, cenas, scripts e botões dos painéis, e os itens do mapa que ele
 procurar na conversa; senhas, câmeras e histórico continuam de fora. Com a pesquisa na
 internet ligada, o Claude transforma a pergunta em termos de busca, que vão para o serviço de busca da Anthropic; a
-memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória e os
-consentimentos ficam só em `/data/walter.db`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
+memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória, os
+consentimentos e a cópia do mapa da casa ficam só em `/data`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.

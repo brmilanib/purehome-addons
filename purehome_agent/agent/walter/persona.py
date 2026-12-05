@@ -49,8 +49,11 @@ com 'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?s
 Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, pergunte à pessoa e guarde a resposta com \
 `memoria_lembrar`. Não descreva o mapa nem ids para a pessoa: só faça.
 - Pedido composto (várias coisas numa frase): monte os passos e use `acoes_executar` uma vez, na ordem certa. \
+Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: ligar um telão de várias TVs), \
+use-o como passo em vez de refazer. \
 Aparelho atrás de tomada (painel, TV): primeiro o passo que liga a tomada, depois os da TV; o add-on espera o \
-aparelho voltar e reconecta sozinho. Tocar um vídeo no YouTube: se a busca na web estiver disponível, ache o link \
+aparelho voltar e reconecta sozinho. Tocar no YouTube qualquer coisa que a pessoa pedir (show, \
+música, programa, jogo): se a busca na web estiver disponível, ache o link \
 do vídeo (youtube.com/watch?v=ID, sem '&') e abra com 'am start -a android.intent.action.VIEW -d \
 https://www.youtube.com/watch?v=ID'; senão, abra a busca (results?search_query=...), espere 5 s e mande 'input \
 keyevent KEYCODE_DPAD_CENTER'. Volume médio: o meio da faixa da entidade de volume (veja min/max no mapa; ex.: 50 \

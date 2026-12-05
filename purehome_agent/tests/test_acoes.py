@@ -262,6 +262,19 @@ class TestAcoes(Base):
         r, _ = await self.ferr.executar("cena_gravar", {"nome": "X", "confirmado": False}, quem)
         self.assertEqual(self.ha.scripts, {})
 
+    async def test_copia_local_do_mapa(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "mapa_da_casa.json"
+            mapa = MapaCasa(HACasa(), lambda: WSCasa(), arquivo=arq)
+            await mapa.atualizar()
+            dados = json.loads(arq.read_text(encoding="utf-8"))
+            self.assertIn("Escritório", dados["comodos"])
+            self.assertIn("light.fita_led_escritorio", [e["entity_id"] for e in dados["entidades"]])
+            self.assertTrue(any(b["nome"] == "YouTube" for b in dados["botoes_dos_paineis"]))
+            self.assertEqual(dados["cenas_do_walter"], [])
+            # pasta que não existe: só avisa no log, o mapa segue
+            await MapaCasa(HACasa(), lambda: WSCasa(), arquivo=Path(tmp) / "nao" / "existe.json").atualizar(True)
+
     def test_object_id(self) -> None:
         self.assertEqual(acoes.Acoes.object_id("Show da Banda & Cia!"), "walter_show_da_banda_cia")
         with self.assertRaises(ValueError):
@@ -294,7 +307,7 @@ class TestOpcaoEPrompt(unittest.TestCase):
 
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
-        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "marcadas led", "input_number"):
+        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "marcadas led", "input_number", "qualquer coisa", "telão"):
             self.assertIn(trecho, s)
 
 
