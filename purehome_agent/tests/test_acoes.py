@@ -9,6 +9,7 @@ Rodar (na pasta purehome_agent):  python -m unittest discover -s tests -v
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import sys
 import tempfile
@@ -63,11 +64,13 @@ class HACasa(HAFalso):
     """A TV está indisponível com a tomada desligada; depois de ligar, só volta após `recargas` reload_config_entry."""
 
     def __init__(self, recargas: int = 2, tv_disponivel: bool = False) -> None:
-        super().__init__([dict(e) for e in ESTADOS_X])
+        super().__init__(copy.deepcopy(ESTADOS_X))
         self.recargas_para_voltar = recargas
         self.recargas = 0
         self.tomada_ligada = tv_disponivel
         self.scripts: dict[str, dict[str, Any]] = {}
+        self.foco = "com.amazon.tv.launcher/.ui.HomeActivity"
+        self.responde_foco = True
         self._tv()["state"] = "idle" if tv_disponivel else "unavailable"
 
     def _tv(self) -> dict[str, Any]:
@@ -82,6 +85,15 @@ class HACasa(HAFalso):
                 self._tv()["state"] = "idle"
         if dominio == "androidtv" and self._tv()["state"] == "unavailable":
             raise AssertionError("adb com a TV indisponível")
+        if dominio == "androidtv":  # a TV de verdade: link sem app = tela "Abrir com"; dumpsys responde o foco
+            cmd = str(dados.get("command", ""))
+            at = self._tv().setdefault("attributes", {})
+            if cmd.startswith("am start"):
+                fim = cmd.split()[-1]
+                self.foco = ("com.exemplo.youtube.tv/dev.cobalt.app.MainActivity" if fim.startswith("com.exemplo.youtube")
+                             else "android/com.android.internal.app.ResolverActivity")
+            if cmd.startswith("dumpsys") and self.responde_foco:
+                at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
         return await super().servico(dominio, servico, dados, resposta)
 
     async def salvar_script(self, object_id: str, config: dict[str, Any]) -> Any:
@@ -110,11 +122,11 @@ class WSCasa(WSFalso):
 
 
 def _rapido(teste: unittest.TestCase) -> None:
-    antigos = (acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S)
-    acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S = 0.03, 0.03, 0.01
+    antigos = (acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S)
+    acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S = 0.03, 0.03, 0.01, 0.0
 
     def voltar() -> None:
-        acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S = antigos
+        acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S, acoes.CONFERIR_APP_S = antigos
     teste.addCleanup(voltar)
 
 
@@ -163,8 +175,12 @@ class TestAcoes(Base):
         self.assertEqual((ex.feitos, ex.erro, ex.terminou), (5, "", True))
         self.assertEqual(self.servicos(), [
             ("switch", "turn_on"), ("homeassistant", "reload_config_entry"), ("homeassistant", "reload_config_entry"),
-            ("androidtv", "adb_command"), ("input_number", "set_value"), ("light", "turn_off"), ("light", "turn_on")])
+            ("androidtv", "adb_command"), ("androidtv", "adb_command"),  # abre o vídeo e confere a tela
+            ("input_number", "set_value"), ("light", "turn_off"), ("light", "turn_on")])
         self.assertIn(TV, ex.precisou_ligar)
+        self.assertEqual((ex.confirmados, ex.falhas), (["YouTube aberto na TV"], []))
+        adb = [c[2]["command"] for c in self.ha.chamadas if c[0] == "androidtv"]
+        self.assertEqual(adb, [VIDEO + " com.exemplo.youtube.tv", "dumpsys window | grep mCurrentFocus"])
 
     async def test_aparelho_que_nao_volta_para_a_sequencia(self) -> None:
         self.montar(HACasa(recargas=99))
@@ -180,7 +196,7 @@ class TestAcoes(Base):
     async def test_tudo_disponivel_executa_na_hora(self) -> None:
         self.montar(HACasa(tv_disponivel=True))
         r, erro = await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, Quem())
-        self.assertEqual((r, erro), ("Feito: 5 passos.", False))
+        self.assertEqual((r, erro), ("Feito: 5 passos. Conferido: YouTube aberto na TV.", False))
         self.assertNotIn(("homeassistant", "reload_config_entry"), self.servicos())
 
     async def test_espera_e_atalho(self) -> None:
@@ -195,7 +211,7 @@ class TestAcoes(Base):
         r, _ = await self.ferr.executar("acoes_executar", {"passos": passos, "confirmado": False}, Quem())
         self.assertEqual(r, "Feito: 3 passos.")
         self.assertEqual([c[2].get("command") for c in self.ha.chamadas if c[0] == "androidtv"],
-                         ["monkey -p com.exemplo.video -c android.intent.category.LAUNCHER 1",
+                         ["monkey -p com.exemplo.youtube.tv -c android.intent.category.LAUNCHER 1",
                           "input keyevent KEYCODE_DPAD_CENTER"])
 
     async def test_seguranca(self) -> None:
@@ -235,7 +251,7 @@ class TestAcoes(Base):
         self.assertIn(TV, seq[1]["wait_template"])
         self.assertEqual(seq[2]["repeat"]["sequence"][0]["action"], "homeassistant.reload_config_entry")
         self.assertEqual(seq[3], {"action": "androidtv.adb_command", "target": {"entity_id": TV},
-                                  "data": {"command": VIDEO}})
+                                  "data": {"command": VIDEO + " com.exemplo.youtube.tv"}})
         self.assertEqual(acoes_[4:], ["input_number.set_value", "light.turn_off", "light.turn_on"])
         tipos = [t for t, _ in self.ws.dados]
         self.assertIn("config/label_registry/create", tipos)
@@ -275,6 +291,55 @@ class TestAcoes(Base):
             # pasta que não existe: só avisa no log, o mapa segue
             await MapaCasa(HACasa(), lambda: WSCasa(), arquivo=Path(tmp) / "nao" / "existe.json").atualizar(True)
 
+    async def test_luzes_do_comodo(self) -> None:
+        await self.mapa.atualizar()
+        r, _ = await self.ferr.executar("luzes_comodo", {"comodo": "escritorio"}, Quem())
+        d = json.loads(r)
+        self.assertEqual(d["comodo"], "Escritório")
+        self.assertEqual([x["entity_id"] for x in d["leds"]], ["light.fita_led_escritorio"])
+        self.assertEqual([x["entity_id"] for x in d["outras_luzes"]], ["light.teto_escritorio"])
+        self.assertNotIn(TOMADA, r)  # tomada comum não é luz
+        self.assertIn("Não achei o cômodo", self.mapa.luzes("garagem")["erro"])
+        casa = self.mapa.luzes("")
+        self.assertEqual(casa["comodo"], "casa toda")
+        self.assertIn("light.antiga_yaml", [x["entity_id"] for x in casa["outras_luzes"]])
+        # LED de outro cômodo aparece à parte; switch com 'led' no id conta como LED
+        self.mapa.mapa.entidades["switch.led_mesas_entrada"] = self.mapa.mapa.entidades[TOMADA].__class__(
+            "switch.led_mesas_entrada", "Switch 1", "Entrada", "", [], "off", False)
+        self.assertEqual([x["entity_id"] for x in self.mapa.luzes("Escritório")["leds_em_outros_comodos"]],
+                         ["switch.led_mesas_entrada"])
+
+    async def test_youtube_que_nao_abre_e_dito(self) -> None:
+        self.montar(HACasa(tv_disponivel=True))
+        outro = [dict(PASSOS[1], dados_json=json.dumps({"command": VIDEO + " com.outro.app"}))]
+        r, erro = await self.ferr.executar("acoes_executar", {"passos": outro, "confirmado": False}, Quem())
+        self.assertFalse(erro)
+        self.assertIn("'Abrir com'", r)
+        self.assertNotIn("Feito", r)
+
+    async def test_tv_que_nao_responde_o_foco(self) -> None:
+        ha = HACasa(tv_disponivel=True)
+        ha.responde_foco = False
+        self.montar(ha)
+        r, _ = await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, Quem())
+        self.assertIn("não respondeu qual app", r)
+        self.assertNotIn("Feito", r)
+
+    async def test_pacote_do_youtube(self) -> None:
+        await self.mapa.atualizar()
+        self.assertEqual(self.mapa.pacote_youtube(TV), "com.exemplo.youtube.tv")  # do botão do painel
+        self.mapa.mapa.entidades["media_player.fire_tv_sala"] = self.mapa.mapa.entidades[TV].__class__(
+            "media_player.fire_tv_sala", "Fire TV", "Sala", "", [], "idle", False)
+        self.assertEqual(self.mapa.pacote_youtube("media_player.fire_tv_sala"), "com.amazon.firetv.youtube")
+        self.assertEqual(self.mapa.pacote_youtube("media_player.nao_sei"), "")
+        veredito, _ = self.mapa.checar("androidtv", "adb_command",
+                                       {"command": VIDEO + " com.amazon.firetv.youtube/dev.cobalt.app.MainActivity",
+                                        "entity_id": TV}, True)
+        self.assertEqual(veredito, "ok")
+        for ruim in (VIDEO + " com.x;rm", VIDEO + " com.x y", VIDEO + " $(x)"):
+            self.assertEqual(self.mapa.checar("androidtv", "adb_command", {"command": ruim, "entity_id": TV},
+                                              True)[0], "negado", ruim)
+
     def test_object_id(self) -> None:
         self.assertEqual(acoes.Acoes.object_id("Show da Banda & Cia!"), "walter_show_da_banda_cia")
         with self.assertRaises(ValueError):
@@ -307,7 +372,7 @@ class TestOpcaoEPrompt(unittest.TestCase):
 
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
-        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "marcadas led", "input_number", "qualquer coisa", "telão"):
+        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "luzes_comodo", "Nunca desligue um LED", "input_number", "qualquer coisa", "telão"):
             self.assertIn(trecho, s)
 
 

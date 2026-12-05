@@ -134,6 +134,13 @@ DEFINICOES: list[dict[str, Any]] = [
         "strict": True,
     },
     {
+        "name": "luzes_comodo",
+        "description": "Luzes de um cômodo (ou da casa toda, com comodo vazio) separadas em LEDs (fitas, LED) e "
+                       "outras luzes, com o estado de cada uma. Use para 'deixa só os LEDs', 'apaga tudo menos a fita'.",
+        "input_schema": _obj({"comodo": {"type": "string"}}, ["comodo"]),
+        "strict": True,
+    },
+    {
         "name": "atalho_executar",
         "description": "Aperta um botão de painel do cliente (o mesmo efeito do toque na tela), pelo id que veio de "
                        "mapa_buscar. Portão, porta, fechadura e alarme: confirme com a pessoa antes e só então chame com "
@@ -287,6 +294,11 @@ class Ferramentas:
                 log.warning("Previsão do tempo falhou: %s", e)
                 raise HAErro("O Home Assistant não respondeu agora. Diga que não conseguiu ver a previsão neste momento "
                              "e peça para tentar de novo em alguns segundos.") from e
+        if nome == "luzes_comodo":
+            if self.mapa is None:
+                return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
+            await self.mapa.atualizar()
+            return json.dumps(self.mapa.luzes(str(a.get("comodo", ""))), ensure_ascii=False)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a)
         if nome == "acoes_executar":
@@ -348,13 +360,14 @@ class Ferramentas:
         if await self.acoes.precisa_segundo_plano(ex):
             self.acoes.em_segundo_plano(ex)
             return (f"Começou ({len(passos)} passos), mas ainda NÃO terminou: um aparelho estava desligado e leva até "
-                    "2 minutos para voltar; o add-on segue sozinho e avisa no Home Assistant se falhar. Não diga "
-                    "'pronto' nem 'feito': diga em uma frase que já está ligando e que começa em instantes.")
+                    "2 minutos para voltar; o add-on segue sozinho, confere a tela e avisa no Home Assistant se falhar. "
+                    "Diga só que está ligando o aparelho e que vai seguir sozinho. Não diga 'pronto' nem 'feito' e "
+                    "não prometa que o vídeo vai tocar.")
         await self.acoes.executar(ex)
-        if ex.erro:
-            return (f"Fiz {ex.feitos} de {len(passos)} passos e parei: {ex.erro}. Diga o que ficou faltando, sem "
-                    "termos técnicos.")
-        return f"Feito: {len(passos)} passos."
+        if ex.erro or ex.falhas:
+            return (f"{self.acoes.relatorio(ex)} Diga à pessoa o que não deu certo, sem termos técnicos; não diga que "
+                    "está tudo pronto.")
+        return f"Feito: {len(passos)} passos." + (f" Conferido: {'; '.join(ex.confirmados)}." if ex.confirmados else "")
 
     async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
         if self.acoes is None:

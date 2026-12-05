@@ -126,7 +126,7 @@ class TestProntoHonesto(Base):
         nota = [d for d, s, x in self.ha.chamadas if d == "persistent_notification"]
         self.assertEqual(nota, ["persistent_notification"])
         await cer.conversar("c1", "e aí?", [LUZ])
-        self.assertIn("parou no passo 2 de 5", falso.pedidos[2]["messages"][-1]["content"][0]["text"])
+        self.assertIn("Parei no passo 2 de 5", falso.pedidos[2]["messages"][-1]["content"][0]["text"])
 
     async def test_onde_tem_youtube(self) -> None:
         self.ha.entidades.append({"entity_id": "media_player.tv_sala", "state": "on", "attributes": {
@@ -134,8 +134,9 @@ class TestProntoHonesto(Base):
         await self.mapa.atualizar()
         onde = self.mapa.onde_tem_youtube()
         self.assertEqual(len(onde), 2, onde)
-        self.assertIn("TV da sala (sem cômodo; media_player.tv_sala; fonte YouTube)", onde)
-        self.assertTrue(any(TV in o and "botão do painel" in o for o in onde))
+        self.assertIn(TV, onde[0])  # o do botão de YouTube no painel vem primeiro, como preferido
+        self.assertIn("botão de YouTube no painel 'Casa › Escritório › TV' (preferido)", onde[0])
+        self.assertEqual(onde[1], "TV da sala — sem cômodo; media_player.tv_sala; só pela fonte YouTube")
         self.assertIn("- Onde tem YouTube: ", self.mapa.resumo().split("\n")[1])
         sala = self.mapa.buscar("tv da sala")["entidades"][0]
         self.assertEqual(sala["youtube_na_fonte"], "YouTube")
@@ -145,6 +146,9 @@ class TestProntoHonesto(Base):
         self.assertIn('sem o resultado da ferramenta dizer "Feito"', s)
         self.assertIn("Onde tem YouTube", s)
         self.assertIn("pergunte em poucas palavras", s)
+        self.assertIn("vá direto nele, sem perguntar", s)
+        self.assertIn("nomes que o cliente usa", s)
+        self.assertIn('"Conferido: YouTube aberto"', s)
 
 
 if __name__ == "__main__":

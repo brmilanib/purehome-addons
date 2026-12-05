@@ -49,12 +49,15 @@ com 'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?s
 Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, pergunte à pessoa e guarde a resposta com \
 `memoria_lembrar`. Não descreva o mapa nem ids para a pessoa: só faça.
 - Nunca diga que fez ("pronto", "liguei", "coloquei") sem o resultado da ferramenta dizer "Feito". Se o resultado \
-disser que começou e ainda não terminou, diga que já está ligando. Se algo falhar ou for recusado, diga o que não deu \
+disser que começou e ainda não terminou, diga que já está ligando. Só diga que o vídeo está \
+tocando se o resultado trouxer "Conferido: YouTube aberto"; sem isso, diga que mandou abrir. Se algo falhar ou for recusado, diga o que não deu \
 certo, em palavras simples.
 - Onde tocar: se a pessoa não disser em qual aparelho ("põe no YouTube..."), use a linha "Onde tem YouTube" do \
-mapa. Se só um aparelho tem, use esse. Se há mais de um, prefira o do cômodo de onde veio o pedido (área do \
-dispositivo ou satélite). Se ainda ficar em dúvida, pergunte em poucas palavras ("No telão ou na TV da sala?") \
-antes de agir. Aparelho com YouTube só na fonte: media_player.select_source com essa fonte.
+mapa. Se só um aparelho tem botão de YouTube no painel (preferido), vá direto nele, sem perguntar; TVs só com a fonte \
+entram quando a pessoa cita a TV ou o cômodo dela. Com mais de um preferido, use o do cômodo de onde veio o pedido; \
+se ainda ficar em dúvida, pergunte em poucas palavras usando os nomes que o cliente usa (nome da vista do painel ou \
+apelido, ex.: "No telão ou na TV da sala?"), nunca o nome técnico da integração. Aparelho só com a fonte: \
+media_player.select_source com essa fonte.
 - Pedido composto (várias coisas numa frase): procure no mapa (pode chamar `mapa_buscar` várias vezes de uma \
 vez), monte os passos e use `acoes_executar` uma vez, na ordem certa. \
 Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: ligar um telão de várias TVs), \
@@ -65,8 +68,9 @@ música, programa, jogo): se a busca na web estiver disponível, ache o link \
 do vídeo (youtube.com/watch?v=ID, sem '&') e abra com 'am start -a android.intent.action.VIEW -d \
 https://www.youtube.com/watch?v=ID'; senão, abra a busca (results?search_query=...), espere 5 s e mande 'input \
 keyevent KEYCODE_DPAD_CENTER'. Volume médio: o meio da faixa da entidade de volume (veja min/max no mapa; ex.: 50 \
-de 0 a 100) com input_number.set_value, ou volume_level 0.5 no media_player. "Deixa só os LEDs": procure o cômodo \
-com `mapa_buscar` (nome do cômodo), apague as outras luzes dele e ligue/mantenha as marcadas led. Depois de um \
+de 0 a 100) com input_number.set_value, ou volume_level 0.5 no media_player. "Deixa só os LEDs": use `luzes_comodo` (cômodo do pedido ou do aparelho do \
+pedido); desligue só as outras luzes que estão acesas e ligue os LEDs que estão apagados. Nunca desligue um LED \
+nem apague tudo para religar depois; não use scripts de "desligar luzes" para isso. Depois de um \
 pedido composto que deu certo, pergunte "Quer que eu grave isso como uma cena? Qual nome?"; com o sim e o nome, use \
 `cena_gravar` com confirmado=true. Se o resultado disser que segue em segundo plano, avise em uma frase que já está \
 ligando.

@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .ha import HAErro
-from .mapa import MapaCasa, normalizar
+from .mapa import YOUTUBE_SEM_APP, MapaCasa, normalizar
 
 log = logging.getLogger("purehome.walter")
 
@@ -33,7 +33,9 @@ ESPERA_RECARGA_S = 15.0
 CONSULTA_S = 2.5
 MAX_PASSOS = 20
 MAX_ESPERA_PASSO_S = 30.0
-ESPERA_CURTA_S = 10.0     # esperas somadas acima disto também vão para segundo plano
+ESPERA_CURTA_S = 10.0
+CONFERIR_APP_S = 5.0      # depois de abrir um link na TV, espera isto e confere qual app está na tela
+COMANDO_FOCO = "dumpsys window | grep mCurrentFocus"     # esperas somadas acima disto também vão para segundo plano
 ROTULO = "Walter"
 LIGA = frozenset({"turn_on", "toggle"})
 TOMADA = re.compile(r"tomada|socket|plug|outlet|energia|power|rele|relay")
@@ -69,6 +71,8 @@ class Execucao:
     erro: str = ""
     terminou: bool = False
     em_fundo: bool = False
+    falhas: list[str] = field(default_factory=list)       # passos que rodaram mas não deram o resultado esperado
+    confirmados: list[str] = field(default_factory=list)  # o que foi conferido de verdade (ex.: YouTube na tela)
     relatado: bool = False      # o resultado do segundo plano já entrou no contexto da conversa
 
 
@@ -115,6 +119,7 @@ class Acoes:
                 if str(b.get("entity_id") or "").strip():
                     dados["entity_id"] = str(b["entity_id"]).strip()
                 p, livre = Passo(dominio, servico, dados, f"{dominio}.{servico}"), True
+            self._com_app(p)
             veredito, motivo = self.mapa.checar(p.dominio, p.servico, p.dados, livre, adb)
             if veredito == "negado":
                 raise ValueError(f"Passo {i}: {motivo}")
@@ -122,6 +127,41 @@ class Acoes:
                 confirmar.append(motivo)
             passos.append(p)
         return passos, confirmar
+
+    def _com_app(self, p: Passo) -> None:
+        """Link do YouTube sem o app: põe o pacote do YouTube daquela TV no fim (senão aparece "Abrir com")."""
+        cmd = str(p.dados.get("command", "")).strip()
+        if p.dominio != "androidtv" or p.servico != "adb_command" or not YOUTUBE_SEM_APP.match(cmd):
+            return
+        pacote = next((x for x in (self.mapa.pacote_youtube(e) for e in p.entidades) if x), "")
+        if pacote:
+            p.dados["command"] = f"{cmd} {pacote}"
+
+    @staticmethod
+    def _abre_youtube(p: Passo) -> str:
+        cmd = str(p.dados.get("command", ""))
+        if p.dominio == "androidtv" and cmd.startswith("am start") and "youtu" in cmd:
+            partes = cmd.split()
+            return partes[-1].split("/")[0] if not partes[-1].startswith("https://") else "youtube"
+        return ""
+
+    async def conferir_app(self, entity_id: str, app: str) -> tuple[bool | None, str]:
+        """Pergunta à TV qual janela está na frente. (True, ...) = o app abriu; (False, motivo); (None, ...) = não deu
+        para saber (integração sem adb_response)."""
+        await asyncio.sleep(CONFERIR_APP_S)
+        try:
+            await self.ha.servico("androidtv", "adb_command", {"entity_id": entity_id, "command": COMANDO_FOCO})
+            st = await self.ha.estado(entity_id) or {}
+        except HAErro as e:
+            return None, f"não consegui conferir a tela ({e})"
+        foco = str((st.get("attributes") or {}).get("adb_response") or "")
+        if not foco:
+            return None, "a TV não respondeu qual app está na tela"
+        if "ResolverActivity" in foco or "ChooserActivity" in foco:
+            return False, "a TV ficou na tela 'Abrir com' em vez de abrir o YouTube"
+        if app.lower() in foco.lower() or "youtube" in foco.lower():
+            return True, "YouTube aberto na TV"
+        return False, f"o YouTube não ficou na tela (na frente: {foco.strip()[-80:]})"
 
     # ───────────── executar ─────────────
     async def _indisponivel(self, entity_id: str) -> bool:
@@ -170,6 +210,11 @@ class Acoes:
                 await self.ha.servico(p.dominio, p.servico, p.dados)
                 ex.feitos += 1
                 log.info("Walter acionou %s (%s.%s)", p.rotulo, p.dominio, p.servico)
+                app = self._abre_youtube(p)
+                if app and p.entidades:
+                    ok, motivo = await self.conferir_app(p.entidades[0], app)
+                    log.info("Walter conferiu a tela de %s: %s", p.entidades[0], motivo)
+                    (ex.confirmados if ok else ex.falhas).append(motivo)
         except HAErro as e:
             ex.erro = str(e)
         finally:
@@ -178,16 +223,27 @@ class Acoes:
                 log.warning("Walter: sequência parou no passo %d de %d: %s", ex.feitos + 1, len(ex.passos), ex.erro)
             elif ex.em_fundo:
                 log.info("Walter: sequência em segundo plano concluída (%d passos).", ex.feitos)
-            if ex.erro and ex.em_fundo:
+            if (ex.erro or ex.falhas) and ex.em_fundo:
                 await self._avisar_falha(ex)
         return ex
+
+    @staticmethod
+    def relatorio(ex: Execucao) -> str:
+        if ex.erro:
+            texto = f"Parei no passo {ex.feitos + 1} de {len(ex.passos)} ({ex.erro})."
+        else:
+            texto = f"Fiz os {ex.feitos} passos."
+        if ex.falhas:
+            texto += " Mas: " + "; ".join(ex.falhas) + "."
+        if ex.confirmados:
+            texto += " Conferido: " + "; ".join(ex.confirmados) + "."
+        return texto
 
     async def _avisar_falha(self, ex: Execucao) -> None:
         try:
             await self.ha.servico("persistent_notification", "create", {
                 "title": "Walter", "notification_id": "walter_sequencia",
-                "message": f"Não consegui terminar o pedido: parei no passo {ex.feitos + 1} de "
-                           f"{len(ex.passos)} ({ex.erro})."})
+                "message": self.relatorio(ex)})
         except HAErro:
             pass
 
