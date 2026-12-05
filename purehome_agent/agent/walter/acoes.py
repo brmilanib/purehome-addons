@@ -194,7 +194,18 @@ class Acoes:
         titulo = (desc.group(1).split(",")[0].strip() if desc else "")
         return (int(est.group(1)) if est else None), ("" if titulo == "null" else titulo)
 
-    async def confirmar_tocando(self, tv: str, app: str, passo: Passo, frio: bool = False) -> tuple[bool | None, str]:
+    async def titulo_atual(self, tv: str, app: str) -> str:
+        """Título do que já está tocando antes de abrir o vídeo novo ('' se nada, ou se a TV está desligada)."""
+        try:
+            if await self._indisponivel(tv):
+                return ""
+            estado, titulo = self.sessao_de_midia(await self._adb(tv, COMANDO_MIDIA), app)
+        except HAErro:
+            return ""
+        return titulo if estado in (2, 3) else ""
+
+    async def confirmar_tocando(self, tv: str, app: str, passo: Passo, frio: bool = False,
+                                antes: str = "") -> tuple[bool | None, str]:
         """Confere se o vídeo está tocando. YouTube aberto a frio mostra 'Quem está assistindo?': aperta OK (o primeiro
         perfil já vem selecionado), espera e repete o passo que abriu o vídeo. Parado no app: manda play."""
         voltou = await self.preparar(tv)
@@ -203,6 +214,9 @@ class Acoes:
         frio = frio or bool(voltou)  # acabou de ligar: o YouTube abre pedindo o perfil
         apertou_play = passou_perfil = False
         reabriu = 0
+
+        def no_app(foco: str) -> bool:
+            return app.lower() in foco.lower() or "youtube" in foco.lower()
         for tentativa in range(TENTATIVAS_TOCAR):
             await asyncio.sleep(CONFERIR_APP_S)
             try:
@@ -210,7 +224,12 @@ class Acoes:
                 if "ResolverActivity" in foco or "ChooserActivity" in foco:
                     return False, "a TV ficou na tela 'Abrir com' em vez de abrir o YouTube"
                 estado, titulo = self.sessao_de_midia(await self._adb(tv, COMANDO_MIDIA), app)
-                if estado == 3 and titulo:
+                if estado == 3 and titulo and titulo == antes and no_app(foco):
+                    # ainda é o vídeo que já tocava: espera o novo (sem play, que pausaria o antigo)
+                    if tentativa == TENTATIVAS_TOCAR - 1:
+                        return True, f"tocando no YouTube: {titulo} (o mesmo que já estava tocando)"
+                    continue
+                if estado == 3 and titulo and titulo != antes:
                     return True, f"tocando no YouTube: {titulo}"
                 tela = normalizar(await self._adb(tv, COMANDO_TELA))
                 no_youtube = app.lower() in foco.lower() or "youtube" in foco.lower()
@@ -291,12 +310,14 @@ class Acoes:
                         return ex
                     if voltou:
                         ex.precisou_ligar.add(e)
+                alvo = self._alvo_youtube(p)
+                antes = await self.titulo_atual(alvo[0], alvo[1]) if alvo else ""
                 await self.ha.servico(p.dominio, p.servico, p.dados)
                 ex.feitos += 1
                 log.info("Walter acionou %s (%s.%s)", p.rotulo, p.dominio, p.servico)
-                alvo = self._alvo_youtube(p)
                 if alvo:
-                    ok, motivo = await self.confirmar_tocando(alvo[0], alvo[1], p, frio=alvo[0] in ex.precisou_ligar)
+                    ok, motivo = await self.confirmar_tocando(alvo[0], alvo[1], p, frio=alvo[0] in ex.precisou_ligar,
+                                                              antes=antes)
                     log.info("Walter conferiu %s: %s", alvo[0], motivo)
                     (ex.confirmados if ok else ex.falhas).append(motivo)
         except HAErro as e:

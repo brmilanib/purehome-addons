@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any
 
-from .acoes import Acoes, Execucao
+from .acoes import Acoes, Execucao, Passo
 from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
@@ -301,6 +301,12 @@ class Ferramentas:
             luzes = self.mapa.luzes(str(a.get("comodo", "")))
             await self._estados_agora(luzes)
             return json.dumps(luzes, ensure_ascii=False)
+        if nome in ("atalho_executar", "servico_chamar") and self._abre_video_ou_app(nome, a):
+            # abrir vídeo ou app só pelo executor: põe o pacote, passa dos diálogos e confere se está tocando
+            bruto = {"atalho_id": str(a.get("id", "")) if nome == "atalho_executar" else "",
+                     **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}
+            log.info("Walter: %s abre vídeo/app; indo pelo executor (pacote, diálogos e conferência).", nome)
+            return await self._acoes_executar({"passos": [bruto], "confirmado": a.get("confirmado", False)}, quem)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a)
         if nome == "acoes_executar":
@@ -346,6 +352,22 @@ class Ferramentas:
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
 
+    def _abre_video_ou_app(self, nome: str, a: dict[str, Any]) -> bool:
+        """'am start'/'monkey' na TV, ou botão de painel que abre o YouTube."""
+        if self.mapa is None or self.acoes is None:
+            return False
+        if nome == "atalho_executar":
+            at = self.mapa.mapa.atalhos.get(str(a.get("id", "")))
+            return at is not None and self.acoes._alvo_youtube(Passo(at.dominio, at.servico, dict(at.dados),
+                                                                     f"o botão '{at.nome}'")) is not None
+        if (str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip()) != ("androidtv", "adb_command"):
+            return False
+        try:
+            cmd = str(json.loads(str(a.get("dados_json") or "{}")).get("command", "")).strip()
+        except (ValueError, AttributeError):
+            return False
+        return cmd.startswith(("am start", "monkey"))
+
     async def _estados_agora(self, luzes: dict[str, Any]) -> None:
         """O mapa guarda o estado de até 10 min atrás: lê de novo cada luz antes de o Walter falar dela."""
         itens = [i for k, v in luzes.items() if isinstance(v, list) for i in v if isinstance(i, dict)]
@@ -375,7 +397,7 @@ class Ferramentas:
             return (f"Começou ({len(passos)} passos), mas ainda NÃO terminou: o add-on segue sozinho (liga o aparelho se "
                     "precisar, abre o vídeo, passa da tela de perfil e confere se começou a tocar) e avisa no Home "
                     "Assistant se falhar. Diga só que está ligando ou abrindo e que vai seguir sozinho. Não diga "
-                    "'pronto' nem 'feito' e não prometa que o vídeo vai tocar.")
+                    "'pronto' nem 'feito', não prometa que o vídeo vai tocar e não peça para conferir na tela.")
         await self.acoes.executar(ex)
         if ex.erro or ex.falhas:
             return (f"{self.acoes.relatorio(ex)} Diga à pessoa o que não deu certo, sem termos técnicos; não diga que "
