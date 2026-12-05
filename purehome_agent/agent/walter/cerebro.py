@@ -32,7 +32,7 @@ import anthropic
 
 from .banco import Banco
 from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
-from .ferramentas import DEFINICOES, NOMES, Ferramentas
+from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -40,7 +40,17 @@ log = logging.getLogger("purehome.walter")
 MAX_RODADAS = 8          # idas e vindas com o modelo por frase
 SESSAO_TTL_S = 15 * 60   # conversa esquecida após 15 min parada
 MAX_MENSAGENS = 40       # acima disso a conversa recomeça (frases de voz são curtas)
-MAX_TOKENS = 2048
+MAX_TOKENS = 4096
+MAX_TOKENS_GRANDE = 12000  # resposta cortada (pedido composto com thinking): repete uma vez com mais espaço
+# ferramentas próprias que só leem (não contam como "fez alguma coisa")
+SO_LEITURA = frozenset({"mapa_buscar", "memoria_buscar", "compras_ler", "tempo_previsao"})
+# a resposta diz que fez algo na casa
+DISSE_QUE_FEZ = re.compile(r"^\W*(pronto|feito|prontinho)\b|\b(liguei|desliguei|apaguei|acendi|coloquei|abri|fechei|"
+                           r"ajustei|deixei|executei|toquei|aumentei|diminu[ií]|baixei|subi)\b", re.IGNORECASE)
+NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a sua resposta diz que foi feita. "
+           "Use as ferramentas agora para fazer o que a pessoa pediu (mapa_buscar e depois acoes_executar, "
+           "atalho_executar ou servico_chamar), ou diga com honestidade o que não conseguiu fazer.")
+NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 TIPOS_THINKING = ("thinking", "redacted_thinking")
 BUSCAS_POR_PERGUNTA = 2
@@ -83,6 +93,10 @@ class _Sessao:
     quem: Quem = field(default_factory=Quem)
     turnos: int = 0
     rodadas: int = 0
+    acoes_turno: int = 0                  # ferramentas que mudaram algo neste pedido (com sucesso)
+    cobrado: bool = False                 # já avisamos o modelo de que ele disse que fez sem fazer
+    ampliado: bool = False                # já repetimos com MAX_TOKENS_GRANDE neste pedido
+    pendente_nomes: dict[str, str] = field(default_factory=dict)
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
     pendente_ordem: list[str] = field(default_factory=list)
@@ -129,7 +143,9 @@ class Cerebro:
         if self.ferramentas.mapa is not None:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
+        s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
         s.turnos += 1
+        log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
         s.mensagens.append({"role": "user", "content": [
             {"type": "text", "text": self._contexto(s, prompt_ha)},
             {"type": "text", "text": comando},
@@ -176,6 +192,12 @@ class Cerebro:
         if mapa and mapa != s.ultimo_mapa:
             partes.append(mapa)
             s.ultimo_mapa = mapa
+        ex = s.quem.ultima_sequencia
+        if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
+            ex.relatado = True
+            partes.append("Resultado do pedido anterior que rodou em segundo plano: " + (
+                f"parou no passo {ex.feitos + 1} de {len(ex.passos)} ({ex.erro})." if ex.erro
+                else f"concluído ({ex.feitos} passos)."))
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
         elif not pessoas and s.turnos == 1:
@@ -195,7 +217,13 @@ class Cerebro:
         for r in resultados:
             tid = str(r.get("id"))
             if tid in s.pendente_ordem:
-                s.pendente_resultados[tid] = _tool_result(tid, r.get("conteudo", ""), bool(r.get("erro")))
+                erro = bool(r.get("erro"))
+                s.pendente_resultados[tid] = _tool_result(tid, r.get("conteudo", ""), erro)
+                nome = s.pendente_nomes.get(tid, "?")
+                log.info("Ferramenta do HA %s -> %s%s", nome, _curto(r.get("conteudo", ""), 200),
+                         " (erro)" if erro else "")
+                if not erro and not nome.startswith("Get"):
+                    s.acoes_turno += 1
         blocos = [s.pendente_resultados.get(tid) or _tool_result(tid, "Sem resultado do Home Assistant.", True)
                   for tid in s.pendente_ordem]
         s.mensagens.append({"role": "user", "content": blocos})
@@ -207,7 +235,15 @@ class Cerebro:
     async def _laco(self, conversa_id: str, s: _Sessao) -> Resposta | PedidoFerramentas:
         while s.rodadas < MAX_RODADAS:
             s.rodadas += 1
-            msg = await self._chamar(s)
+            msg = await self._chamar(s, MAX_TOKENS_GRANDE if s.ampliado else MAX_TOKENS)
+            if msg.stop_reason == "max_tokens":
+                # cortada no meio (thinking + ferramenta grande): nada foi executado; repete uma vez com mais espaço
+                log.warning("Resposta do Claude cortada pelo limite de tokens (rodada %d)%s.", s.rodadas,
+                            "" if not s.ampliado else "; desistindo")
+                if s.ampliado:
+                    return self._final(s, NAO_CONSEGUI)
+                s.ampliado = True
+                continue
             s.mensagens.append({"role": "assistant", "content": msg.content})
 
             if msg.stop_reason == "refusal":
@@ -216,7 +252,20 @@ class Cerebro:
                 continue
             usos = [b for b in msg.content if b.type == "tool_use"]
             if msg.stop_reason != "tool_use" or not usos:
-                return self._final(s, _texto(msg.content) or "Pronto.")
+                texto = _texto(msg.content)
+                if not texto:
+                    log.warning("Resposta do Claude sem texto (stop_reason %s).", msg.stop_reason)
+                    return self._final(s, "Feito." if s.acoes_turno else NAO_CONSEGUI)
+                if s.acoes_turno == 0 and DISSE_QUE_FEZ.search(texto):
+                    if not s.cobrado and s.rodadas < MAX_RODADAS:
+                        log.warning("O Claude disse que fez sem executar nada (%r); pedindo para executar.", texto[:120])
+                        s.cobrado = True
+                        s.mensagens.append({"role": "user", "content": [{"type": "text", "text": NAO_FEZ}]})
+                        continue
+                    log.warning("O Claude insistiu que fez sem executar nada (%r).", texto[:120])
+                    return self._final(s, NAO_CONSEGUI)
+                log.info("Resposta: %s", texto[:300])
+                return self._final(s, texto)
 
             resultados: dict[str, dict[str, Any]] = {}
             para_ha: list[dict[str, Any]] = []
@@ -225,7 +274,10 @@ class Cerebro:
                 if b.name in NOMES:
                     conteudo, erro = await self.ferramentas.executar(b.name, args, s.quem)
                     resultados[b.id] = _tool_result(b.id, conteudo, erro)
+                    if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
+                        s.acoes_turno += 1
                 else:
+                    log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
 
             if para_ha:
@@ -233,6 +285,7 @@ class Cerebro:
                 s.pendente_id = rodada
                 s.pendente_ordem = [b.id for b in usos]
                 s.pendente_resultados = resultados
+                s.pendente_nomes = {b.id: b.name for b in usos}
                 self.rodadas[rodada] = conversa_id
                 return PedidoFerramentas(rodada, para_ha)
 
@@ -240,12 +293,12 @@ class Cerebro:
 
         return self._final(s, "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?")
 
-    async def _chamar(self, s: _Sessao) -> Any:
+    async def _chamar(self, s: _Sessao, max_tokens: int = MAX_TOKENS) -> Any:
         ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES + ([BUSCA_WEB] if s.busca else [])
         inicio = time.monotonic()
         try:
             try:
-                msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens))
+                msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens), max_tokens)
             except anthropic.BadRequestError as e:
                 if s.busca and "web_search" in str(e):
                     # busca desligada na organização da Anthropic (ou indisponível): segue sem ela até reiniciar
@@ -253,12 +306,12 @@ class Cerebro:
                     self.pesquisa_web, s.busca = False, False
                     ferramentas = ferramentas[:-1]
                     s.mensagens = [_sem_thinking(m) for m in s.mensagens]
-                    msg = await self._criar(ferramentas, s.mensagens)
+                    msg = await self._criar(ferramentas, s.mensagens, max_tokens)
                 elif "thinking" in str(e):
                     # assinatura de thinking recusada: tira todos os blocos de thinking (permitido) e tenta mais uma vez
                     log.warning("A Anthropic recusou um bloco de thinking; repetindo sem os blocos: %s", e)
                     s.mensagens = [_sem_thinking(m) for m in s.mensagens]
-                    msg = await self._criar(ferramentas, s.mensagens)
+                    msg = await self._criar(ferramentas, s.mensagens, max_tokens)
                 else:
                     raise
         except anthropic.AuthenticationError as e:
@@ -282,10 +335,11 @@ class Cerebro:
         )
         return msg
 
-    async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]]) -> Any:
+    async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]],
+                     max_tokens: int = MAX_TOKENS) -> Any:
         return await self.cliente.messages.create(
             model=self.modelo,
-            max_tokens=MAX_TOKENS,
+            max_tokens=max_tokens,
             system=[{"type": "text", "text": self.sistema_fixo, "cache_control": {"type": "ephemeral"}}],
             tools=ferramentas,
             messages=mensagens,
@@ -314,6 +368,12 @@ def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:
     return bloco
 
 
+def _curto(valor: Any, n: int) -> str:
+    s = valor if isinstance(valor, str) else json.dumps(valor, ensure_ascii=False, default=str)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n] + "…"
+
+
 def _texto(blocos: list[Any]) -> str:
     """Junta os blocos de texto da resposta. Com busca na web, uma frase vem picada em vários blocos (um por citação):
     junta sem espaço extra, mas separa duas frases coladas ("Pronto." + "Liguei")."""
@@ -334,7 +394,7 @@ def _sem_thinking(msg: dict[str, Any]) -> dict[str, Any]:
     if msg.get("role") != "assistant" or not isinstance(msg.get("content"), list):
         return msg
     conteudo = [b for b in msg["content"] if _tipo(b) not in TIPOS_THINKING]
-    return {**msg, "content": conteudo or [{"type": "text", "text": "Pronto."}]}
+    return {**msg, "content": conteudo or [{"type": "text", "text": "(sem resposta)"}]}
 
 
 def _inicio_do_turno(mensagens: list[dict[str, Any]]) -> int:

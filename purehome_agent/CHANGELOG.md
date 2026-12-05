@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.4.1
+
+- **O Walter não diz mais "pronto" sem ter feito.** Na 1.4.0, um pedido composto por voz terminou com "Pronto." sem
+  nada acontecer: a resposta do Claude foi cortada pelo limite de tokens (raciocínio + uma lista grande de passos) e,
+  sem texto, o add-on respondia "Pronto." por padrão. Agora:
+  - resposta cortada é repetida uma vez com mais espaço; se cortar de novo, ele diz que não conseguiu;
+  - resposta sem texto vira "Não consegui fazer isso agora..." quando nada foi executado;
+  - se ele disser que fez ("pronto", "liguei", "coloquei"...) sem nenhuma ferramenta ter mudado algo, o add-on
+    cobra o Claude para executar de verdade ou dizer o que não conseguiu; se insistir, a resposta vira "não
+    consegui".
+- **TV desligada na tomada sem passo que a liga:** em vez de esperar 2 minutos à toa, o Walter recebe na hora as
+  tomadas, scripts e botões do painel do mesmo cômodo (ou com nome parecido) e monta de novo pondo primeiro o que liga.
+- **Pedido em segundo plano:** o Walter diz que está ligando, não "pronto". Se falhar, aparece uma notificação
+  "Walter" no Home Assistant, e na conversa seguinte ele sabe em que passo parou.
+- **Log para depurar:** cada pedido, cada ferramenta (com os argumentos e o resultado resumido), cada ferramenta do
+  Assist pedida ao HA e a resposta final aparecem no log do add-on (nível INFO).
+
 ## 1.4.0
 
 - **Mapa da casa.** O Walter lê os painéis do Home Assistant (todos os dashboards), os cômodos, os aparelhos, as

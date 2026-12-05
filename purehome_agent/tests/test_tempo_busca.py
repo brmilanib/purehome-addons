@@ -301,9 +301,9 @@ class TestBuscaWeb(Base):
         self.assertEqual(self.banco.resumo_uso()[0]["buscas"], 2)
 
     async def test_busca_recusada_pela_anthropic_segue_sem_ela(self) -> None:
-        cer, falso = await self.cerebro_busca([msg([texto("Pronto.")]), msg([texto("Ok.")])], classe=ClaudeSemBusca)
+        cer, falso = await self.cerebro_busca([msg([texto("Certo.")]), msg([texto("Ok.")])], classe=ClaudeSemBusca)
         r = await cer.conversar("c1", "liga a luz", [LUZ])
-        self.assertEqual(r, Resposta("Pronto.", False))
+        self.assertEqual(r, Resposta("Certo.", False))
         self.assertEqual(len(falso.pedidos), 2)
         self.assertNotIn("web_search", [t["name"] for t in falso.pedidos[1]["tools"]])
         await cer.conversar("c2", "desliga a luz", [LUZ])  # não tenta de novo até reiniciar

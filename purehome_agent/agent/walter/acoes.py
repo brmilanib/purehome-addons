@@ -35,6 +35,8 @@ MAX_PASSOS = 20
 MAX_ESPERA_PASSO_S = 30.0
 ESPERA_CURTA_S = 10.0     # esperas somadas acima disto também vão para segundo plano
 ROTULO = "Walter"
+LIGA = frozenset({"turn_on", "toggle"})
+TOMADA = re.compile(r"tomada|socket|plug|outlet|energia|power|rele|relay")
 ENTIDADE_OK = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
@@ -66,6 +68,8 @@ class Execucao:
     precisou_ligar: set[str] = field(default_factory=set)   # entidades que estavam indisponíveis e voltaram
     erro: str = ""
     terminou: bool = False
+    em_fundo: bool = False
+    relatado: bool = False      # o resultado do segundo plano já entrou no contexto da conversa
 
 
 class Acoes:
@@ -172,7 +176,20 @@ class Acoes:
             ex.terminou = True
             if ex.erro:
                 log.warning("Walter: sequência parou no passo %d de %d: %s", ex.feitos + 1, len(ex.passos), ex.erro)
+            elif ex.em_fundo:
+                log.info("Walter: sequência em segundo plano concluída (%d passos).", ex.feitos)
+            if ex.erro and ex.em_fundo:
+                await self._avisar_falha(ex)
         return ex
+
+    async def _avisar_falha(self, ex: Execucao) -> None:
+        try:
+            await self.ha.servico("persistent_notification", "create", {
+                "title": "Walter", "notification_id": "walter_sequencia",
+                "message": f"Não consegui terminar o pedido: parei no passo {ex.feitos + 1} de "
+                           f"{len(ex.passos)} ({ex.erro})."})
+        except HAErro:
+            pass
 
     async def precisa_segundo_plano(self, ex: Execucao) -> bool:
         """Marca em ex.precisou_ligar os alvos já indisponíveis (a cena gravada espera por eles) e diz se a
@@ -186,7 +203,55 @@ class Acoes:
                 demorada = True
         return demorada or bool(ex.precisou_ligar)
 
+    @staticmethod
+    def _liga_algo(p: Passo) -> bool:
+        return p.rotulo.startswith("o botão") or p.dominio in ("script", "scene") or (
+            p.servico in LIGA and p.dominio in ("switch", "light", "input_boolean", "remote", "media_player",
+                                                "homeassistant", "button", "input_button"))
+
+    async def sem_quem_ligue(self, ex: Execucao) -> str:
+        """Alvo indisponível (aparelho desligado na tomada) sem nenhum passo antes que ligue algo: em vez de esperar
+        2 minutos à toa, devolve ao modelo as tomadas, scripts e botões que podem ligar o aparelho. '' = pode seguir."""
+        faltando = []
+        for i, p in enumerate(ex.passos):
+            if any(self._liga_algo(q) for q in ex.passos[:i]):
+                break
+            for e in p.entidades:
+                try:
+                    if await self._indisponivel(e) and e not in faltando:
+                        faltando.append(e)
+                except HAErro:
+                    pass
+        if not faltando:
+            return ""
+        m = self.mapa.mapa
+        linhas = []
+        for e in faltando:
+            info = m.entidades.get(e)
+            area = info.area if info else ""
+            palavras = {w for w in normalizar(f"{info.nome if info else ''} {info.aparelho if info else ''} "
+                                              f"{e.split('.', 1)[1]}").split() if len(w) > 2}
+            cands = []
+            for x in m.entidades.values():
+                dom = x.entity_id.split(".")[0]
+                nome_x = normalizar(f"{x.nome} {x.entity_id} {x.aparelho}")
+                parecido = bool(palavras & set(nome_x.split()))
+                mesmo = bool(area) and x.area == area
+                if dom == "switch" and (mesmo or parecido or TOMADA.search(nome_x)) and x.estado != "on":
+                    cands.append(f"{x.entity_id} ({x.nome}, {x.estado or '?'}{', ' + x.area if x.area else ''})")
+                elif dom in ("script", "scene") and (mesmo or parecido):
+                    cands.append(f"{x.entity_id} ({x.nome})")
+            for a in m.atalhos.values():
+                if (area and a.area == area) or palavras & set(normalizar(a.nome).split()):
+                    cands.append(f"atalho {a.id} ({a.nome}: {a.dominio}.{a.servico})")
+            linhas.append(f"- {e} ({info.nome if info else e}{', ' + area if area else ''}) está indisponível. "
+                          "Pode ligar: " + ("; ".join(cands[:15]) if cands else "nada óbvio no mapa; use mapa_buscar"))
+        return ("Nada foi feito: aparelho desligado e nenhum passo antes liga ele (provavelmente está numa tomada "
+                "inteligente desligada ou tem um script/botão que liga). Monte de novo pondo primeiro o passo que liga "
+                "(tomada, script ou botão do painel); o add-on espera o aparelho voltar.\n" + "\n".join(linhas))
+
     def em_segundo_plano(self, ex: Execucao) -> None:
+        ex.em_fundo = True
         t = asyncio.create_task(self.executar(ex))
         self._tarefas.add(t)
         t.add_done_callback(self._tarefas.discard)
