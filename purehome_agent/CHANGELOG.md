@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.2
+
+- **O vídeo do YouTube abre de verdade.** O link era mandado sem dizer qual app, e a Fire TV ficava na tela "Abrir
+  com". Agora o Walter põe no fim o app do YouTube daquela TV (o do botão do painel que abre o YouTube nela; numa Fire TV
+  sem botão, `com.amazon.firetv.youtube`). Uns 5 segundos depois, ele pergunta à TV qual app está na tela: só diz que
+  está tocando se for o YouTube. Se ficou no "Abrir com" ou em outro app, ele diz.
+- **Vai direto para a TV certa.** Sem aparelho no pedido, o aparelho com botão de YouTube no painel é o preferido e o
+  Walter vai direto nele. TVs que só têm o YouTube na lista de fontes entram quando a pessoa cita a TV ou o cômodo. Se
+  perguntar, usa os nomes do cliente (vista do painel, apelidos).
+- **"Deixa só os LEDs".** Ferramenta nova que lista as luzes do cômodo separadas em LEDs (inclusive tomadas/switches com
+  LED no nome) e outras luzes. O Walter apaga só as outras luzes acesas e liga os LEDs apagados: nunca desliga um LED
+  nem apaga tudo para religar.
+- Em segundo plano, o Walter diz só que está ligando o aparelho, sem prometer que o vídeo vai tocar; o resultado
+  (inclusive o que foi conferido na tela) vai para a notificação e para a conversa seguinte.
+
 ## 1.4.1
 
 - **O Walter não diz mais "pronto" sem ter feito.** Na 1.4.0, um pedido composto por voz terminou com "Pronto." sem

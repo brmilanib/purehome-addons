@@ -26,7 +26,7 @@ from agent.walter.mapa import MAX_RESUMO, MapaCasa, extrair_atalhos  # noqa: E40
 from agent.walter.persona import montar_sistema  # noqa: E402
 from test_walter import LUZ, Base, HAFalso, msg, texto, uso  # noqa: E402
 
-APP_VIDEO = "monkey -p com.exemplo.video -c android.intent.category.LAUNCHER 1"
+APP_VIDEO = "monkey -p com.exemplo.youtube.tv -c android.intent.category.LAUNCHER 1"
 
 PAINEL = {"views": [
     {"title": "Escritório", "path": "escritorio", "cards": [

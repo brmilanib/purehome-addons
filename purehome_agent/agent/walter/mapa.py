@@ -48,7 +48,12 @@ ADB_KEYEVENT = re.compile(r"^input keyevent (KEYCODE_[A-Z0-9_]{1,40}|\d{1,3})$")
 ADB_APP = re.compile(r"^monkey -p [A-Za-z0-9_.]{3,100} -c android\.intent\.category\.LAUNCHER 1$")
 # link de busca/conteúdo; sem & ; | $ ` aspas ou espaço (o comando vai para o shell do aparelho)
 ADB_LINK = re.compile(r"^am start -a android\.intent\.action\.VIEW -d https://(www\.)?(youtube\.com|youtu\.be|"
-                      r"netflix\.com|open\.spotify\.com)/[A-Za-z0-9/?=%+._~-]{0,300}$")
+                      r"netflix\.com|open\.spotify\.com)/[A-Za-z0-9/?=%+._~-]{0,300}"
+                      r"( [A-Za-z][A-Za-z0-9_.]{2,100}(/[A-Za-z0-9_.$]{1,150})?)?$")  # pacote ou componente do app
+# link do YouTube sem o app no fim (o Android mostra "Abrir com" em vez de abrir o vídeo)
+YOUTUBE_SEM_APP = re.compile(r"^am start -a android\.intent\.action\.VIEW -d https://(www\.)?(youtube\.com|youtu\.be)/\S*$")
+PACOTE_YOUTUBE = re.compile(r"(?:monkey -p |-n |\s)([A-Za-z][A-Za-z0-9_.]*youtube[A-Za-z0-9_.]*)(?:/|\s|$)", re.IGNORECASE)
+PACOTE_YOUTUBE_FIRETV = "com.amazon.firetv.youtube"
 
 
 def normalizar(texto: str) -> str:
@@ -270,19 +275,54 @@ class MapaCasa:
         return {"atalhos": [a.como_dict() for n, a in ats if n > 0][:limite],
                 "entidades": [e.como_dict() for n, e in ents if n > 0][:limite]}
 
+    def luzes(self, comodo: str = "") -> dict[str, Any]:
+        """Luzes de um cômodo (ou da casa toda) separadas em LEDs e outras. Tomadas comuns ficam de fora."""
+        alvo = normalizar(comodo)
+        area = next((a for a in self.mapa.areas if normalizar(a) == alvo), None) or next(
+            (a for a in self.mapa.areas if alvo and (alvo in normalizar(a) or normalizar(a) in alvo)), None)
+        if alvo and area is None:
+            return {"erro": f"Não achei o cômodo '{comodo}'. Cômodos: {', '.join(self.mapa.areas)}."}
+        leds, outras, leds_fora = [], [], []
+        for e in self.mapa.entidades.values():
+            if not e.entity_id.startswith(("light.", "switch.")):
+                continue
+            item = {"entity_id": e.entity_id, "nome": e.nome, "estado": e.estado, "comodo": e.area or None}
+            if area is not None and e.area != area:
+                if e.led:
+                    leds_fora.append(item)
+                continue
+            if e.led:
+                leds.append(item)
+            elif e.entity_id.startswith("light."):
+                outras.append(item)
+        r: dict[str, Any] = {"comodo": area or "casa toda", "leds": leds, "outras_luzes": outras}
+        if leds_fora:
+            r["leds_em_outros_comodos"] = leds_fora
+        return r
+
     def onde_tem_youtube(self) -> list[str]:
         """Aparelhos que abrem o YouTube: por botão de painel (adb/serviço com 'youtube') ou pela lista de fontes."""
-        m, achados = self.mapa, {}
+        m = self.mapa
+        botao: dict[str, str] = {}
+        fonte: dict[str, str] = {}
         for a in m.atalhos.values():
             if YOUTUBE.search(normalizar(f"{a.nome} {json.dumps(a.dados, ensure_ascii=False)}")):
                 for e in a.entidades:
                     if e.startswith("media_player.") and e in m.entidades:
-                        achados.setdefault(e, "botão do painel")
+                        botao.setdefault(e, a.onde)
         for e in m.entidades.values():
-            if e.extra.get("youtube_na_fonte"):
-                achados.setdefault(e.entity_id, "fonte " + str(e.extra["youtube_na_fonte"]))
-        return [f"{m.entidades[e].nome} ({m.entidades[e].area or 'sem cômodo'}; {e}; {via})"
-                for e, via in sorted(achados.items())]
+            if e.extra.get("youtube_na_fonte") and e.entity_id not in botao:
+                fonte[e.entity_id] = str(e.extra["youtube_na_fonte"])
+
+        def nome(eid: str) -> str:
+            x = m.entidades[eid]
+            outros = [n for n in (*x.apelidos, x.aparelho) if n and n != x.nome]
+            return x.nome + (f" (também: {', '.join(dict.fromkeys(outros))})" if outros else "")
+        linhas = [f"{nome(e)} — {m.entidades[e].area or 'sem cômodo'}; {e}; botão de YouTube no painel "
+                  f"'{onde}' (preferido)" for e, onde in sorted(botao.items())]
+        linhas += [f"{nome(e)} — {m.entidades[e].area or 'sem cômodo'}; {e}; só pela fonte {f}"
+                   for e, f in sorted(fonte.items())]
+        return linhas
 
     def resumo(self) -> str:
         """Resumo compacto para o contexto: por cômodo, aparelhos controláveis e botões dos painéis."""
@@ -343,6 +383,18 @@ class MapaCasa:
                     e.split(".")[0] in SENSIVEIS_DOMINIOS:
                 return "confirmar", "portão, porta, fechadura ou alarme"
         return "ok", ""
+
+    def pacote_youtube(self, entity_id: str) -> str:
+        """App do YouTube nesse aparelho: o do botão de painel que abre o YouTube nele; senão o da Fire TV, se for uma."""
+        for a in self.mapa.atalhos.values():
+            if entity_id in a.entidades and a.dominio == "androidtv":
+                achado = PACOTE_YOUTUBE.search(" " + str(a.dados.get("command", "")))
+                if achado:
+                    return achado.group(1)
+        info = self.mapa.entidades.get(entity_id)
+        if "fire" in normalizar(f"{entity_id} {info.nome if info else ''} {info.aparelho if info else ''}"):
+            return PACOTE_YOUTUBE_FIRETV
+        return ""
 
     def adb_dos_paineis(self) -> set[str]:
         return {str(a.dados.get("command")) for a in self.mapa.atalhos.values()

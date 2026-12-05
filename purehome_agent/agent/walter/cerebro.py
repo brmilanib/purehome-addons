@@ -43,7 +43,7 @@ MAX_MENSAGENS = 40       # acima disso a conversa recomeça (frases de voz são 
 MAX_TOKENS = 4096
 MAX_TOKENS_GRANDE = 12000  # resposta cortada (pedido composto com thinking): repete uma vez com mais espaço
 # ferramentas próprias que só leem (não contam como "fez alguma coisa")
-SO_LEITURA = frozenset({"mapa_buscar", "memoria_buscar", "compras_ler", "tempo_previsao"})
+SO_LEITURA = frozenset({"mapa_buscar", "luzes_comodo", "memoria_buscar", "compras_ler", "tempo_previsao"})
 # a resposta diz que fez algo na casa
 DISSE_QUE_FEZ = re.compile(r"^\W*(pronto|feito|prontinho)\b|\b(liguei|desliguei|apaguei|acendi|coloquei|abri|fechei|"
                            r"ajustei|deixei|executei|toquei|aumentei|diminu[ií]|baixei|subi)\b", re.IGNORECASE)
@@ -195,9 +195,7 @@ class Cerebro:
         ex = s.quem.ultima_sequencia
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
-            partes.append("Resultado do pedido anterior que rodou em segundo plano: " + (
-                f"parou no passo {ex.feitos + 1} de {len(ex.passos)} ({ex.erro})." if ex.erro
-                else f"concluído ({ex.feitos} passos)."))
+            partes.append("Resultado do pedido anterior que rodou em segundo plano: " + self.ferramentas.acoes.relatorio(ex))
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
         elif not pessoas and s.turnos == 1:
