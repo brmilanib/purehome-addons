@@ -83,6 +83,8 @@ cuida da lista de compras, fala a previsão do tempo, pesquisa na internet e con
 | "Quais as notícias de hoje?", "quanto foi o jogo?" | Pesquisa na web (no máximo 2 buscas por pergunta) e responde citando a fonte. Precisa da opção **Pesquisa na internet** ligada. |
 | "Abre o YouTube na TV do escritório", "liga a tomada do painel" | Procura no **mapa da casa** e usa o mesmo comando do botão do painel, a cena, o script ou o serviço do aparelho. |
 | "Abre o portão" (pelo mapa) | Antes de agir, pergunta "Posso abrir o portão?". Só age com o sim. |
+| "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" | Executa os passos em ordem. Se a TV estiver desligada na tomada, liga, espera ela voltar (até uns 2 minutos) e segue sozinho. No fim pergunta se quer gravar como cena. |
+| "Sim, grava como Show" | Cria o script "Walter · Show", com rótulo Walter e exposto ao Assist. Só administradores do HA (veja abaixo). |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
 satélites de voz respeitam isso).
@@ -118,6 +120,18 @@ Um resumo por cômodo entra na conversa; o resto ele procura quando precisa. Reg
 | Serviço livre (sem botão no painel) | Só domínios de controle comum, e só para entidades que existem. |
 | `androidtv.adb_command` | Só comandos que já estão num botão do painel, teclas (`HOME`, `BACK`, volume...), abrir um app instalado ou abrir um link do YouTube, Netflix ou Spotify. |
 
+Aparelho atrás de tomada: com a tomada desligada, integrações como a Android TV / Fire TV ficam indisponíveis e não
+reconectam sozinhas. Antes de mandar um comando para um aparelho indisponível, o Walter espera até 25 s e depois
+recarrega a integração dele até 6 vezes (a cada 15 s). As cenas gravadas fazem o mesmo.
+
+Cenas gravadas pelo Walter:
+
+- ficam em **Configurações → Automações e cenas → Scripts**, com o nome "Walter · <nome>" e o rótulo **Walter**;
+- são expostas ao Assist; dá para editar ou apagar como qualquer script;
+- pelo app ou painel, só usuários **administradores** do HA gravam;
+- pelos satélites de voz o Walter não sabe quem fala, então gravar fica desligado, a não ser que a opção **Gravar
+  cenas pelos satélites de voz** esteja ligada.
+
 Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a usar só as ferramentas do Assist.
 
 ### Problemas comuns do Walter
@@ -130,6 +144,8 @@ Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a 
 | Integração não aparece na busca | Reinicie o Home Assistant depois de iniciar o add-on com o Walter ligado. |
 | Walter diz que a casa não tem previsão do tempo | Adicione a integração **Met.no** em Dispositivos e serviços (usa a localização da casa) ou preencha **Entidade de clima**. |
 | Walter diz que a pesquisa está desligada ou acabou por hoje | Ligue **Pesquisa na internet** ou aumente o **Limite de buscas por dia**. |
+| Walter diz que só administradores gravam cenas | Peça pelo app ou painel com um usuário administrador, ou ligue **Gravar cenas pelos satélites de voz**. |
+| A TV não liga depois da tomada | O Walter tenta por uns 2 minutos e registra no log `não ligou`. Confira se a integração Android TV conecta com a tomada ligada. |
 | Walter não acha um botão que está no painel | O mapa é refeito a cada 10 minutos. Botões com modelo (`{{ }}`) no comando ficam de fora. |
 
 ## Privacidade

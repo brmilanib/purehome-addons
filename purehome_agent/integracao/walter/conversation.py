@@ -112,7 +112,8 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         uid = getattr(user_input.context, "user_id", None)
         if uid:
             user = await self.hass.auth.async_get_user(uid)
-            usuario = {"id": uid, "nome": user.name if user and user.name else ""}
+            usuario = {"id": uid, "nome": user.name if user and user.name else "",
+                       "admin": bool(user and user.is_admin)}
         dispositivo = None
         if user_input.device_id:
             dev = dr.async_get(self.hass).async_get(user_input.device_id)

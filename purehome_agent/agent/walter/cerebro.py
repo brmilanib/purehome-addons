@@ -150,6 +150,8 @@ class Cerebro:
     def _identificar(self, quem: Quem, usuario: dict[str, Any], dispositivo: dict[str, Any]) -> None:
         """Pelo app/painel, o usuário logado no HA identifica a pessoa (se já estiver ligado a alguém da casa)."""
         uid = str(usuario.get("id") or "") or None
+        if uid:
+            quem.ha_admin = bool(usuario.get("admin"))
         if uid and uid != quem.ha_user_id:
             quem.ha_user_id, quem.ha_user_nome = uid, str(usuario.get("nome") or "")
             p = self.banco.pessoa_por_ha_user(uid)

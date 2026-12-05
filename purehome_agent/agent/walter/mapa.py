@@ -37,6 +37,7 @@ BLOQUEADOS = frozenset({"hassio", "shell_command", "python_script", "pyscript", 
                         "backup", "update", "homeassistant_restart"})
 SENSIVEIS_DOMINIOS = frozenset({"lock", "alarm_control_panel"})
 SENSIVEIS_CLASSES = frozenset({"garage", "gate", "door"})
+LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
 
 ADB_TECLAS = re.compile(r"^(HOME|BACK|UP|DOWN|LEFT|RIGHT|CENTER|ENTER|MENU|SEARCH|SLEEP|WAKEUP|POWER|VOLUME_UP|"
@@ -79,12 +80,21 @@ class Entidade:
     estado: str
     exposta: bool
     classe: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)  # faixa de input_number/number, volume do media_player
+
+    @property
+    def led(self) -> bool:
+        return self.entity_id.startswith(("light.", "switch.")) and bool(
+            LED.search(normalizar(f"{self.nome} {self.entity_id} {' '.join(self.apelidos)}")))
 
     def como_dict(self) -> dict[str, Any]:
         d = {"entity_id": self.entity_id, "nome": self.nome, "comodo": self.area or None,
              "aparelho": self.aparelho or None, "estado": self.estado, "exposta_ao_assist": self.exposta}
         if self.apelidos:
             d["apelidos"] = self.apelidos
+        if self.led:
+            d["led"] = True
+        d.update(self.extra)
         return {k: v for k, v in d.items() if v is not None}
 
 
@@ -225,7 +235,12 @@ class MapaCasa:
             alvo = normalizar(" ".join(campos))
             return sum(2 if re.search(rf"\b{re.escape(t)}\b", alvo) else 1 for t in termos if t in alvo)
 
-        ents = sorted(((nota([e.nome, e.entity_id, e.area, e.aparelho, *e.apelidos]), e)
+        alvo_texto = f" {normalizar(texto)} "
+        comodos = {normalizar(a) for a in self.mapa.areas if normalizar(a) and f" {normalizar(a)} " in alvo_texto}
+        if comodos:  # pediu um cômodo: lista tudo o que dá para controlar nele (para "deixa só os LEDs")
+            limite = max(limite, 40)
+        ents = sorted(((nota([e.nome, e.entity_id, e.area, e.aparelho, *e.apelidos])
+                        + (3 if normalizar(e.area) in comodos and e.entity_id.split(".")[0] in CONTROLAVEIS else 0), e)
                        for e in self.mapa.entidades.values()), key=lambda x: -x[0])
         ats = sorted(((nota([a.nome, a.onde, a.area, a.dominio, a.servico, json.dumps(a.dados, ensure_ascii=False),
                              *[self.mapa.entidades[x].nome for x in a.entidades if x in self.mapa.entidades]]), a)
@@ -300,6 +315,15 @@ _VAZIAS = {"o", "a", "os", "as", "de", "do", "da", "dos", "das", "no", "na", "no
            "abrir", "aumenta", "diminui", "abaixa", "sobe"}
 
 
+def _extra(eid: str, at: dict[str, Any]) -> dict[str, Any]:
+    dom = eid.split(".")[0]
+    if dom in ("input_number", "number"):
+        return {k: at[k] for k in ("min", "max", "step", "unit_of_measurement") if at.get(k) is not None}
+    if dom == "media_player" and at.get("volume_level") is not None:
+        return {"volume_level": at["volume_level"]}
+    return {}
+
+
 def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registro: list[dict[str, Any]],
            completos: dict[str, Any], expostas: dict[str, Any], configs: list[tuple[str, dict[str, Any]]],
            estados: list[dict[str, Any]]) -> Mapa:
@@ -321,13 +345,13 @@ def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registr
         m.entidades[eid] = Entidade(
             eid, nome, area, str(d.get("name_by_user") or d.get("name") or ""),
             [str(x) for x in (completo.get("aliases") or []) if x], str((est.get(eid) or {}).get("state", "")),
-            bool((expostas.get(eid) or {}).get("conversation")), str(at.get("device_class") or ""))
+            bool((expostas.get(eid) or {}).get("conversation")), str(at.get("device_class") or ""), _extra(eid, at))
     for eid, e in est.items():  # entidades sem registro (YAML antigo): só pelo estado
         if eid not in vistos and eid.split(".")[0] in CONTROLAVEIS:
             at = e.get("attributes") or {}
             m.entidades[eid] = Entidade(eid, str(at.get("friendly_name") or eid), "", "", [], str(e.get("state", "")),
                                         bool((expostas.get(eid) or {}).get("conversation")),
-                                        str(at.get("device_class") or ""))
+                                        str(at.get("device_class") or ""), _extra(eid, at))
     for painel, cfg in configs:
         for a in extrair_atalhos(painel, cfg):
             a.area = next((m.entidades[x].area for x in a.entidades if x in m.entidades and m.entidades[x].area), "")

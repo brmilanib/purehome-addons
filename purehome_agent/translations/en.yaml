@@ -41,3 +41,6 @@ configuration:
   mapa_da_casa:
     name: House map
     description: Walter reads the Home Assistant dashboards, areas, devices, scenes and scripts to learn what each button does and use the same shortcuts. Gates, doors, locks and alarms always ask for confirmation.
+  cenas_pela_voz:
+    name: Save scenes from voice satellites
+    description: From the app or dashboard, only Home Assistant admins can save new scenes. Turn on to also allow it from voice satellites (where Walter cannot tell who is speaking).

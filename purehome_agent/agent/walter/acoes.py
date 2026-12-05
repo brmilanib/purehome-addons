@@ -1,0 +1,269 @@
+"""Sequência de ações do Walter e gravação como cena (script do Home Assistant).
+
+Um pedido como "liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" vira uma lista de passos
+(serviço + entidade), checados pelo mapa da casa (mesma segurança do servico_chamar) e executados em ordem.
+
+Aparelho atrás de tomada: com a tomada desligada, integrações como a androidtv ficam indisponíveis e não reconectam
+sozinhas logo depois de ligar. Antes de um passo cuja entidade está `unavailable`, o Walter espera o aparelho subir
+(até ESPERA_LIGAR_S) e depois recarrega a integração da entidade (homeassistant.reload_config_entry) até RECARGAS
+vezes, esperando ESPERA_RECARGA_S a cada vez. Se algum alvo já está indisponível no começo, a sequência roda em
+segundo plano (pode passar de 1 minuto, mais que o tempo de uma resposta de voz) e o Walter avisa a pessoa.
+
+Com o sim da pessoa (e só para administradores do HA), a última sequência vira um script `script.walter_<nome>`,
+com a mesma espera embutida, rótulo "Walter" e exposto ao Assist.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from .ha import HAErro
+from .mapa import MapaCasa, normalizar
+
+log = logging.getLogger("purehome.walter")
+
+ESPERA_LIGAR_S = 25.0
+RECARGAS = 6
+ESPERA_RECARGA_S = 15.0
+CONSULTA_S = 2.5
+MAX_PASSOS = 20
+MAX_ESPERA_PASSO_S = 30.0
+ESPERA_CURTA_S = 10.0     # esperas somadas acima disto também vão para segundo plano
+ROTULO = "Walter"
+ENTIDADE_OK = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+
+
+@dataclass
+class Passo:
+    dominio: str
+    servico: str
+    dados: dict[str, Any]
+    rotulo: str
+
+    @property
+    def entidades(self) -> list[str]:
+        ent = self.dados.get("entity_id")
+        lista = ent if isinstance(ent, list) else [ent] if ent else []
+        return [str(e) for e in lista if isinstance(e, str) and ENTIDADE_OK.match(e)]
+
+    @property
+    def espera(self) -> float:
+        return float(self.dados.get("segundos", 0)) if self.dominio == "esperar" else 0.0
+
+    def como_dict(self) -> dict[str, Any]:
+        return {"dominio": self.dominio, "servico": self.servico, "dados": self.dados}
+
+
+@dataclass
+class Execucao:
+    passos: list[Passo]
+    feitos: int = 0
+    precisou_ligar: set[str] = field(default_factory=set)   # entidades que estavam indisponíveis e voltaram
+    erro: str = ""
+    terminou: bool = False
+
+
+class Acoes:
+    def __init__(self, mapa: MapaCasa) -> None:
+        self.mapa = mapa
+        self.ha = mapa.ha
+        self._tarefas: set[asyncio.Task[Any]] = set()
+
+    # ───────────── montar e checar ─────────────
+    def montar(self, brutos: list[dict[str, Any]]) -> tuple[list[Passo], list[str]]:
+        """Converte os passos do modelo. Devolve (passos, motivos de confirmação). Levanta ValueError se negado."""
+        if not brutos:
+            raise ValueError("Nenhum passo. Monte a lista de ações (serviço + entidade, ou id de atalho).")
+        if len(brutos) > MAX_PASSOS:
+            raise ValueError(f"No máximo {MAX_PASSOS} passos por vez.")
+        passos, confirmar = [], []
+        adb = self.mapa.adb_dos_paineis()
+        for i, b in enumerate(brutos, 1):
+            atalho_id = str(b.get("atalho_id") or "").strip()
+            if atalho_id:
+                at = self.mapa.mapa.atalhos.get(atalho_id)
+                if at is None:
+                    raise ValueError(f"Passo {i}: atalho não encontrado. Use mapa_buscar para achar o id certo.")
+                p, livre = Passo(at.dominio, at.servico, dict(at.dados), f"o botão '{at.nome}'"), False
+            else:
+                dominio, servico = str(b.get("dominio", "")).strip(), str(b.get("servico", "")).strip()
+                try:
+                    dados = json.loads(str(b.get("dados_json") or "{}"))
+                except ValueError as e:
+                    raise ValueError(f"Passo {i}: dados_json não é um JSON válido.") from e
+                if not isinstance(dados, dict):
+                    raise ValueError(f"Passo {i}: dados_json precisa ser um objeto JSON.")
+                if dominio == "esperar":
+                    seg = dados.get("segundos", b.get("segundos", 0))
+                    try:
+                        seg = float(seg)
+                    except (TypeError, ValueError) as e:
+                        raise ValueError(f"Passo {i}: esperar precisa de segundos.") from e
+                    if not 0 < seg <= MAX_ESPERA_PASSO_S:
+                        raise ValueError(f"Passo {i}: espera de até {MAX_ESPERA_PASSO_S:g} segundos.")
+                    passos.append(Passo("esperar", "", {"segundos": seg}, f"esperar {seg:g} s"))
+                    continue
+                if str(b.get("entity_id") or "").strip():
+                    dados["entity_id"] = str(b["entity_id"]).strip()
+                p, livre = Passo(dominio, servico, dados, f"{dominio}.{servico}"), True
+            veredito, motivo = self.mapa.checar(p.dominio, p.servico, p.dados, livre, adb)
+            if veredito == "negado":
+                raise ValueError(f"Passo {i}: {motivo}")
+            if veredito == "confirmar":
+                confirmar.append(motivo)
+            passos.append(p)
+        return passos, confirmar
+
+    # ───────────── executar ─────────────
+    async def _indisponivel(self, entity_id: str) -> bool:
+        st = await self.ha.estado(entity_id)
+        return st is not None and st.get("state") == "unavailable"
+
+    async def _esperar_voltar(self, entity_id: str, ate_s: float) -> bool:
+        fim = time.monotonic() + ate_s
+        while time.monotonic() < fim:
+            await asyncio.sleep(CONSULTA_S)
+            if not await self._indisponivel(entity_id):
+                return True
+        return not await self._indisponivel(entity_id)
+
+    async def preparar(self, entity_id: str) -> bool | None:
+        """None = já estava disponível; True = estava indisponível e voltou; False = não voltou."""
+        if not await self._indisponivel(entity_id):
+            return None
+        log.info("Walter: %s indisponível; esperando o aparelho ligar.", entity_id)
+        if await self._esperar_voltar(entity_id, ESPERA_LIGAR_S):
+            return True
+        for n in range(RECARGAS):
+            try:
+                await self.ha.servico("homeassistant", "reload_config_entry", {"entity_id": entity_id})
+            except HAErro as e:
+                log.warning("Walter: recarregar a integração de %s falhou: %s", entity_id, e)
+            if await self._esperar_voltar(entity_id, ESPERA_RECARGA_S):
+                log.info("Walter: %s voltou depois de %d recarga(s).", entity_id, n + 1)
+                return True
+        return False
+
+    async def executar(self, ex: Execucao) -> Execucao:
+        try:
+            for p in ex.passos:
+                if p.dominio == "esperar":
+                    await asyncio.sleep(p.espera)
+                    ex.feitos += 1
+                    continue
+                for e in p.entidades:
+                    voltou = await self.preparar(e)
+                    if voltou is False:
+                        ex.erro = f"{e} não ligou (continua indisponível no Home Assistant)"
+                        return ex
+                    if voltou:
+                        ex.precisou_ligar.add(e)
+                await self.ha.servico(p.dominio, p.servico, p.dados)
+                ex.feitos += 1
+                log.info("Walter acionou %s (%s.%s)", p.rotulo, p.dominio, p.servico)
+        except HAErro as e:
+            ex.erro = str(e)
+        finally:
+            ex.terminou = True
+            if ex.erro:
+                log.warning("Walter: sequência parou no passo %d de %d: %s", ex.feitos + 1, len(ex.passos), ex.erro)
+        return ex
+
+    async def precisa_segundo_plano(self, ex: Execucao) -> bool:
+        """Marca em ex.precisou_ligar os alvos já indisponíveis (a cena gravada espera por eles) e diz se a
+        sequência deve rodar em segundo plano."""
+        demorada = sum(p.espera for p in ex.passos) > ESPERA_CURTA_S
+        for e in sorted({e for p in ex.passos for e in p.entidades}):
+            try:
+                if await self._indisponivel(e):
+                    ex.precisou_ligar.add(e)
+            except HAErro:
+                demorada = True
+        return demorada or bool(ex.precisou_ligar)
+
+    def em_segundo_plano(self, ex: Execucao) -> None:
+        t = asyncio.create_task(self.executar(ex))
+        self._tarefas.add(t)
+        t.add_done_callback(self._tarefas.discard)
+
+    # ───────────── gravar como cena ─────────────
+    @staticmethod
+    def object_id(nome: str) -> str:
+        base = re.sub(r"[^a-z0-9]+", "_", normalizar(nome)).strip("_")[:40]
+        if not base:
+            raise ValueError("Falta o nome da cena.")
+        return f"walter_{base}"
+
+    @staticmethod
+    def _bloco_espera(entity_id: str) -> list[dict[str, Any]]:
+        """O mesmo cuidado da execução, em YAML do HA: espera ligar e recarrega a integração se não voltar."""
+        indisponivel = f"{{{{ is_state('{entity_id}', 'unavailable') }}}}"
+        return [
+            {"wait_template": f"{{{{ not is_state('{entity_id}', 'unavailable') }}}}",
+             "timeout": int(ESPERA_LIGAR_S), "continue_on_timeout": True},
+            {"repeat": {
+                "while": [{"condition": "template", "value_template": indisponivel},
+                          {"condition": "template", "value_template": f"{{{{ repeat.index <= {RECARGAS} }}}}"}],
+                "sequence": [
+                    {"action": "homeassistant.reload_config_entry", "target": {"entity_id": entity_id},
+                     "continue_on_error": True},
+                    {"wait_template": f"{{{{ not is_state('{entity_id}', 'unavailable') }}}}",
+                     "timeout": int(ESPERA_RECARGA_S), "continue_on_timeout": True},
+                ],
+            }},
+        ]
+
+    def script(self, nome: str, ex: Execucao) -> dict[str, Any]:
+        sequencia: list[dict[str, Any]] = []
+        preparadas: set[str] = set()
+        for p in ex.passos:
+            if p.dominio == "esperar":
+                sequencia.append({"delay": {"seconds": p.espera}})
+                continue
+            for e in p.entidades:
+                if e in ex.precisou_ligar and e not in preparadas:
+                    sequencia += self._bloco_espera(e)
+                    preparadas.add(e)
+            dados = {k: v for k, v in p.dados.items() if k != "entity_id"}
+            passo: dict[str, Any] = {"action": f"{p.dominio}.{p.servico}"}
+            if p.entidades:
+                passo["target"] = {"entity_id": p.entidades if len(p.entidades) > 1 else p.entidades[0]}
+            if dados:
+                passo["data"] = dados
+            sequencia.append(passo)
+        return {"alias": f"{ROTULO} · {nome.strip()}", "description": "Cena criada pelo Walter a pedido do cliente.",
+                "icon": "mdi:robot-happy", "mode": "restart", "sequence": sequencia}
+
+    async def gravar(self, nome: str, ex: Execucao) -> str:
+        oid = self.object_id(nome)
+        entidade = f"script.{oid}"
+        await self.ha.salvar_script(oid, self.script(nome, ex))
+        for _ in range(8):  # o HA recarrega os scripts depois de salvar
+            if await self.ha.estado(entidade) is not None:
+                break
+            await asyncio.sleep(1.0)
+        avisos = []
+        if self.mapa.ws_factory is None:
+            avisos.append("sem WebSocket: não pus rótulo nem expus ao Assist")
+        else:
+            try:
+                async with self.mapa.ws_factory() as ws:
+                    rotulos = await ws.call("config/label_registry/list")
+                    rotulo = next((r["label_id"] for r in rotulos if normalizar(r.get("name", "")) == "walter"), None)
+                    if rotulo is None:
+                        rotulo = (await ws.call("config/label_registry/create", name=ROTULO, icon="mdi:robot-happy"))[
+                            "label_id"]
+                    await ws.call("config/entity_registry/update", entity_id=entidade, labels=[rotulo])
+                    await ws.call("homeassistant/expose_entity", assistants=["conversation"], entity_ids=[entidade],
+                                  should_expose=True)
+            except Exception as e:  # noqa: BLE001 - o script já existe; rótulo e exposição são extras
+                log.warning("Walter: cena %s gravada, mas sem rótulo/exposição: %s", entidade, e)
+                avisos.append("não consegui pôr o rótulo ou expor ao Assist")
+        await self.mapa.atualizar(forcar=True)
+        log.info("Walter gravou a cena %s com %d passos.", entidade, len(ex.passos))
+        return entidade + (f" ({'; '.join(avisos)})" if avisos else "")

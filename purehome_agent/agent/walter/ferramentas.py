@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from .acoes import Acoes, Execucao
 from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
@@ -149,6 +150,33 @@ DEFINICOES: list[dict[str, Any]] = [
         }, ["dominio", "servico", "entity_id", "dados_json", "confirmado"]),
         "strict": True,
     },
+    {
+        "name": "acoes_executar",
+        "description": "Executa em ordem vários passos de um pedido composto ('liga o painel, põe no YouTube em volume "
+                       "médio e deixa só os LEDs'). Cada passo: atalho_id (botão do painel, de mapa_buscar) OU "
+                       "dominio + servico + entity_id + dados_json (mesmas regras do servico_chamar). Para uma pausa, "
+                       "dominio='esperar' e dados_json='{\"segundos\": 5}'. Aparelho desligado na tomada: ponha "
+                       "primeiro o passo que liga a tomada; o Walter espera o aparelho voltar e reconecta a integração "
+                       "sozinho (pode levar até 2 minutos, em segundo plano). Portão, porta, fechadura e alarme: "
+                       "confirme antes e use confirmado=true. Use os campos que não se aplicam como string vazia.",
+        "input_schema": _obj({
+            "passos": {"type": "array", "items": _obj({
+                "atalho_id": {"type": "string"}, "dominio": {"type": "string"}, "servico": {"type": "string"},
+                "entity_id": {"type": "string"}, "dados_json": {"type": "string"},
+            }, ["atalho_id", "dominio", "servico", "entity_id", "dados_json"])},
+            "confirmado": {"type": "boolean"},
+        }, ["passos", "confirmado"]),
+        "strict": True,
+    },
+    {
+        "name": "cena_gravar",
+        "description": "Grava a última sequência de acoes_executar desta conversa como uma cena (script do Home "
+                       "Assistant 'Walter · <nome>', com rótulo Walter e exposto ao Assist), para repetir depois "
+                       "('Walter, <nome>'). Só depois de perguntar 'Quer que eu grave isso como uma cena? Qual nome?' e "
+                       "a pessoa dizer sim e o nome; confirmado=true só com esse sim.",
+        "input_schema": _obj({"nome": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["nome", "confirmado"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
@@ -160,12 +188,14 @@ SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar)
 
 class Ferramentas:
     def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None,
-                 mapa: MapaCasa | None = None) -> None:
+                 mapa: MapaCasa | None = None, cenas_pela_voz: bool = False) -> None:
         self.banco = banco
         self.compras = compras
         self.persona = persona
         self.clima = clima or Clima(compras.ha)
         self.mapa = mapa  # None = mapa da casa desligado nesta casa
+        self.acoes = Acoes(mapa) if mapa is not None else None
+        self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -246,6 +276,10 @@ class Ferramentas:
                              "e peça para tentar de novo em alguns segundos.") from e
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a)
+        if nome == "acoes_executar":
+            return await self._acoes_executar(a, quem)
+        if nome == "cena_gravar":
+            return await self._cena_gravar(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
 
     async def _mapa(self, nome: str, a: dict[str, Any]) -> str:
@@ -284,6 +318,45 @@ class Ferramentas:
         await self.mapa.ha.servico(dominio, servico, dados)
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
+
+    async def _acoes_executar(self, a: dict[str, Any], quem: Quem) -> str:
+        if self.mapa is None or self.acoes is None:
+            return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
+        await self.mapa.atualizar()
+        passos, confirmar = self.acoes.montar([p for p in a.get("passos") or [] if isinstance(p, dict)])
+        if confirmar and not a.get("confirmado"):
+            return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
+                    "sim, chame de novo com confirmado=true.")
+        ex = Execucao(passos)
+        quem.ultima_sequencia = ex
+        if await self.acoes.precisa_segundo_plano(ex):
+            self.acoes.em_segundo_plano(ex)
+            return (f"Começou ({len(passos)} passos). Um aparelho estava desligado ou há esperas: o Walter liga, espera "
+                    "ele voltar e segue sozinho, em até 2 minutos. Avise a pessoa em uma frase que já está ligando.")
+        await self.acoes.executar(ex)
+        if ex.erro:
+            return (f"Fiz {ex.feitos} de {len(passos)} passos e parei: {ex.erro}. Diga o que ficou faltando, sem "
+                    "termos técnicos.")
+        return f"Feito: {len(passos)} passos."
+
+    async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
+        if self.acoes is None:
+            return "O mapa da casa está desligado nesta casa; não dá para gravar cenas."
+        ex = quem.ultima_sequencia
+        if not isinstance(ex, Execucao) or not ex.passos:
+            return "Não há sequência nesta conversa para gravar. Execute o pedido primeiro (acoes_executar)."
+        if not a.get("confirmado"):
+            return "Tudo bem, não gravei. Não insista."
+        if quem.ha_user_id and not quem.ha_admin:
+            return "Só administradores do Home Assistant podem gravar cenas. Explique isso em uma frase."
+        if not quem.ha_user_id and not self.cenas_pela_voz:
+            return ("Pelos satélites de voz a gravação de cenas está desligada (opção 'Gravar cenas pelos satélites' "
+                    "do add-on). Um administrador pode pedir pelo app ou painel do Home Assistant.")
+        if ex.terminou and ex.erro:
+            return f"A sequência não terminou ({ex.erro}); não gravei. Peça para tentar de novo depois."
+        entidade = await self.acoes.gravar(str(a.get("nome", "")), ex)
+        nome = " ".join(str(a.get("nome", "")).split())
+        return f"Cena gravada: {entidade}. Diga que da próxima vez é só pedir '{nome}'."
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
         modo, quem.modo_conhecer = quem.modo_conhecer, None

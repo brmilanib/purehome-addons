@@ -26,6 +26,7 @@ options:
   pesquisa_web: true
   limite_buscas_dia: 50
   mapa_da_casa: true
+  cenas_pela_voz: false
 schema:
   activation_code: str?
   portal_url: url
@@ -41,3 +42,4 @@ schema:
   limite_buscas_dia: int(0,1000)
   entidade_clima: str?
   mapa_da_casa: bool
+  cenas_pela_voz: bool

@@ -41,3 +41,6 @@ configuration:
   mapa_da_casa:
     name: Mapa da casa
     description: O Walter lê os painéis, cômodos, aparelhos, cenas e scripts do Home Assistant para saber o que cada botão faz e usar os mesmos atalhos. Portão, porta, fechadura e alarme sempre pedem confirmação.
+  cenas_pela_voz:
+    name: Gravar cenas pelos satélites de voz
+    description: Pelo app ou painel, só administradores do HA gravam cenas novas. Ligue para permitir também pelos satélites de voz (lá o Walter não sabe quem está falando).
