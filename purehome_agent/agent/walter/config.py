@@ -25,6 +25,8 @@ class OpcoesWalter:
     pesquisa_web: bool = True
     limite_buscas_dia: int = LIMITE_BUSCAS_PADRAO
     entidade_clima: str = ""
+    mapa_da_casa: bool = True
+    cenas_pela_voz: bool = False
 
 
 def carregar(caminho: Path | None = None) -> OpcoesWalter:
@@ -52,6 +54,8 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         pesquisa_web=bool(raw.get("pesquisa_web", True)),  # instalações da 1.2.0 não têm a chave: vale o padrão
         limite_buscas_dia=limite,
         entidade_clima=str(raw.get("entidade_clima") or "").strip(),
+        mapa_da_casa=bool(raw.get("mapa_da_casa", True)),
+        cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
     )
 
 

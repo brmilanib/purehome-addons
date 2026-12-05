@@ -133,7 +133,7 @@ async def test_manda_usuario_e_dispositivo(hass: HomeAssistant, aioclient_mock, 
     await conversation.async_converse(hass, "oi", None, Context(user_id=hass_admin_user.id), language="pt-BR",
                                       agent_id="conversation.walter", device_id=dev.id)
     pedido = aioclient_mock.mock_calls[0][2]
-    assert pedido["usuario"] == {"id": hass_admin_user.id, "nome": hass_admin_user.name}
+    assert pedido["usuario"] == {"id": hass_admin_user.id, "nome": hass_admin_user.name, "admin": True}
     assert pedido["dispositivo"] == {"id": dev.id, "nome": "Walter Mac mini", "area": "Escritório"}
 
     # sem usuário logado e sem satélite (ex.: automação), os dois vão vazios

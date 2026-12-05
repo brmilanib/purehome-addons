@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from .banco import Pessoa
 
@@ -39,9 +40,11 @@ class Quem:
     pessoa_id: int | None = None
     ha_user_id: str | None = None      # usuário logado no app/painel do HA, se houver
     ha_user_nome: str = ""
+    ha_admin: bool = False             # o usuário logado é administrador do HA (pode gravar cenas)
     dispositivo: str = ""              # satélite ou aparelho de onde veio a frase
     area: str = ""
     modo_conhecer: str | None = None
+    ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
 
 
 def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None) -> str:

@@ -1,15 +1,17 @@
-"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato, lista de compras e
-previsão do tempo."""
+"""Ferramentas próprias do Walter (executadas aqui no add-on): memória, pessoas, primeiro contato, lista de compras,
+previsão do tempo e mapa da casa (botões dos painéis e chamada de serviço com lista branca)."""
 from __future__ import annotations
 
 import json
 import logging
 from typing import Any
 
+from .acoes import Acoes, Execucao
 from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
+from .mapa import MapaCasa
 from .persona import PERSONAS
 
 log = logging.getLogger("purehome.walter")
@@ -116,6 +118,65 @@ DEFINICOES: list[dict[str, Any]] = [
         "input_schema": _obj({"quando": {"type": "string", "enum": list(QUANDO)}}, ["quando"]),
         "strict": True,
     },
+    {
+        "name": "mapa_buscar",
+        "description": "Procura no mapa da casa: aparelhos e entidades (inclusive as que não estão expostas ao Assist, "
+                       "com cômodo, apelidos e estado) e botões dos painéis do cliente (com o id do atalho e a ação que "
+                       "fazem). Use quando o pedido não bate com as ferramentas do Assist: 'liga o painel das telas', "
+                       "'põe no YouTube', 'aumenta o som do receiver'. Busque por palavras do pedido.",
+        "input_schema": _obj({"texto": {"type": "string"}}, ["texto"]),
+        "strict": True,
+    },
+    {
+        "name": "atalho_executar",
+        "description": "Aperta um botão de painel do cliente (o mesmo efeito do toque na tela), pelo id que veio de "
+                       "mapa_buscar. Portão, porta, fechadura e alarme: confirme com a pessoa antes e só então chame com "
+                       "confirmado=true.",
+        "input_schema": _obj({"id": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["id", "confirmado"]),
+        "strict": True,
+    },
+    {
+        "name": "servico_chamar",
+        "description": "Chama um serviço do Home Assistant numa entidade que existe no mapa, quando não há ferramenta "
+                       "do Assist nem botão de painel para o pedido. Domínios: media_player (volume_up, volume_set, "
+                       "select_source, media_play_pause...), remote, androidtv (adb_command: teclas, abrir app ou link "
+                       "do YouTube/Netflix/Spotify), light, switch, climate, cover, fan, script, scene, button, input_*, "
+                       "select, number. dados_json: os dados extras em JSON (ex.: '{\"volume_level\": 0.4}') ou '{}'. "
+                       "Portão, porta, fechadura e alarme: confirme antes e use confirmado=true.",
+        "input_schema": _obj({
+            "dominio": {"type": "string"}, "servico": {"type": "string"},
+            "entity_id": {"type": "string", "description": "Entidade alvo (ex.: media_player.tv_sala)."},
+            "dados_json": {"type": "string"}, "confirmado": {"type": "boolean"},
+        }, ["dominio", "servico", "entity_id", "dados_json", "confirmado"]),
+        "strict": True,
+    },
+    {
+        "name": "acoes_executar",
+        "description": "Executa em ordem vários passos de um pedido composto ('liga o painel, põe no YouTube em volume "
+                       "médio e deixa só os LEDs'). Cada passo: atalho_id (botão do painel, de mapa_buscar) OU "
+                       "dominio + servico + entity_id + dados_json (mesmas regras do servico_chamar). Para uma pausa, "
+                       "dominio='esperar' e dados_json='{\"segundos\": 5}'. Aparelho desligado na tomada: ponha "
+                       "primeiro o passo que liga a tomada; o Walter espera o aparelho voltar e reconecta a integração "
+                       "sozinho (pode levar até 2 minutos, em segundo plano). Portão, porta, fechadura e alarme: "
+                       "confirme antes e use confirmado=true. Use os campos que não se aplicam como string vazia.",
+        "input_schema": _obj({
+            "passos": {"type": "array", "items": _obj({
+                "atalho_id": {"type": "string"}, "dominio": {"type": "string"}, "servico": {"type": "string"},
+                "entity_id": {"type": "string"}, "dados_json": {"type": "string"},
+            }, ["atalho_id", "dominio", "servico", "entity_id", "dados_json"])},
+            "confirmado": {"type": "boolean"},
+        }, ["passos", "confirmado"]),
+        "strict": True,
+    },
+    {
+        "name": "cena_gravar",
+        "description": "Grava a última sequência de acoes_executar desta conversa como uma cena (script do Home "
+                       "Assistant 'Walter · <nome>', com rótulo Walter e exposto ao Assist), para repetir depois "
+                       "('Walter, <nome>'). Só depois de perguntar 'Quer que eu grave isso como uma cena? Qual nome?' e "
+                       "a pessoa dizer sim e o nome; confirmado=true só com esse sim.",
+        "input_schema": _obj({"nome": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["nome", "confirmado"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
@@ -126,11 +187,15 @@ SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar)
 
 
 class Ferramentas:
-    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None) -> None:
+    def __init__(self, banco: Banco, compras: ListaCompras, persona: str = "walter", clima: Clima | None = None,
+                 mapa: MapaCasa | None = None, cenas_pela_voz: bool = False) -> None:
         self.banco = banco
         self.compras = compras
         self.persona = persona
         self.clima = clima or Clima(compras.ha)
+        self.mapa = mapa  # None = mapa da casa desligado nesta casa
+        self.acoes = Acoes(mapa) if mapa is not None else None
+        self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -209,7 +274,89 @@ class Ferramentas:
                 log.warning("Previsão do tempo falhou: %s", e)
                 raise HAErro("O Home Assistant não respondeu agora. Diga que não conseguiu ver a previsão neste momento "
                              "e peça para tentar de novo em alguns segundos.") from e
+        if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
+            return await self._mapa(nome, a)
+        if nome == "acoes_executar":
+            return await self._acoes_executar(a, quem)
+        if nome == "cena_gravar":
+            return await self._cena_gravar(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
+
+    async def _mapa(self, nome: str, a: dict[str, Any]) -> str:
+        if self.mapa is None:
+            return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
+        await self.mapa.atualizar()
+        if nome == "mapa_buscar":
+            achados = self.mapa.buscar(str(a.get("texto", "")))
+            if not achados["atalhos"] and not achados["entidades"]:
+                return "Nada no mapa com essas palavras. Tente outras palavras ou pergunte à pessoa qual aparelho é."
+            return json.dumps(achados, ensure_ascii=False)
+        if nome == "atalho_executar":
+            atalho = self.mapa.mapa.atalhos.get(str(a.get("id", "")))
+            if atalho is None:
+                raise ValueError("Atalho não encontrado. Use mapa_buscar para achar o id certo.")
+            dominio, servico, dados = atalho.dominio, atalho.servico, dict(atalho.dados)
+            rotulo = f"o botão '{atalho.nome}'"
+            livre = False
+        else:
+            dominio, servico = str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip()
+            try:
+                dados = json.loads(str(a.get("dados_json") or "{}"))
+            except ValueError as e:
+                raise ValueError("dados_json não é um JSON válido.") from e
+            if not isinstance(dados, dict):
+                raise ValueError("dados_json precisa ser um objeto JSON.")
+            if str(a.get("entity_id", "")).strip():
+                dados["entity_id"] = str(a["entity_id"]).strip()
+            rotulo, livre = f"{dominio}.{servico}", True
+        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis())
+        if veredito == "negado":
+            raise ValueError(motivo)
+        if veredito == "confirmar" and not a.get("confirmado"):
+            return (f"Precisa de confirmação ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+                    "com confirmado=true.")
+        await self.mapa.ha.servico(dominio, servico, dados)
+        log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
+        return f"Feito: {rotulo} foi acionado."
+
+    async def _acoes_executar(self, a: dict[str, Any], quem: Quem) -> str:
+        if self.mapa is None or self.acoes is None:
+            return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
+        await self.mapa.atualizar()
+        passos, confirmar = self.acoes.montar([p for p in a.get("passos") or [] if isinstance(p, dict)])
+        if confirmar and not a.get("confirmado"):
+            return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
+                    "sim, chame de novo com confirmado=true.")
+        ex = Execucao(passos)
+        quem.ultima_sequencia = ex
+        if await self.acoes.precisa_segundo_plano(ex):
+            self.acoes.em_segundo_plano(ex)
+            return (f"Começou ({len(passos)} passos). Um aparelho estava desligado ou há esperas: o Walter liga, espera "
+                    "ele voltar e segue sozinho, em até 2 minutos. Avise a pessoa em uma frase que já está ligando.")
+        await self.acoes.executar(ex)
+        if ex.erro:
+            return (f"Fiz {ex.feitos} de {len(passos)} passos e parei: {ex.erro}. Diga o que ficou faltando, sem "
+                    "termos técnicos.")
+        return f"Feito: {len(passos)} passos."
+
+    async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
+        if self.acoes is None:
+            return "O mapa da casa está desligado nesta casa; não dá para gravar cenas."
+        ex = quem.ultima_sequencia
+        if not isinstance(ex, Execucao) or not ex.passos:
+            return "Não há sequência nesta conversa para gravar. Execute o pedido primeiro (acoes_executar)."
+        if not a.get("confirmado"):
+            return "Tudo bem, não gravei. Não insista."
+        if quem.ha_user_id and not quem.ha_admin:
+            return "Só administradores do Home Assistant podem gravar cenas. Explique isso em uma frase."
+        if not quem.ha_user_id and not self.cenas_pela_voz:
+            return ("Pelos satélites de voz a gravação de cenas está desligada (opção 'Gravar cenas pelos satélites' "
+                    "do add-on). Um administrador pode pedir pelo app ou painel do Home Assistant.")
+        if ex.terminou and ex.erro:
+            return f"A sequência não terminou ({ex.erro}); não gravei. Peça para tentar de novo depois."
+        entidade = await self.acoes.gravar(str(a.get("nome", "")), ex)
+        nome = " ".join(str(a.get("nome", "")).split())
+        return f"Cena gravada: {entidade}. Diga que da próxima vez é só pedir '{nome}'."
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
         modo, quem.modo_conhecer = quem.modo_conhecer, None

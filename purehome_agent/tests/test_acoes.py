@@ -1,0 +1,315 @@
+"""Testes da 1.4.0: pedido composto (acoes_executar), aparelho atrás de tomada e gravação como cena (cena_gravar).
+
+Cenário de aceite (nomes inventados): "liga o painel, põe no YouTube o show ao vivo em volume médio e deixa só os
+LEDs" e, no fim, "quer que eu grave isso como uma cena?". A TV fica indisponível até a tomada ligar e só volta depois
+de recarregar a integração, como a androidtv faz de verdade.
+
+Rodar (na pasta purehome_agent):  python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agent.walter import acoes  # noqa: E402
+from agent.walter.cerebro import Resposta  # noqa: E402
+from agent.walter.config import carregar  # noqa: E402
+from agent.walter.conhecer import Quem  # noqa: E402
+from agent.walter.ferramentas import DEFINICOES, Ferramentas  # noqa: E402
+from agent.walter.ha import ListaCompras  # noqa: E402
+from agent.walter.mapa import MapaCasa  # noqa: E402
+from agent.walter.persona import montar_sistema  # noqa: E402
+from test_mapa import ESTADOS, REGISTRO, WSFalso  # noqa: E402
+from test_walter import LUZ, Base, HAFalso, msg, texto, uso  # noqa: E402
+
+TV = "media_player.tv_escritorio"
+TOMADA = "switch.tomada_tela_1"
+VIDEO = "am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=abc123XYZ"
+
+REGISTRO_X = REGISTRO + [
+    {"entity_id": "light.teto_escritorio", "area_id": "escritorio", "original_name": "Luz do teto"},
+    {"entity_id": "light.fita_led_escritorio", "area_id": "escritorio", "original_name": "Fita LED"},
+    {"entity_id": "input_number.volume_painel", "area_id": "escritorio", "original_name": "Volume do painel"},
+]
+ESTADOS_X = [dict(e) for e in ESTADOS] + [
+    {"entity_id": "light.teto_escritorio", "state": "on", "attributes": {"friendly_name": "Luz do teto"}},
+    {"entity_id": "light.fita_led_escritorio", "state": "off", "attributes": {"friendly_name": "Fita LED"}},
+    {"entity_id": "input_number.volume_painel", "state": "20",
+     "attributes": {"friendly_name": "Volume do painel", "min": 0, "max": 100, "step": 1}},
+]
+
+PASSOS = [
+    {"atalho_id": "", "dominio": "switch", "servico": "turn_on", "entity_id": TOMADA, "dados_json": "{}"},
+    {"atalho_id": "", "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+     "dados_json": json.dumps({"command": VIDEO})},
+    {"atalho_id": "", "dominio": "input_number", "servico": "set_value", "entity_id": "input_number.volume_painel",
+     "dados_json": '{"value": 50}'},
+    {"atalho_id": "", "dominio": "light", "servico": "turn_off", "entity_id": "light.teto_escritorio",
+     "dados_json": "{}"},
+    {"atalho_id": "", "dominio": "light", "servico": "turn_on", "entity_id": "light.fita_led_escritorio",
+     "dados_json": "{}"},
+]
+
+
+class HACasa(HAFalso):
+    """A TV está indisponível com a tomada desligada; depois de ligar, só volta após `recargas` reload_config_entry."""
+
+    def __init__(self, recargas: int = 2, tv_disponivel: bool = False) -> None:
+        super().__init__([dict(e) for e in ESTADOS_X])
+        self.recargas_para_voltar = recargas
+        self.recargas = 0
+        self.tomada_ligada = tv_disponivel
+        self.scripts: dict[str, dict[str, Any]] = {}
+        self._tv()["state"] = "idle" if tv_disponivel else "unavailable"
+
+    def _tv(self) -> dict[str, Any]:
+        return next(e for e in self.entidades if e["entity_id"] == TV)
+
+    async def servico(self, dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any:
+        if (dominio, servico) == ("switch", "turn_on") and dados.get("entity_id") == TOMADA:
+            self.tomada_ligada = True
+        if (dominio, servico) == ("homeassistant", "reload_config_entry") and self.tomada_ligada:
+            self.recargas += 1
+            if self.recargas >= self.recargas_para_voltar:
+                self._tv()["state"] = "idle"
+        if dominio == "androidtv" and self._tv()["state"] == "unavailable":
+            raise AssertionError("adb com a TV indisponível")
+        return await super().servico(dominio, servico, dados, resposta)
+
+    async def salvar_script(self, object_id: str, config: dict[str, Any]) -> Any:
+        self.scripts[object_id] = config
+        self.entidades.append({"entity_id": f"script.{object_id}", "state": "off",
+                               "attributes": {"friendly_name": config["alias"]}})
+        return {"result": "ok"}
+
+
+class WSCasa(WSFalso):
+    def __init__(self) -> None:
+        super().__init__()
+        self.dados: list[tuple[str, dict[str, Any]]] = []
+
+    async def call(self, tipo: str, **dados: Any) -> Any:
+        self.dados.append((tipo, dados))
+        if tipo == "config/entity_registry/list":
+            return REGISTRO_X
+        if tipo == "config/label_registry/list":
+            return [{"label_id": "outro", "name": "Outro"}]
+        if tipo == "config/label_registry/create":
+            return {"label_id": "walter", "name": dados["name"]}
+        if tipo in ("config/entity_registry/update", "homeassistant/expose_entity"):
+            return {}
+        return await super().call(tipo, **dados)
+
+
+def _rapido(teste: unittest.TestCase) -> None:
+    antigos = (acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S)
+    acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S = 0.03, 0.03, 0.01
+
+    def voltar() -> None:
+        acoes.ESPERA_LIGAR_S, acoes.ESPERA_RECARGA_S, acoes.CONSULTA_S = antigos
+    teste.addCleanup(voltar)
+
+
+class TestAcoes(Base):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        _rapido(self)
+        self.montar()
+
+    def montar(self, ha: HACasa | None = None, cenas_pela_voz: bool = False) -> None:
+        self.ha = ha or HACasa()
+        self.ws = WSCasa()
+        self.mapa = MapaCasa(self.ha, lambda: self.ws)
+        self.ferr = Ferramentas(self.banco, ListaCompras(self.ha), mapa=self.mapa, cenas_pela_voz=cenas_pela_voz)
+
+    async def esperar_fundo(self) -> None:
+        for _ in range(200):
+            if not self.ferr.acoes._tarefas:
+                return
+            await asyncio.sleep(0.01)
+        self.fail("a sequência em segundo plano não terminou")
+
+    def servicos(self) -> list[tuple[str, str]]:
+        return [(d, s) for d, s, _ in self.ha.chamadas if d != "GET"]
+
+    async def test_definicoes(self) -> None:
+        nomes = {d["name"] for d in DEFINICOES}
+        self.assertTrue({"acoes_executar", "cena_gravar"} <= nomes)
+
+    async def test_mapa_sabe_leds_volume_e_comodo(self) -> None:
+        await self.mapa.atualizar()
+        achados = self.mapa.buscar("deixa só os leds do escritório")["entidades"]
+        ids = {e["entity_id"]: e for e in achados}
+        self.assertTrue(ids["light.fita_led_escritorio"]["led"])
+        self.assertNotIn("led", ids["light.teto_escritorio"])
+        self.assertEqual(ids["input_number.volume_painel"]["max"], 100)
+        self.assertIn(TV, ids)  # o cômodo todo vem junto
+
+    async def test_cenario_de_aceite_em_segundo_plano(self) -> None:
+        quem = Quem()
+        r, erro = await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        self.assertFalse(erro, r)
+        self.assertIn("Começou (5 passos)", r)
+        await self.esperar_fundo()
+        ex = quem.ultima_sequencia
+        self.assertEqual((ex.feitos, ex.erro, ex.terminou), (5, "", True))
+        self.assertEqual(self.servicos(), [
+            ("switch", "turn_on"), ("homeassistant", "reload_config_entry"), ("homeassistant", "reload_config_entry"),
+            ("androidtv", "adb_command"), ("input_number", "set_value"), ("light", "turn_off"), ("light", "turn_on")])
+        self.assertIn(TV, ex.precisou_ligar)
+
+    async def test_aparelho_que_nao_volta_para_a_sequencia(self) -> None:
+        self.montar(HACasa(recargas=99))
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        ex = quem.ultima_sequencia
+        self.assertEqual(ex.feitos, 1)
+        self.assertIn("não ligou", ex.erro)
+        self.assertEqual(self.servicos().count(("homeassistant", "reload_config_entry")), acoes.RECARGAS)
+        self.assertNotIn(("androidtv", "adb_command"), self.servicos())
+
+    async def test_tudo_disponivel_executa_na_hora(self) -> None:
+        self.montar(HACasa(tv_disponivel=True))
+        r, erro = await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, Quem())
+        self.assertEqual((r, erro), ("Feito: 5 passos.", False))
+        self.assertNotIn(("homeassistant", "reload_config_entry"), self.servicos())
+
+    async def test_espera_e_atalho(self) -> None:
+        self.montar(HACasa(tv_disponivel=True))
+        await self.mapa.atualizar()
+        aid = next(a.id for a in self.mapa.mapa.atalhos.values() if a.nome == "YouTube")
+        passos = [{"atalho_id": aid, "dominio": "", "servico": "", "entity_id": "", "dados_json": ""},
+                  {"atalho_id": "", "dominio": "esperar", "servico": "", "entity_id": "",
+                   "dados_json": '{"segundos": 0.05}'},
+                  {"atalho_id": "", "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+                   "dados_json": '{"command": "input keyevent KEYCODE_DPAD_CENTER"}'}]
+        r, _ = await self.ferr.executar("acoes_executar", {"passos": passos, "confirmado": False}, Quem())
+        self.assertEqual(r, "Feito: 3 passos.")
+        self.assertEqual([c[2].get("command") for c in self.ha.chamadas if c[0] == "androidtv"],
+                         ["monkey -p com.exemplo.video -c android.intent.category.LAUNCHER 1",
+                          "input keyevent KEYCODE_DPAD_CENTER"])
+
+    async def test_seguranca(self) -> None:
+        def passo(dom: str, srv: str, ent: str, dados: str = "{}") -> dict[str, str]:
+            return {"atalho_id": "", "dominio": dom, "servico": srv, "entity_id": ent, "dados_json": dados}
+        quem = Quem()
+        # portão no meio: pede confirmação e não faz nada
+        r, _ = await self.ferr.executar("acoes_executar", {"passos": [
+            PASSOS[0], passo("cover", "open_cover", "cover.portao_garagem")], "confirmado": False}, quem)
+        self.assertIn("Precisa de confirmação", r)
+        self.assertEqual(self.servicos(), [])
+        self.assertIsNone(quem.ultima_sequencia)
+        for ruim in ([passo("androidtv", "adb_command", TV, json.dumps({"command": VIDEO + "&x=1"}))],
+                     [passo("shell_command", "x", "")],
+                     [passo("homeassistant", "restart", "")],
+                     [passo("esperar", "", "", '{"segundos": 300}')],
+                     [passo("light", "turn_on", "light.nao_existe")],
+                     []):
+            r, erro = await self.ferr.executar("acoes_executar", {"passos": ruim, "confirmado": True}, quem)
+            self.assertTrue(erro, (ruim, r))
+        self.assertEqual(self.servicos(), [])
+
+    async def test_gravar_cena(self) -> None:
+        quem = Quem(ha_user_id="u1", ha_admin=True)
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        r, erro = await self.ferr.executar("cena_gravar", {"nome": "Show ao vivo", "confirmado": True}, quem)
+        self.assertFalse(erro, r)
+        self.assertIn("script.walter_show_ao_vivo", r)
+        cfg = self.ha.scripts["walter_show_ao_vivo"]
+        self.assertEqual(cfg["alias"], "Walter · Show ao vivo")
+        seq = cfg["sequence"]
+        acoes_ = [p.get("action") for p in seq]
+        # liga a tomada, espera a TV (wait + repeat com reload) e só então o adb
+        self.assertEqual(acoes_[0], "switch.turn_on")
+        self.assertIn("wait_template", seq[1])
+        self.assertIn(TV, seq[1]["wait_template"])
+        self.assertEqual(seq[2]["repeat"]["sequence"][0]["action"], "homeassistant.reload_config_entry")
+        self.assertEqual(seq[3], {"action": "androidtv.adb_command", "target": {"entity_id": TV},
+                                  "data": {"command": VIDEO}})
+        self.assertEqual(acoes_[4:], ["input_number.set_value", "light.turn_off", "light.turn_on"])
+        tipos = [t for t, _ in self.ws.dados]
+        self.assertIn("config/label_registry/create", tipos)
+        upd = next(d for t, d in self.ws.dados if t == "config/entity_registry/update")
+        self.assertEqual(upd, {"entity_id": "script.walter_show_ao_vivo", "labels": ["walter"]})
+        exp = next(d for t, d in self.ws.dados if t == "homeassistant/expose_entity")
+        self.assertEqual(exp, {"assistants": ["conversation"], "entity_ids": ["script.walter_show_ao_vivo"],
+                               "should_expose": True})
+
+    async def test_gravar_so_admin(self) -> None:
+        for quem, voz, gravou in ((Quem(ha_user_id="u2", ha_admin=False), True, False),
+                                  (Quem(), False, False),
+                                  (Quem(), True, True)):
+            self.montar(HACasa(tv_disponivel=True), cenas_pela_voz=voz)
+            await self.ferr.executar("acoes_executar", {"passos": PASSOS[:1], "confirmado": False}, quem)
+            r, _ = await self.ferr.executar("cena_gravar", {"nome": "Teste", "confirmado": True}, quem)
+            self.assertEqual(bool(self.ha.scripts), gravou, r)
+        # sem o sim, ou sem sequência, não grava
+        self.montar(HACasa(tv_disponivel=True))
+        quem = Quem(ha_user_id="u1", ha_admin=True)
+        r, _ = await self.ferr.executar("cena_gravar", {"nome": "X", "confirmado": True}, quem)
+        self.assertIn("Não há sequência", r)
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[:1], "confirmado": False}, quem)
+        r, _ = await self.ferr.executar("cena_gravar", {"nome": "X", "confirmado": False}, quem)
+        self.assertEqual(self.ha.scripts, {})
+
+    async def test_copia_local_do_mapa(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            arq = Path(tmp) / "mapa_da_casa.json"
+            mapa = MapaCasa(HACasa(), lambda: WSCasa(), arquivo=arq)
+            await mapa.atualizar()
+            dados = json.loads(arq.read_text(encoding="utf-8"))
+            self.assertIn("Escritório", dados["comodos"])
+            self.assertIn("light.fita_led_escritorio", [e["entity_id"] for e in dados["entidades"]])
+            self.assertTrue(any(b["nome"] == "YouTube" for b in dados["botoes_dos_paineis"]))
+            self.assertEqual(dados["cenas_do_walter"], [])
+            # pasta que não existe: só avisa no log, o mapa segue
+            await MapaCasa(HACasa(), lambda: WSCasa(), arquivo=Path(tmp) / "nao" / "existe.json").atualizar(True)
+
+    def test_object_id(self) -> None:
+        self.assertEqual(acoes.Acoes.object_id("Show da Banda & Cia!"), "walter_show_da_banda_cia")
+        with self.assertRaises(ValueError):
+            acoes.Acoes.object_id("  !! ")
+
+    async def test_no_laco_do_cerebro_com_admin(self) -> None:
+        self.montar(HACasa(tv_disponivel=True))
+        cer, _ = await self.cerebro([
+            msg([uso("t1", "acoes_executar", {"passos": PASSOS, "confirmado": False})], "tool_use"),
+            msg([texto("Pronto. Quer que eu grave isso como uma cena? Qual nome?")]),
+            msg([uso("t2", "cena_gravar", {"nome": "Show", "confirmado": True})], "tool_use"),
+            msg([texto("Gravei a cena Show.")]),
+        ])
+        r = await cer.conversar("c1", "liga o painel e põe o show", [LUZ], usuario={"id": "u1", "nome": "A",
+                                                                                    "admin": True})
+        self.assertEqual(r, Resposta("Pronto. Quer que eu grave isso como uma cena? Qual nome?", True))
+        r = await cer.conversar("c1", "sim, show", [LUZ], usuario={"id": "u1", "nome": "A", "admin": True})
+        self.assertEqual(r, Resposta("Gravei a cena Show.", False))
+        self.assertIn("walter_show", self.ha.scripts)
+
+
+class TestOpcaoEPrompt(unittest.TestCase):
+    def test_opcao(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "options.json"
+            p.write_text("{}")
+            self.assertFalse(carregar(p).cenas_pela_voz)
+            p.write_text('{"cenas_pela_voz": true}')
+            self.assertTrue(carregar(p).cenas_pela_voz)
+
+    def test_prompt(self) -> None:
+        s = montar_sistema("walter")
+        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "marcadas led", "input_number", "qualquer coisa", "telão"):
+            self.assertIn(trecho, s)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,7 +54,7 @@ Para trocar o equipamento de instalação: no portal, **Revogar agente**, e repi
 
 O Walter é um agente de conversa para o assistente de voz do Home Assistant. O cérebro é o Claude (Anthropic) e roda
 neste add-on. Ele controla a casa com as mesmas ferramentas do Assist, lembra do que o cliente conta (memória local),
-cuida da lista de compras, fala a previsão do tempo e pesquisa na internet.
+cuida da lista de compras, fala a previsão do tempo, pesquisa na internet e conhece os painéis da casa (mapa da casa).
 
 ### Ligar
 
@@ -81,6 +81,10 @@ cuida da lista de compras, fala a previsão do tempo e pesquisa na internet.
 | "Põe leite e pão na lista", "o que tem na lista?" | Usa a lista de compras nativa do HA (entidade `todo`). |
 | "Vai chover amanhã?", "como está o tempo?" | Usa a entidade de clima do HA (`weather`). Sem nenhuma, adicione a integração **Met.no** (grátis) em Dispositivos e serviços. |
 | "Quais as notícias de hoje?", "quanto foi o jogo?" | Pesquisa na web (no máximo 2 buscas por pergunta) e responde citando a fonte. Precisa da opção **Pesquisa na internet** ligada. |
+| "Abre o YouTube na TV do escritório", "liga a tomada do painel" | Procura no **mapa da casa** e usa o mesmo comando do botão do painel, a cena, o script ou o serviço do aparelho. |
+| "Abre o portão" (pelo mapa) | Antes de agir, pergunta "Posso abrir o portão?". Só age com o sim. |
+| "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" | Executa os passos em ordem. Se a TV estiver desligada na tomada, liga, espera ela voltar (até uns 2 minutos) e segue sozinho. No fim pergunta se quer gravar como cena. |
+| "Sim, grava como Show" | Cria o script "Walter · Show", com rótulo Walter e exposto ao Assist. Só administradores do HA (veja abaixo). |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
 satélites de voz respeitam isso).
@@ -98,6 +102,42 @@ O uso do Claude (tokens) e as buscas na web ficam registrados em `/data/walter.d
 - A busca precisa estar liberada na conta da Anthropic (Console, configurações de privacidade). Se não estiver, o
   Walter segue sem ela e o log mostra `A Anthropic recusou a busca na web`.
 
+### Mapa da casa
+
+Com a opção **Mapa da casa** ligada (padrão), o Walter lê pelo Home Assistant, a cada 10 minutos:
+
+- os painéis (todos os dashboards) e o que cada botão faz ao tocar, segurar ou tocar duas vezes;
+- os cômodos, os aparelhos e as entidades, inclusive as não expostas ao Assist (ficam de fora as desativadas, as
+  ocultas e as de configuração/diagnóstico);
+- as cenas e os scripts, com os apelidos dados no HA.
+
+Um resumo por cômodo entra na conversa; o resto ele procura quando precisa. Regras de segurança:
+
+| O quê | Regra |
+|---|---|
+| Portão, porta, fechadura, alarme (domínios `lock`, `alarm_control_panel`, classe garagem/portão/porta ou nome parecido) | Sempre pede confirmação antes. |
+| Serviços de sistema (`hassio`, `shell_command`, `python_script`, reiniciar o HA, gravação, logs) | Nunca. |
+| Serviço livre (sem botão no painel) | Só domínios de controle comum, e só para entidades que existem. |
+| `androidtv.adb_command` | Só comandos que já estão num botão do painel, teclas (`HOME`, `BACK`, volume...), abrir um app instalado ou abrir um link do YouTube, Netflix ou Spotify. |
+
+Aparelho atrás de tomada: com a tomada desligada, integrações como a Android TV / Fire TV ficam indisponíveis e não
+reconectam sozinhas. Antes de mandar um comando para um aparelho indisponível, o Walter espera até 25 s e depois
+recarrega a integração dele até 6 vezes (a cada 15 s). As cenas gravadas fazem o mesmo.
+
+Cenas gravadas pelo Walter:
+
+- ficam em **Configurações → Automações e cenas → Scripts**, com o nome "Walter · <nome>" e o rótulo **Walter**;
+- são expostas ao Assist; dá para editar ou apagar como qualquer script;
+- pelo app ou painel, só usuários **administradores** do HA gravam;
+- pelos satélites de voz o Walter não sabe quem fala, então gravar fica desligado, a não ser que a opção **Gravar
+  cenas pelos satélites de voz** esteja ligada.
+
+Cópia local: a cada leitura o mapa é salvo em `/data/mapa_da_casa.json`, dentro do add-on. O arquivo e as cenas
+gravadas (scripts do HA) ficam só no equipamento do cliente e entram no backup do Home Assistant (inclua o add-on
+PureHome Agent no backup).
+
+Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a usar só as ferramentas do Assist.
+
 ### Problemas comuns do Walter
 
 | Sintoma | O que fazer |
@@ -108,13 +148,18 @@ O uso do Claude (tokens) e as buscas na web ficam registrados em `/data/walter.d
 | Integração não aparece na busca | Reinicie o Home Assistant depois de iniciar o add-on com o Walter ligado. |
 | Walter diz que a casa não tem previsão do tempo | Adicione a integração **Met.no** em Dispositivos e serviços (usa a localização da casa) ou preencha **Entidade de clima**. |
 | Walter diz que a pesquisa está desligada ou acabou por hoje | Ligue **Pesquisa na internet** ou aumente o **Limite de buscas por dia**. |
+| Walter diz que só administradores gravam cenas | Peça pelo app ou painel com um usuário administrador, ou ligue **Gravar cenas pelos satélites de voz**. |
+| A TV não liga depois da tomada | O Walter tenta por uns 2 minutos e registra no log `não ligou`. Confira se a integração Android TV conecta com a tomada ligada. |
+| Walter não acha um botão que está no painel | O mapa é refeito a cada 10 minutos. Botões com modelo (`{{ }}`) no comando ficam de fora. |
 
 ## Privacidade
 
 O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa para o portal. Com o Walter ligado, a frase
 falada, a lista de entidades expostas ao Assist, a memória da casa e a de quem está falando, o nome do usuário do HA e
-o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Claude responder. Com a pesquisa na
+o nome e o cômodo do satélite vão para a Anthropic a cada conversa, para o Claude responder. Com o **Mapa da casa**
+ligado, também vão um resumo dos cômodos, aparelhos, cenas, scripts e botões dos painéis, e os itens do mapa que ele
+procurar na conversa; senhas, câmeras e histórico continuam de fora. Com a pesquisa na
 internet ligada, o Claude transforma a pergunta em termos de busca, que vão para o serviço de busca da Anthropic; a
-memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória e os
-consentimentos ficam só em `/data/walter.db`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
+memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória, os
+consentimentos e a cópia do mapa da casa ficam só em `/data`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.

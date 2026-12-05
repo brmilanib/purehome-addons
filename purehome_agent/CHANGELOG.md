@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.0
+
+- **Mapa da casa.** O Walter lê os painéis do Home Assistant (todos os dashboards), os cômodos, os aparelhos, as
+  entidades (inclusive as que não estão expostas ao Assist), as cenas e os scripts. Com isso monta um mapa do que
+  existe em cada cômodo e do que cada botão do painel faz, e usa esse mapa para atender pedidos como "abre o YouTube
+  na TV do escritório" com o mesmo comando do botão. O mapa é refeito a cada 10 minutos.
+- Ferramentas novas: buscar no mapa, apertar um botão do painel e chamar um serviço do HA. O serviço livre só vale
+  para domínios de controle comum (luz, tomada, clima, mídia, cortina, cena, script etc.) e para entidades que
+  existem na casa.
+- **Segurança.** Portão, porta, fechadura e alarme sempre pedem confirmação antes. Serviços de sistema (add-ons,
+  shell, reinício, gravação) nunca são chamados. Comandos `adb` só valem se já estiverem num botão do painel ou
+  forem teclas, abrir um app ou abrir um link do YouTube, Netflix ou Spotify.
+- **Pedido composto numa frase.** "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" vira uma
+  sequência de passos executados em ordem: ligar a tomada, abrir o vídeo na TV, acertar o volume pelo meio da faixa,
+  apagar as outras luzes do cômodo e manter as de LED (pelo nome: LED, fita).
+- **Aparelho atrás de tomada.** Se a TV ou o painel está indisponível (tomada desligada), o Walter liga a tomada, espera
+  até 25 s e recarrega a integração do aparelho (até 6 vezes, a cada 15 s) até ele voltar. Isso roda em segundo plano
+  e o Walter avisa que já está ligando.
+- **Gravar como cena.** Depois de um pedido composto, o Walter pergunta "Quer que eu grave isso como uma cena? Qual
+  nome?". Com o sim, cria o script `script.walter_<nome>` ("Walter · <nome>"), com a mesma espera do aparelho,
+  rótulo **Walter** e exposto ao Assist. Só administradores do HA gravam pelo app ou painel; pelos satélites de voz,
+  só com a opção **Gravar cenas pelos satélites de voz** ligada.
+- Quando um botão não tem nome claro, o Walter pergunta o que ele faz e guarda a resposta na memória da casa.
+- Opções novas: **Mapa da casa** (ligada por padrão) e **Gravar cenas pelos satélites de voz** (desligada).
+- A integração passa a informar se o usuário logado é administrador do HA.
+- **Cópia local do mapa** em `/data/mapa_da_casa.json` (cômodos, entidades, botões dos painéis e cenas do Walter),
+  refeita a cada leitura. Fica no equipamento do cliente e entra no backup do Home Assistant; as cenas gravadas ficam
+  nos scripts do HA, que também entram no backup.
+
 ## 1.3.1
 
 - **Previsão e lista de compras voltam sozinhas depois que o Home Assistant reinicia.** Na 1.3.0, logo depois de

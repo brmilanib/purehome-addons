@@ -1,0 +1,380 @@
+"""Mapa da casa: o que existe em cada cômodo e o que cada botão dos painéis faz.
+
+Lê pelo WebSocket do Home Assistant os painéis (lovelace), os registros de áreas, dispositivos e entidades (inclusive
+o que não está exposto ao Assist) e o que está exposto; pelo REST, os estados (nome amigável e estado atual). Os botões
+dos painéis com ação (perform-action/call-service/toggle) viram atalhos que o Walter pode acionar igual ao cliente.
+
+Segurança: fechadura, alarme, portão e porta só com confirmação; serviços de sistema nunca; comandos adb só os que já
+existem nos botões dos painéis ou os de uma lista branca (teclas, abrir app, abrir link do YouTube/Netflix/Spotify).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import time
+import unicodedata
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from .ha import HACore
+
+log = logging.getLogger("purehome.walter")
+
+ATUALIZAR_A_CADA_S = 10 * 60
+MAX_RESUMO = 3500
+
+# domínios que aparecem no resumo do contexto (o resto, como sensores, só pela busca)
+CONTROLAVEIS = ("light", "switch", "media_player", "climate", "cover", "fan", "remote", "script", "scene", "lock",
+                "alarm_control_panel", "button", "input_boolean", "input_select", "input_button", "vacuum",
+                "humidifier", "water_heater", "select", "number", "input_number")
+# chamada de serviço livre (servico_chamar): só estes domínios
+DOMINIOS_LIVRES = frozenset(CONTROLAVEIS) | {"androidtv", "homeassistant"}
+SERVICOS_HOMEASSISTANT = frozenset({"turn_on", "turn_off", "toggle", "update_entity"})
+# nunca, nem por atalho de painel
+BLOQUEADOS = frozenset({"hassio", "shell_command", "python_script", "pyscript", "recorder", "system_log", "logger",
+                        "backup", "update", "homeassistant_restart"})
+SENSIVEIS_DOMINIOS = frozenset({"lock", "alarm_control_panel"})
+SENSIVEIS_CLASSES = frozenset({"garage", "gate", "door"})
+LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
+SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
+
+ADB_TECLAS = re.compile(r"^(HOME|BACK|UP|DOWN|LEFT|RIGHT|CENTER|ENTER|MENU|SEARCH|SLEEP|WAKEUP|POWER|VOLUME_UP|"
+                        r"VOLUME_DOWN|MUTE|PLAY|PAUSE|PLAY_PAUSE|NEXT|PREVIOUS|STOP|REWIND|FAST_FORWARD)$")
+ADB_KEYEVENT = re.compile(r"^input keyevent (KEYCODE_[A-Z0-9_]{1,40}|\d{1,3})$")
+ADB_APP = re.compile(r"^monkey -p [A-Za-z0-9_.]{3,100} -c android\.intent\.category\.LAUNCHER 1$")
+# link de busca/conteúdo; sem & ; | $ ` aspas ou espaço (o comando vai para o shell do aparelho)
+ADB_LINK = re.compile(r"^am start -a android\.intent\.action\.VIEW -d https://(www\.)?(youtube\.com|youtu\.be|"
+                      r"netflix\.com|open\.spotify\.com)/[A-Za-z0-9/?=%+._~-]{0,300}$")
+
+
+def normalizar(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", str(texto).lower())
+    return " ".join("".join(c for c in t if not unicodedata.combining(c)).replace("_", " ").split())
+
+
+@dataclass
+class Atalho:
+    id: str
+    nome: str
+    dominio: str
+    servico: str
+    dados: dict[str, Any]
+    onde: str            # painel › vista › grupo
+    entidades: list[str]
+    area: str = ""
+
+    def como_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "nome": self.nome, "onde": self.onde, "comodo": self.area or None,
+                "acao": f"{self.dominio}.{self.servico}", "dados": self.dados}
+
+
+@dataclass
+class Entidade:
+    entity_id: str
+    nome: str
+    area: str
+    aparelho: str
+    apelidos: list[str]
+    estado: str
+    exposta: bool
+    classe: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)  # faixa de input_number/number, volume do media_player
+
+    @property
+    def led(self) -> bool:
+        return self.entity_id.startswith(("light.", "switch.")) and bool(
+            LED.search(normalizar(f"{self.nome} {self.entity_id} {' '.join(self.apelidos)}")))
+
+    def como_dict(self) -> dict[str, Any]:
+        d = {"entity_id": self.entity_id, "nome": self.nome, "comodo": self.area or None,
+             "aparelho": self.aparelho or None, "estado": self.estado, "exposta_ao_assist": self.exposta}
+        if self.apelidos:
+            d["apelidos"] = self.apelidos
+        if self.led:
+            d["led"] = True
+        d.update(self.extra)
+        return {k: v for k, v in d.items() if v is not None}
+
+
+@dataclass
+class Mapa:
+    entidades: dict[str, Entidade] = field(default_factory=dict)
+    atalhos: dict[str, Atalho] = field(default_factory=dict)
+    areas: list[str] = field(default_factory=list)
+    atualizado: float = 0.0
+
+
+def _texto_ok(v: Any) -> str:
+    """Nome legível de um card (ignora templates do button-card/mushroom)."""
+    s = str(v or "").strip()
+    return "" if not s or "[[[" in s or "{{" in s or "{%" in s else s
+
+
+def _entidades_da_acao(dados: dict[str, Any]) -> list[str]:
+    ent = dados.get("entity_id")
+    lista = ent if isinstance(ent, list) else [ent] if ent else []
+    return [str(e) for e in lista if isinstance(e, str) and "." in e]
+
+
+def extrair_atalhos(painel: str, config: dict[str, Any]) -> list[Atalho]:
+    """Percorre os cards (pilhas, grades, seções, picture-elements, linhas de entities) atrás de botões com ação."""
+    achados: list[Atalho] = []
+
+    def andar(no: Any, caminho: list[str], entidade_pai: str) -> None:
+        if isinstance(no, list):
+            for item in no:
+                andar(item, caminho, entidade_pai)
+            return
+        if not isinstance(no, dict):
+            return
+        titulo = _texto_ok(no.get("title"))
+        entidade = str(no.get("entity") or entidade_pai or "")
+        for chave in ("tap_action", "hold_action", "double_tap_action"):
+            acao = no.get(chave)
+            if isinstance(acao, dict):
+                a = _atalho(painel, caminho, no, acao, entidade, chave)
+                if a is not None:
+                    achados.append(a)
+        sub = caminho + [titulo] if titulo and (not caminho or caminho[-1] != titulo) else caminho
+        for k, v in no.items():
+            if k not in ("tap_action", "hold_action", "double_tap_action") and isinstance(v, (dict, list)):
+                andar(v, sub, entidade if k in ("card", "cards", "elements") else "")
+
+    for vista in config.get("views") or []:
+        if isinstance(vista, dict):
+            andar(vista, [_texto_ok(vista.get("title")) or str(vista.get("path") or "vista")], "")
+    vistos: dict[str, Atalho] = {}
+    for a in achados:
+        vistos.setdefault(a.id, a)
+    return list(vistos.values())
+
+
+def _atalho(painel: str, caminho: list[str], card: dict[str, Any], acao: dict[str, Any], entidade: str,
+            chave: str) -> Atalho | None:
+    tipo = acao.get("action")
+    if tipo in ("perform-action", "call-service"):
+        alvo = str(acao.get("perform_action") or acao.get("service") or "")
+        if "." not in alvo:
+            return None
+        dominio, servico = alvo.split(".", 1)
+        dados = {**(acao.get("data") or acao.get("service_data") or {}), **(acao.get("target") or {})}
+    elif tipo == "toggle" and "." in entidade:
+        dominio, servico, dados = "homeassistant", "toggle", {"entity_id": entidade}
+    else:
+        return None
+    if any("[[[" in json.dumps(v) or "{{" in json.dumps(v) for v in dados.values()):
+        return None  # dado com template: não dá para repetir fora do painel
+    nome = (_texto_ok(card.get("name")) or _texto_ok(card.get("label")) or _texto_ok(card.get("primary"))
+            or _texto_ok(card.get("title")) or entidade or f"{dominio}.{servico}")
+    if chave != "tap_action":
+        nome += " (segurar)" if chave == "hold_action" else " (toque duplo)"
+    onde = " › ".join([painel] + [c for c in caminho if c])
+    chave_id = json.dumps([painel, dominio, servico, dados], sort_keys=True, ensure_ascii=False)
+    aid = "a" + hashlib.sha1(chave_id.encode()).hexdigest()[:7]
+    return Atalho(aid, nome, dominio, servico, dados, onde, _entidades_da_acao(dados) or ([entidade] if "." in entidade else []))
+
+
+class MapaCasa:
+    def __init__(self, ha: HACore, ws_factory: Callable[[], Any] | None, arquivo: Path | None = None) -> None:
+        self.ha = ha
+        self.ws_factory = ws_factory
+        self.arquivo = arquivo  # cópia local do mapa (em /data: entra no backup do HA, nunca sai da casa)
+        self.mapa = Mapa()
+
+    # ───────────── leitura ─────────────
+    async def atualizar(self, forcar: bool = False) -> Mapa:
+        if not forcar and self.mapa.atualizado and time.monotonic() - self.mapa.atualizado < ATUALIZAR_A_CADA_S:
+            return self.mapa
+        if self.ws_factory is None:
+            return self.mapa
+        try:
+            async with self.ws_factory() as ws:
+                areas = await ws.call("config/area_registry/list")
+                aparelhos = await ws.call("config/device_registry/list")
+                registro = await ws.call("config/entity_registry/list")
+                try:
+                    completos = await ws.call("config/entity_registry/get_entries",
+                                              entity_ids=[e["entity_id"] for e in registro])
+                except Exception:  # noqa: BLE001 - versões antigas: sem apelidos de entidade
+                    completos = {}
+                try:
+                    expostas = (await ws.call("homeassistant/expose_entity/list")).get("exposed_entities") or {}
+                except Exception:  # noqa: BLE001
+                    expostas = {}
+                paineis = [{"url_path": None, "title": "Visão geral"}]
+                try:
+                    paineis += [p for p in await ws.call("lovelace/dashboards/list") if p.get("url_path")]
+                except Exception:  # noqa: BLE001
+                    pass
+                configs = []
+                for p in paineis:
+                    try:
+                        cfg = await ws.call("lovelace/config", url_path=p.get("url_path"))
+                    except Exception:  # noqa: BLE001 - painel automático (sem config salva) ou sem permissão
+                        continue
+                    if isinstance(cfg, dict) and cfg.get("views"):
+                        configs.append((str(p.get("title") or p.get("url_path") or "painel"), cfg))
+            estados = await self.ha.estados()
+        except Exception as e:  # noqa: BLE001 - mapa velho é melhor que nenhum
+            log.warning("Não consegui atualizar o mapa da casa: %s", e)
+            self.mapa.atualizado = time.monotonic() - ATUALIZAR_A_CADA_S + 60  # tenta de novo em 1 min, não a cada frase
+            return self.mapa
+        self.mapa = montar(areas, aparelhos, registro, completos, expostas, configs, estados)
+        self._salvar()
+        log.info("Mapa da casa: %d cômodos, %d entidades, %d botões de painel.", len(self.mapa.areas),
+                 len(self.mapa.entidades), len(self.mapa.atalhos))
+        return self.mapa
+
+    def _salvar(self) -> None:
+        if self.arquivo is None:
+            return
+        m = self.mapa
+        dados = {
+            "atualizado_em": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "comodos": m.areas,
+            "entidades": [asdict(e) for e in m.entidades.values()],
+            "botoes_dos_paineis": [asdict(a) for a in m.atalhos.values()],
+            "cenas_do_walter": sorted(e for e in m.entidades if e.startswith("script.walter_")),
+        }
+        try:
+            tmp = self.arquivo.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.arquivo)
+        except OSError as e:
+            log.warning("Não consegui salvar a cópia do mapa em %s: %s", self.arquivo, e)
+
+    # ───────────── consulta ─────────────
+    def buscar(self, texto: str, limite: int = 12) -> dict[str, Any]:
+        termos = [t for t in normalizar(texto).split() if len(t) > 1 and t not in _VAZIAS]
+        if not termos:
+            return {"atalhos": [], "entidades": []}
+
+        def nota(campos: list[str]) -> int:
+            alvo = normalizar(" ".join(campos))
+            return sum(2 if re.search(rf"\b{re.escape(t)}\b", alvo) else 1 for t in termos if t in alvo)
+
+        alvo_texto = f" {normalizar(texto)} "
+        comodos = {normalizar(a) for a in self.mapa.areas if normalizar(a) and f" {normalizar(a)} " in alvo_texto}
+        if comodos:  # pediu um cômodo: lista tudo o que dá para controlar nele (para "deixa só os LEDs")
+            limite = max(limite, 40)
+        ents = sorted(((nota([e.nome, e.entity_id, e.area, e.aparelho, *e.apelidos])
+                        + (3 if normalizar(e.area) in comodos and e.entity_id.split(".")[0] in CONTROLAVEIS else 0), e)
+                       for e in self.mapa.entidades.values()), key=lambda x: -x[0])
+        ats = sorted(((nota([a.nome, a.onde, a.area, a.dominio, a.servico, json.dumps(a.dados, ensure_ascii=False),
+                             *[self.mapa.entidades[x].nome for x in a.entidades if x in self.mapa.entidades]]), a)
+                      for a in self.mapa.atalhos.values()), key=lambda x: -x[0])
+        return {"atalhos": [a.como_dict() for n, a in ats if n > 0][:limite],
+                "entidades": [e.como_dict() for n, e in ents if n > 0][:limite]}
+
+    def resumo(self) -> str:
+        """Resumo compacto para o contexto: por cômodo, aparelhos controláveis e botões dos painéis."""
+        m = self.mapa
+        if not m.entidades and not m.atalhos:
+            return ""
+        por_area: dict[str, list[str]] = {}
+        for e in m.entidades.values():
+            if e.entity_id.split(".")[0] in CONTROLAVEIS:
+                txt = e.nome + (f" (também: {', '.join(e.apelidos)})" if e.apelidos else "")
+                por_area.setdefault(e.area or "Sem cômodo", []).append(txt)
+        botoes: dict[str, list[str]] = {}
+        for a in m.atalhos.values():
+            botoes.setdefault(a.area or "Sem cômodo", []).append(a.nome)
+        linhas = ["Mapa da casa (use mapa_buscar para detalhes e ids):"]
+        for area in sorted(set(por_area) | set(botoes), key=lambda x: (x == "Sem cômodo", x)):
+            partes = []
+            if por_area.get(area):
+                partes.append("; ".join(sorted(set(por_area[area]))))
+            if botoes.get(area):
+                partes.append("botões do painel: " + ", ".join(sorted(set(botoes[area]))))
+            linhas.append(f"- {area}: " + " | ".join(partes))
+        texto = "\n".join(linhas)
+        return texto if len(texto) <= MAX_RESUMO else texto[:MAX_RESUMO].rsplit("\n", 1)[0] + "\n- (mais itens: use mapa_buscar)"
+
+    # ───────────── segurança ─────────────
+    def checar(self, dominio: str, servico: str, dados: dict[str, Any], livre: bool,
+               adb_dos_paineis: set[str] | None = None) -> tuple[str, str]:
+        """('ok'|'confirmar'|'negado', motivo)."""
+        if dominio in BLOQUEADOS or (dominio == "homeassistant" and servico not in SERVICOS_HOMEASSISTANT):
+            return "negado", f"{dominio}.{servico} é um serviço de sistema; o Walter não aciona."
+        if livre and dominio not in DOMINIOS_LIVRES:
+            return "negado", f"O domínio {dominio} não pode ser chamado direto. Procure um botão do painel (mapa_buscar)."
+        if dominio == "androidtv":
+            if servico != "adb_command":
+                return "negado", "Na TV, só comandos adb (androidtv.adb_command)."
+            cmd = str(dados.get("command", "")).strip()
+            if not (cmd in (adb_dos_paineis or set()) or ADB_TECLAS.match(cmd) or ADB_KEYEVENT.match(cmd)
+                    or ADB_APP.match(cmd) or ADB_LINK.match(cmd)):
+                return "negado", ("Comando adb fora da lista permitida. Use teclas (HOME, BACK, VOLUME_UP...), "
+                                  "'monkey -p <pacote> -c android.intent.category.LAUNCHER 1' ou "
+                                  "'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?"
+                                  "search_query=palavra+palavra'.")
+        ents = _entidades_da_acao(dados)
+        if livre:
+            faltando = [e for e in ents if e not in self.mapa.entidades]
+            if faltando and self.mapa.entidades:
+                return "negado", f"Não existe no Home Assistant: {', '.join(faltando)}. Use mapa_buscar."
+        if dominio in SENSIVEIS_DOMINIOS:
+            return "confirmar", "fechadura ou alarme"
+        for e in ents:
+            info = self.mapa.entidades.get(e)
+            nome = normalizar(f"{e} {info.nome if info else ''}")
+            if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or \
+                    e.split(".")[0] in SENSIVEIS_DOMINIOS:
+                return "confirmar", "portão, porta, fechadura ou alarme"
+        return "ok", ""
+
+    def adb_dos_paineis(self) -> set[str]:
+        return {str(a.dados.get("command")) for a in self.mapa.atalhos.values()
+                if a.dominio == "androidtv" and a.servico == "adb_command" and a.dados.get("command")}
+
+
+_VAZIAS = {"o", "a", "os", "as", "de", "do", "da", "dos", "das", "no", "na", "nos", "nas", "meu", "minha", "um",
+           "uma", "e", "em", "pra", "para", "por", "liga", "ligar", "desliga", "desligar", "coloca", "poe", "abre",
+           "abrir", "aumenta", "diminui", "abaixa", "sobe"}
+
+
+def _extra(eid: str, at: dict[str, Any]) -> dict[str, Any]:
+    dom = eid.split(".")[0]
+    if dom in ("input_number", "number"):
+        return {k: at[k] for k in ("min", "max", "step", "unit_of_measurement") if at.get(k) is not None}
+    if dom == "media_player" and at.get("volume_level") is not None:
+        return {"volume_level": at["volume_level"]}
+    return {}
+
+
+def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registro: list[dict[str, Any]],
+           completos: dict[str, Any], expostas: dict[str, Any], configs: list[tuple[str, dict[str, Any]]],
+           estados: list[dict[str, Any]]) -> Mapa:
+    nome_area = {a["area_id"]: str(a.get("name") or a["area_id"]) for a in areas if a.get("area_id")}
+    disp = {d["id"]: d for d in aparelhos if d.get("id")}
+    est = {e["entity_id"]: e for e in estados if e.get("entity_id")}
+    m = Mapa(areas=sorted(nome_area.values()), atualizado=time.monotonic())
+    vistos = set()
+    for r in registro:
+        eid = r.get("entity_id")
+        if not eid or r.get("disabled_by") or r.get("hidden_by") or r.get("entity_category"):
+            continue
+        vistos.add(eid)
+        d = disp.get(r.get("device_id") or "") or {}
+        area = nome_area.get(r.get("area_id") or d.get("area_id") or "", "")
+        at = (est.get(eid) or {}).get("attributes") or {}
+        completo = (completos.get(eid) or {}) if isinstance(completos, dict) else {}
+        nome = str(at.get("friendly_name") or r.get("name") or r.get("original_name") or eid)
+        m.entidades[eid] = Entidade(
+            eid, nome, area, str(d.get("name_by_user") or d.get("name") or ""),
+            [str(x) for x in (completo.get("aliases") or []) if x], str((est.get(eid) or {}).get("state", "")),
+            bool((expostas.get(eid) or {}).get("conversation")), str(at.get("device_class") or ""), _extra(eid, at))
+    for eid, e in est.items():  # entidades sem registro (YAML antigo): só pelo estado
+        if eid not in vistos and eid.split(".")[0] in CONTROLAVEIS:
+            at = e.get("attributes") or {}
+            m.entidades[eid] = Entidade(eid, str(at.get("friendly_name") or eid), "", "", [], str(e.get("state", "")),
+                                        bool((expostas.get(eid) or {}).get("conversation")),
+                                        str(at.get("device_class") or ""), _extra(eid, at))
+    for painel, cfg in configs:
+        for a in extrair_atalhos(painel, cfg):
+            a.area = next((m.entidades[x].area for x in a.entidades if x in m.entidades and m.entidades[x].area), "")
+            m.atalhos[a.id] = a
+    return m
