@@ -17,8 +17,14 @@ CONDICOES = {
     "windy": "vento forte", "windy-variant": "vento forte com nuvens",
 }
 
-SEM_ENTIDADE = ("Esta casa não tem previsão do tempo no Home Assistant. Peça para o instalador adicionar a integração "
-                "'Met.no' (grátis) em Configurações, Dispositivos e serviços.")
+SEM_ENTIDADE = ("SEM PREVISÃO NESTA CASA: o Home Assistant não tem nenhuma integração de clima. Não diga apenas que não "
+                "tem acesso: explique que falta instalar a integração Met.no, que é grátis, em Configurações, "
+                "Dispositivos e serviços, Adicionar integração, Met.no. Exemplo: 'Ainda não tenho a previsão do tempo "
+                "aqui. Peça para instalar a integração Met.no no Home Assistant; é grátis e leva um minuto.'")
+
+
+class SemPrevisao(HAErro):
+    """A casa não tem entidade weather (resposta normal para o modelo, não um erro de sistema)."""
 
 
 def _condicao(c: Any) -> str:
@@ -52,21 +58,27 @@ class Clima:
     def __init__(self, ha: HACore, entidade: str = "") -> None:
         self.ha = ha
         self.entidade = entidade.strip()
+        self._achada = ""  # entidade descoberta na primeira vez; depois lê só ela (GET /states/<id>)
 
     async def _escolher(self) -> dict[str, Any]:
         """Estado da entidade weather: a configurada ou, se vazia, a da casa (forecast_home/casa) ou a primeira."""
-        climas = [e for e in await self.ha.estados() if str(e.get("entity_id", "")).startswith("weather.")]
         if self.entidade:
-            for e in climas:
-                if e["entity_id"] == self.entidade:
-                    return e
-            raise HAErro(f"Não achei a entidade de clima {self.entidade} no Home Assistant.")
-        if not climas:
-            raise HAErro(SEM_ENTIDADE)
-        for e in climas:
-            if any(p in e["entity_id"] for p in ("home", "casa")):
+            e = await self.ha.estado(self.entidade)
+            if e is None:
+                raise HAErro(f"Não achei a entidade de clima {self.entidade} no Home Assistant. Confira a opção "
+                             "'Entidade de clima' do add-on.")
+            return e
+        if self._achada:
+            e = await self.ha.estado(self._achada)
+            if e is not None:
                 return e
-        return climas[0]
+            self._achada = ""  # removida ou renomeada: procura de novo
+        climas = [e for e in await self.ha.estados() if str(e.get("entity_id", "")).startswith("weather.")]
+        if not climas:
+            raise SemPrevisao(SEM_ENTIDADE)
+        escolhida = next((e for e in climas if any(p in e["entity_id"] for p in ("home", "casa"))), climas[0])
+        self._achada = escolhida["entity_id"]
+        return escolhida
 
     async def _previsao(self, entidade: str, tipo: str) -> list[dict[str, Any]]:
         try:

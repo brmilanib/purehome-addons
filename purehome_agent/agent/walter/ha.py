@@ -1,10 +1,14 @@
 """REST do Home Assistant Core pelo proxy do Supervisor (http://supervisor/core/api) e lista de compras (todo)."""
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 from typing import Any, Protocol
 
 import aiohttp
+
+log = logging.getLogger("purehome.walter")
 
 
 class HAErro(Exception):
@@ -13,30 +17,79 @@ class HAErro(Exception):
 
 class HACore(Protocol):
     async def estados(self) -> list[dict[str, Any]]: ...
+    async def estado(self, entity_id: str) -> dict[str, Any] | None: ...
     async def servico(self, dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any: ...
 
 
 class HACoreREST:
+    """REST do core pelo proxy do Supervisor, resistente ao reinício do Home Assistant.
+
+    Depois que o HA reinicia, o proxy pode responder 502/503/504 por alguns segundos e uma conexão keep-alive antiga
+    pode ter morrido. Nesses casos repete (esperas de 1, 2 e 4 s), cada nova tentativa numa sessão HTTP nova que
+    fecha a conexão a cada pedido; a partir daí, segue nessa sessão. Tempo esgotado não é repetido, para um serviço
+    não rodar duas vezes."""
+
+    ESPERAS: tuple[float, ...] = (1.0, 2.0, 4.0)
+    REPETIR = frozenset({502, 503, 504})
+
     def __init__(self, session: aiohttp.ClientSession, base: str | None = None, token: str | None = None) -> None:
         self.session = session
+        self._propria: aiohttp.ClientSession | None = None
         self.base = (base or os.environ.get("SUPERVISOR_URL", "http://supervisor")).rstrip("/") + "/core/api"
         self.token = token if token is not None else os.environ.get("SUPERVISOR_TOKEN", "")
 
-    async def _req(self, metodo: str, caminho: str, corpo: dict[str, Any] | None = None) -> Any:
-        try:
-            async with self.session.request(
-                metodo, f"{self.base}{caminho}", json=corpo,
-                headers={"Authorization": f"Bearer {self.token}"},
-                timeout=aiohttp.ClientTimeout(total=20),
-            ) as resp:
-                if resp.status >= 400:
-                    raise HAErro(f"{metodo} {caminho}: HTTP {resp.status} {(await resp.text())[:200]}")
-                return await resp.json(content_type=None)
-        except aiohttp.ClientError as e:
-            raise HAErro(f"{metodo} {caminho}: {type(e).__name__} {e}") from e
+    async def _renovar(self) -> None:
+        if self._propria is not None and not self._propria.closed:
+            await self._propria.close()
+        self._propria = aiohttp.ClientSession(connector=aiohttp.TCPConnector(force_close=True))
+
+    async def fechar(self) -> None:
+        if self._propria is not None and not self._propria.closed:
+            await self._propria.close()
+
+    async def _uma(self, sessao: aiohttp.ClientSession, metodo: str, caminho: str,
+                   corpo: dict[str, Any] | None) -> tuple[int, Any]:
+        async with sessao.request(
+            metodo, f"{self.base}{caminho}", json=corpo,
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as resp:
+            if resp.status >= 400:
+                return resp.status, (await resp.text())[:200]
+            return resp.status, await resp.json(content_type=None)
+
+    async def _req(self, metodo: str, caminho: str, corpo: dict[str, Any] | None = None,
+                   ausente_ok: bool = False) -> Any:
+        ultimo = ""
+        for tentativa in range(len(self.ESPERAS) + 1):
+            if tentativa:
+                log.warning("Home Assistant: %s %s falhou (%s); tentando de novo em %g s", metodo, caminho, ultimo,
+                            self.ESPERAS[tentativa - 1])
+                await asyncio.sleep(self.ESPERAS[tentativa - 1])
+                await self._renovar()
+            try:
+                status, dados = await self._uma(self._propria or self.session, metodo, caminho, corpo)
+            except asyncio.TimeoutError as e:
+                raise HAErro(f"{metodo} {caminho}: o Home Assistant demorou demais para responder") from e
+            except aiohttp.ClientError as e:  # conexão recusada, servidor caiu ou keep-alive morta
+                ultimo = f"{type(e).__name__} {e}"
+                continue
+            if status in self.REPETIR:
+                ultimo = f"HTTP {status}"
+                continue
+            if status == 404 and ausente_ok:
+                return None
+            if status >= 400:
+                raise HAErro(f"{metodo} {caminho}: HTTP {status} {dados}")
+            return dados
+        raise HAErro(f"{metodo} {caminho}: o Home Assistant não respondeu ({ultimo})")
 
     async def estados(self) -> list[dict[str, Any]]:
         return await self._req("GET", "/states")
+
+    async def estado(self, entity_id: str) -> dict[str, Any] | None:
+        """Uma entidade só (GET /states/<id>); None se ela não existir."""
+        return await self._req("GET", f"/states/{entity_id}", ausente_ok=True)
 
     async def servico(self, dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any:
         sufixo = "?return_response" if resposta else ""

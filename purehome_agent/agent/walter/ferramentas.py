@@ -7,7 +7,7 @@ import logging
 from typing import Any
 
 from .banco import CATEGORIAS, Banco
-from .clima import QUANDO, Clima
+from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .persona import PERSONAS
@@ -199,7 +199,16 @@ class Ferramentas:
             itens = await self.compras.ler()
             return json.dumps({"itens": itens}, ensure_ascii=False) if itens else "A lista de compras está vazia."
         if nome == "tempo_previsao":
-            return json.dumps(await self.clima.prever(str(a.get("quando", "hoje"))), ensure_ascii=False)
+            try:
+                return json.dumps(await self.clima.prever(str(a.get("quando", "hoje"))), ensure_ascii=False)
+            except SemPrevisao as e:
+                return str(e)  # resposta normal: o modelo explica que falta o Met.no
+            except HAErro as e:
+                if "Entidade de clima" in str(e):
+                    raise
+                log.warning("Previsão do tempo falhou: %s", e)
+                raise HAErro("O Home Assistant não respondeu agora. Diga que não conseguiu ver a previsão neste momento "
+                             "e peça para tentar de novo em alguns segundos.") from e
         raise ValueError(f"Ferramenta desconhecida: {nome}")
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
