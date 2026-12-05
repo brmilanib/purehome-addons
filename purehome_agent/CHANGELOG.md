@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.5
+
+- **Aparelho do YouTube decidido no código.** Quando o pedido é de YouTube ou vídeo e não diz onde, o próprio add-on
+  escolhe o aparelho e manda a escolha pronta para o Claude, sem depender do modelo. Ele escolhe quando existe um só
+  destino com botão de YouTube no painel (na TV ou num script que liga tudo, como o telão), ou quando todos ficam no
+  mesmo cômodo. Se houver destinos em mais de um cômodo, vale o do cômodo de onde veio o pedido. Se a pessoa citar um
+  aparelho ou cômodo, quem decide continua sendo o modelo.
+- **Cômodo das luzes sem perguntar.** Em "deixa só os LEDs" sem cômodo, vale o cômodo do satélite de onde veio o
+  pedido. Se o satélite não tiver cômodo, vale o do aparelho escolhido para o vídeo.
+- As duas escolhas aparecem no log como "Decidido para este pedido".
+
 ## 1.4.4
 
 - **Passa da tela "Quem está assistindo?" do YouTube.** Com a TV recém-ligada na tomada, o YouTube abre pedindo o

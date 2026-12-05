@@ -52,6 +52,8 @@ Se um botão tiver nome genérico ("cena 3") e você não souber o que faz, perg
 disser que começou e ainda não terminou, diga que já está ligando. Só diga que o vídeo está \
 tocando se o resultado trouxer "Conferido: tocando no YouTube"; sem isso, diga que mandou abrir. Se algo falhar ou for recusado, diga o que não deu \
 certo, em palavras simples.
+- Se o contexto trouxer "Decidido para este pedido", siga sem perguntar: o código já escolheu o aparelho ou o \
+cômodo.
 - Onde tocar: se a pessoa não disser em qual aparelho ("põe no YouTube..."), use a linha "Onde tem YouTube" do \
 mapa. Se só um aparelho tem botão de YouTube no painel (preferido), vá direto nele, sem perguntar; TVs só com a fonte \
 entram quando a pessoa cita a TV ou o cômodo dela. Com mais de um preferido, use o do cômodo de onde veio o pedido; \
