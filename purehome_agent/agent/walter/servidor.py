@@ -1,6 +1,9 @@
 """Servidor HTTP interno (rede do Supervisor, porta 8099) que a integração `walter` chama."""
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import hmac
 import logging
 from typing import Any
@@ -43,10 +46,29 @@ def criar_app(cerebro: Cerebro, token: str) -> web.Application:
             dispositivo = c.get("dispositivo") if isinstance(c.get("dispositivo"), dict) else None
             r = await cerebro.conversar(str(c.get("conversa_id") or "sem-id"), texto,
                                         list(c.get("ferramentas") or []), str(c.get("prompt_ha") or ""),
-                                        usuario=usuario, dispositivo=dispositivo)
+                                        usuario=usuario, dispositivo=dispositivo,
+                                        voz_token=str(c.get("voz_token") or "") or None)
         except ErroCerebro as e:
             return web.json_response({"tipo": "resposta", "texto": str(e), "continuar": False})
         return web.json_response(r.como_dict())
+
+    async def voz_audio(request: web.Request) -> web.Response:
+        """Áudio de um pedido (cópia do que foi para o STT) -> token com a assinatura da voz. O áudio é descartado
+        aqui mesmo: não vai para disco, log nem nuvem."""
+        voz = cerebro.ferramentas.voz
+        if voz is None or not voz.disponivel:
+            return web.json_response({"token": None, "motivo": "desligado"})
+        c = await _corpo(request)
+        try:
+            dados = base64.b64decode(str(c.get("audio") or ""), validate=True)
+            taxa, canais = int(c.get("taxa") or 16000), int(c.get("canais") or 1)
+        except (binascii.Error, ValueError) as e:
+            raise web.HTTPBadRequest(text="áudio inválido") from e
+        from .voz import pcm_de_bytes
+        pcm = pcm_de_bytes(dados, taxa, canais)
+        del dados
+        token = await asyncio.to_thread(voz.receber_audio, pcm)
+        return web.json_response({"token": token})
 
     async def continuar(request: web.Request) -> web.Response:
         c = await _corpo(request)
@@ -68,10 +90,11 @@ def criar_app(cerebro: Cerebro, token: str) -> web.Application:
             dias = 7
         return web.json_response(gerar(cerebro.banco, dias=dias))
 
-    app = web.Application(middlewares=[autenticar])
+    app = web.Application(middlewares=[autenticar], client_max_size=4 * 1024 * 1024)
     app.router.add_get("/v1/saude", saude)
     app.router.add_post("/v1/conversa", conversa)
     app.router.add_post("/v1/continuar", continuar)
+    app.router.add_post("/v1/voz/audio", voz_audio)
     app.router.add_get("/v1/uso", uso)
     app.router.add_get("/v1/relatorio", relatorio)
     return app

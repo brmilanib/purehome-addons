@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any
 
 import aiohttp
@@ -48,11 +49,18 @@ class ClienteWalter:
         return await self._req("GET", "/v1/saude")
 
     async def conversar(self, conversa_id: str, texto: str, ferramentas: list[dict[str, Any]], prompt_ha: str,
-                        usuario: dict[str, Any] | None = None, dispositivo: dict[str, Any] | None = None) -> dict[str, Any]:
+                        usuario: dict[str, Any] | None = None, dispositivo: dict[str, Any] | None = None,
+                        voz_token: str | None = None) -> dict[str, Any]:
         return await self._req("POST", "/v1/conversa", {
             "conversa_id": conversa_id, "texto": texto, "ferramentas": ferramentas, "prompt_ha": prompt_ha,
-            "usuario": usuario, "dispositivo": dispositivo,
+            "usuario": usuario, "dispositivo": dispositivo, "voz_token": voz_token,
         })
+
+    async def voz_audio(self, audio: bytes, taxa: int, canais: int) -> str | None:
+        """Cópia do áudio do pedido -> token da assinatura de voz (None se o reconhecimento estiver desligado)."""
+        r = await self._req("POST", "/v1/voz/audio", {"audio": base64.b64encode(audio).decode(), "taxa": taxa,
+                                                      "canais": canais})
+        return str(r.get("token") or "") or None
 
     async def continuar(self, rodada: str, resultados: list[dict[str, Any]]) -> dict[str, Any]:
         return await self._req("POST", "/v1/continuar", {"rodada": rodada, "resultados": resultados})

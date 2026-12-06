@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.8.0
+
+- **Reconhecer quem fala pela voz** (opção `voz_reconhecer`, desligada por padrão).
+  - "Walter, aprende minha voz" começa o cadastro. O Walter pergunta o nome, se ainda não souber, e pede o
+    consentimento: "Posso guardar como a sua voz soa, só para te reconhecer aqui em casa?".
+  - Só um sim claro vale, e quem decide isso é o código, não o modelo. O sim e a recusa ficam registrados.
+  - Depois a pessoa diz 4 frases curtas.
+- **Só a assinatura da voz.** Cada frase vira na hora uma assinatura de voz (um embedding de 256 números, calculado no
+  próprio equipamento com o modelo WeSpeaker ResNet34). O Walter guarda só a média das assinaturas e nunca guarda
+  gravações.
+- **Reconhecimento em cada pedido.** O pedido que vem do satélite é comparado com as vozes cadastradas. O resultado é
+  "voz reconhecida", "parece o Bruno, mas sem certeza" ou "pessoa da casa não identificada". Pelo app, continua valendo
+  o usuário logado (`context.user_id`).
+- **"Walter, esquece minha voz".** Apaga na hora a assinatura de quem está falando. Se o Walter não souber quem é,
+  pergunta o nome. A revogação fica registrada.
+- **Portão, porta, fechadura e alarme** (opção `acoes_sensiveis`). A voz serve para personalizar; sozinha, não abre
+  nada.
+  - `app` (padrão): essas ações só acontecem pelo app ou painel do HA, com o usuário logado.
+  - `voz`: aceita também uma voz reconhecida. Com uma voz só parecida, o Walter pergunta "É você, Bruno?", e o sim
+    libera por 2 minutos.
+  - `livre`: o comportamento de antes, quando qualquer satélite podia pedir.
+- **Integração.** Nova entidade de STT, "Walter Voz", que embrulha o STT da casa. O texto continua vindo do STT de
+  verdade, e o add-on recebe só uma cópia do áudio para calcular a assinatura. Para ligar:
+  1. Escolha o STT nas opções da integração.
+  2. Troque o STT do assistente de voz por "Walter Voz".
+- **Imagem do add-on em Debian trixie**, com Python 3.13. O motor do modelo de voz (onnxruntime) não existe para
+  Alpine. O modelo (26,5 MB, Apache-2.0) é baixado no build, com URL e SHA-256 fixos, e não fica no repositório.
+- **Custo do modelo.** Com o modelo carregado, o add-on usa cerca de 60 MB a mais de memória. Medido num Apple M4, cada
+  assinatura gasta perto de 16 ms de CPU por segundo de áudio. O áudio que vai para a assinatura tem no máximo 10 s, e o
+  modelo só carrega com `voz_reconhecer` ligado.
+
 ## 1.7.0
 
 - **Aprender com os erros.** Os pedidos que falham ficam registrados no equipamento por 90 dias, com a frase, o tipo e

@@ -51,3 +51,7 @@ jobs:
           tags: purehome-agent:${{ matrix.arch }}
       - name: Agente importa dentro da imagem
         run: docker run --rm --platform ${{ matrix.platform }} --entrypoint python3 -w /opt/purehome purehome-agent:${{ matrix.arch }} -c "import agent, agent.runner, agent.tasks, agent.walter.modulo, aiohttp, anthropic, os; assert os.path.exists('integracao/walter/manifest.json'); print('ok', agent.VERSION)"
+      - name: Modelo de voz carrega e gera a assinatura dentro da imagem
+        run: docker run --rm --platform ${{ matrix.platform }} --entrypoint python3 -w /opt/purehome purehome-agent:${{ matrix.arch }} -c "import numpy as np; from agent.walter.voz import carregar_extrator; e = carregar_extrator(); assert e is not None; v = e.assinatura((np.random.default_rng(0).normal(size=32000) * 3000).astype('int16')); assert v.shape == (256,) and abs(float(np.linalg.norm(v)) - 1) < 1e-3; print('voz ok', e.modelo)"
+      - name: Inicialização do Supervisor (s6 e bashio) existe na imagem
+        run: docker run --rm --platform ${{ matrix.platform }} --entrypoint /bin/sh purehome-agent:${{ matrix.arch }} -c "test -x /usr/bin/with-contenv && command -v bashio && head -1 /run.sh"

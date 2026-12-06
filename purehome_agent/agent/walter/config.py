@@ -27,6 +27,13 @@ class OpcoesWalter:
     entidade_clima: str = ""
     mapa_da_casa: bool = True
     cenas_pela_voz: bool = False
+    voz_reconhecer: bool = False      # 1.8.0: reconhecer quem fala pela voz
+    acoes_sensiveis: str = "app"  # portão/porta/fechadura/alarme: "app" (só logado), "voz" ou "livre"
+
+
+def _modo_sensivel(valor: object) -> str:
+    v = str(valor or "").strip().lower()
+    return v if v in ("app", "voz", "livre") else "app"  # na dúvida, o mais seguro
 
 
 def carregar(caminho: Path | None = None) -> OpcoesWalter:
@@ -56,6 +63,8 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         entidade_clima=str(raw.get("entidade_clima") or "").strip(),
         mapa_da_casa=bool(raw.get("mapa_da_casa", True)),
         cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
+        voz_reconhecer=bool(raw.get("voz_reconhecer", False)),
+        acoes_sensiveis=_modo_sensivel(raw.get("acoes_sensiveis")),
     )
 
 

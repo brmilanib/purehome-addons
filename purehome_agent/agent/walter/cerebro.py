@@ -37,7 +37,7 @@ from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA, OFE
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
-from .mapa import LUZES_PEDIDO, normalizar
+from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -145,7 +145,8 @@ class Cerebro:
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
                         prompt_ha: str = "", usuario: dict[str, Any] | None = None,
-                        dispositivo: dict[str, Any] | None = None) -> Resposta | PedidoFerramentas:
+                        dispositivo: dict[str, Any] | None = None,
+                        voz_token: str | None = None) -> Resposta | PedidoFerramentas:
         self._limpar()
         comando = sem_palavra_de_ativacao(texto)
         if not comando:  # só "Ei, Jarvis": não vai para o Claude nem entra no histórico; volta a ouvir
@@ -158,6 +159,17 @@ class Cerebro:
             s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES | {"web_search"}]
             s.busca = self.busca_liberada()
         self._identificar(s.quem, usuario or {}, dispositivo or {})
+        voz = self.ferramentas.voz
+        if voz is not None:
+            voz.preparar(s.quem.voz, voz_token)
+            voz.confirmar_resposta(s.quem.voz, comando)
+            ident = s.quem.voz.ident
+            if ident and ident.pessoa_id and not s.quem.ha_user_id:  # pelo app vale o usuário logado
+                s.quem.pessoa_id = ident.pessoa_id
+            decidido = voz.tratar(s.quem.voz, comando, s.quem.pessoa_id, bool(s.quem.ha_user_id))
+            if decidido is not None:  # cadastro/esquecer: decidido no código, fora do histórico do Claude
+                log.info("Voz (%s): %s", conversa_id[:8], decidido[:200])
+                return Resposta(decidido, True)
         if self.ferramentas.mapa is not None:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
@@ -248,6 +260,10 @@ class Cerebro:
         if fav:
             memoria += "\n\n" + fav
         quem = texto_quem(s.quem, pessoa, pessoas)
+        if self.ferramentas.voz is not None:
+            linha_voz = self.ferramentas.voz.texto_contexto(s.quem.voz)
+            if linha_voz:
+                quem += "\n" + linha_voz
         partes = [linha_agora(datetime.now())]
         if quem != s.ultimo_quem:
             partes.append(quem)
@@ -386,6 +402,11 @@ class Cerebro:
                                 len([p for p in s.habito if "action" in p]) >= 2:
                             s.oferecer_cena = True
                 else:
+                    barrado = self._identidade_assist(s, b.name, args)
+                    if barrado:
+                        log.info("Ferramenta do HA barrada (identidade): %s %s", b.name, _curto(args, 300))
+                        resultados[b.id] = _tool_result(b.id, barrado, False)
+                        continue
                     log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
 
@@ -402,6 +423,13 @@ class Cerebro:
             s.mensagens.append({"role": "user", "content": [resultados[b.id] for b in usos]})
 
         return self._final(s, ENROLEI)
+
+    def _identidade_assist(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
+        """Ferramenta do Assist em portão, porta, fechadura ou alarme: só com a identidade confirmada (1.8.0)."""
+        voz = self.ferramentas.voz
+        if voz is None or not e_sensivel_assist(nome, args):
+            return None
+        return voz.bloqueio(s.quem.voz, bool(s.quem.ha_user_id), "portão, porta, fechadura e alarme")
 
     async def _chamar(self, s: _Sessao, max_tokens: int = MAX_TOKENS) -> Any:
         ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES + ([BUSCA_WEB] if s.busca else [])
@@ -490,6 +518,25 @@ class Cerebro:
             s = self.sessoes.pop(cid)
             if s.pendente_id:
                 self.rodadas.pop(s.pendente_id, None)
+
+
+def _lista(valor: Any) -> list[str]:
+    if isinstance(valor, str):
+        return [valor]
+    return [str(v) for v in valor] if isinstance(valor, (list, tuple)) else []
+
+
+def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
+    """Pelo nome da ferramenta e pelos alvos (domínio, classe do aparelho, nome): portão, porta, fechadura, alarme."""
+    if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
+        return True
+    if set(_lista(args.get("domain"))) & SENSIVEIS_DOMINIOS:
+        return True
+    if set(_lista(args.get("device_class"))) & SENSIVEIS_CLASSES:
+        return True
+    alvos = " ".join(_lista(args.get("name")) + _lista(args.get("entity_id")))
+    t = normalizar(alvos)
+    return bool(t and (SENSIVEIS_NOMES.search(t) or re.search(r"\bportas?\b", t)))
 
 
 def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:

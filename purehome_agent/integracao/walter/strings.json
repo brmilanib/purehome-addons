@@ -17,5 +17,23 @@
     "abort": {
       "already_configured": "O Walter já está configurado."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Reconhecer a voz",
+        "description": "Para o Walter reconhecer quem está falando, escolha o reconhecimento de fala (STT) que a casa já usa. Depois, no assistente de voz, troque o STT por \"Walter Voz\". O texto continua vindo do STT escolhido; o add-on só recebe uma cópia do áudio para calcular a assinatura da voz e não guarda gravações. Também é preciso ligar \"voz_reconhecer\" nas opções do add-on.",
+        "data": {
+          "stt_base": "Reconhecimento de fala (STT) de verdade"
+        }
+      }
+    }
+  },
+  "entity": {
+    "stt": {
+      "voz": {
+        "name": "Voz"
+      }
+    }
   }
 }

@@ -7,10 +7,13 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import selector
 
 from .cliente import ClienteWalter, ErroAutenticacao, ErroConexao
-from .const import ARQUIVO_CONEXAO, CONF_TOKEN, CONF_URL, DOMAIN
+from .const import ARQUIVO_CONEXAO, CONF_STT_BASE, CONF_TOKEN, CONF_URL, DOMAIN
 
 
 def _ler_conexao() -> dict[str, str]:
@@ -23,6 +26,11 @@ def _ler_conexao() -> dict[str, str]:
 
 class WalterConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return WalterOptionsFlow()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         await self.async_set_unique_id(DOMAIN)
@@ -49,3 +57,19 @@ class WalterConfigFlow(ConfigFlow, domain=DOMAIN):
             }),
             errors=erros,
         )
+
+
+class WalterOptionsFlow(OptionsFlow):
+    """Reconhecer a voz (1.8.0): qual STT de verdade a entidade "Walter (voz)" embrulha."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data={CONF_STT_BASE: user_input.get(CONF_STT_BASE, "")})
+        proprio = er.async_get(self.hass).async_get_entity_id("stt", DOMAIN, f"{self.config_entry.entry_id}_voz")
+        excluir = [proprio] if proprio else []
+        atual = self.config_entry.options.get(CONF_STT_BASE)
+        chave = vol.Optional(CONF_STT_BASE, description={"suggested_value": atual}) if atual else \
+            vol.Optional(CONF_STT_BASE)
+        return self.async_show_form(step_id="init", data_schema=vol.Schema({
+            chave: selector.EntitySelector(selector.EntitySelectorConfig(domain="stt", exclude_entities=excluir)),
+        }))

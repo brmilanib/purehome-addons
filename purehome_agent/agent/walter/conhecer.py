@@ -1,10 +1,11 @@
 """Roteiro do primeiro contato ("Conhecer a casa") e textos de contexto sobre quem está falando."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .banco import Pessoa
+from .voz import EstadoVoz
 
 MODOS = ("primeira_vez", "de_novo", "nova_pessoa")
 PERGUNTA_GUARDAR = "Posso guardar o que aprendi para lembrar de você?"
@@ -47,6 +48,7 @@ class Quem:
     ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
     pedido: str = ""                   # frase do pedido em andamento (para o registro de falhas)
     ultima_lembranca: int | None = None  # última lembrança gravada nesta conversa (o "isso" de "esquece isso")
+    voz: EstadoVoz = field(default_factory=EstadoVoz)  # cadastro, voz deste pedido e identidade confirmada (1.8.0)
 
 
 def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None) -> str:
