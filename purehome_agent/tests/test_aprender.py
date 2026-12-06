@@ -1,0 +1,188 @@
+"""Testes da 1.5.0: correções viram preferência permanente, gatilhos por voz, "o que você sabe de mim?", "esquece isso"
+e oferta de cadastro para um usuário do HA que ainda não é ninguém da casa. Nomes inventados.
+
+Rodar (na pasta purehome_agent):  python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agent.walter.aprender import aprender, e_preferencia, ler_gatilho  # noqa: E402
+from agent.walter.conhecer import Quem  # noqa: E402
+from agent.walter.persona import montar_sistema  # noqa: E402
+from test_walter import Base, _contexto_do_pedido, msg, texto, uso  # noqa: E402
+
+
+class TestDetector(unittest.TestCase):
+    def test_preferencias(self) -> None:
+        for frase in ("Fala mais curto", "fala mais curto, por favor", "Não me chama de senhor",
+                      "nunca mais me chame de senhor", "me chama de Bru", "para de me chamar de senhor",
+                      "não precisa confirmar toda vez", "prefiro a luz mais baixa à noite",
+                      "não gosto quando você repete o pedido", "da próxima vez avisa antes",
+                      "seja mais direto", "menos enrolação"):
+            self.assertTrue(e_preferencia(frase), frase)
+
+    def test_pedidos_para_agora_nao_sao_preferencia(self) -> None:
+        for frase in ("fala mais alto a TV", "aumenta o volume", "para de tocar", "liga a luz do escritório",
+                      "põe música mais alto", "qual a previsão para amanhã?", "chama o elevador"):
+            self.assertFalse(e_preferencia(frase), frase)
+
+    def test_gatilho(self) -> None:
+        self.assertEqual(ler_gatilho("Quando eu disser 'cheguei', liga a sala."), ("cheguei", "liga a sala"))
+        self.assertEqual(ler_gatilho("quando eu falar boa noite, você apaga tudo e liga o ar do quarto"),
+                         ("boa noite", "apaga tudo e liga o ar do quarto"))
+        self.assertEqual(ler_gatilho('Sempre que eu disser "fui", desliga o escritório'), ("fui", "desliga o escritório"))
+        self.assertEqual(ler_gatilho("quando eu disser 'cinema' acende só os LEDs"), ("cinema", "acende só os LEDs"))
+        self.assertIsNone(ler_gatilho("liga a sala"))
+        self.assertIsNone(ler_gatilho("quando eu chegar liga a sala"))  # horário/presença é automação (etapa 2)
+
+
+class TestAprender(Base):
+    async def test_correcao_guardada_sem_o_modelo_chamar_a_ferramenta(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        cer, falso = await self.cerebro([msg([texto("Combinado, vou ser breve.")]), msg([texto("Liguei.")])])
+        r = await cer.conversar("c1", "Walter, fala mais curto", [], usuario={"id": "u-bruno", "nome": "bruno"})
+        self.assertEqual(r.texto, "Combinado, vou ser breve.")
+        guardadas = self.banco.buscar(pessoa_id=bruno.id, escopo="pessoa")
+        self.assertEqual([(m.categoria, m.texto) for m in guardadas], [("preferencia", "Preferência de Bruno: fala mais curto")])
+        self.assertEqual(self.banco.buscar(escopo="casa"), [])  # é da pessoa, não da casa
+        ctx = _contexto_do_pedido(falso.pedidos[0])
+        self.assertIn("preferência permanente e já está guardada na memória da pessoa", ctx)
+        self.assertIn("Combinados com Bruno", ctx)
+        self.assertIn("fala mais curto", ctx)
+
+    async def test_correcao_sem_saber_quem_fala_vai_para_a_casa_e_vale_em_outra_conversa(self) -> None:
+        cer, falso = await self.cerebro([msg([texto("Certo.")]), msg([texto("Oi.")])])
+        await cer.conversar("c1", "não me chama de senhor", [])
+        self.assertEqual(len(self.banco.buscar(escopo="casa")), 1)
+        await cer.conversar("c2", "oi", [])  # outra conversa: o combinado continua valendo
+        ctx = _contexto_do_pedido(falso.pedidos[1])
+        self.assertIn("Combinados nesta casa", ctx)
+        self.assertIn("não me chama de senhor", ctx)
+
+    async def test_nao_grava_duas_vezes(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno")
+        for _ in range(2):
+            aprender(self.banco, "fala mais curto", bruno.id, "Bruno", None)
+        self.assertEqual(len(self.banco.combinados(bruno.id)), 1)
+
+    async def test_combinados_fora_do_limite_das_recentes(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        aprender(self.banco, "fala mais curto", bruno.id, "Bruno", None)
+        for i in range(45):
+            self.banco.lembrar(f"Fato número {i}", "fato", bruno.id)
+        cer, falso = await self.cerebro([msg([texto("Oi.")])])
+        await cer.conversar("c1", "oi", [], usuario={"id": "u-bruno"})
+        self.assertIn("fala mais curto", _contexto_do_pedido(falso.pedidos[0]))
+
+    async def test_gatilho_guardado_e_disparado_so_para_quem_combinou(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")
+        cer, falso = await self.cerebro([msg([texto("Combinado.")]), msg([texto("Já vou ligar.")]), msg([texto("Oi?")])])
+        await cer.conversar("c1", "quando eu disser 'cheguei', liga a sala", [], usuario={"id": "u-bruno"})
+        [g] = self.banco.combinados(bruno.id)
+        self.assertEqual((g.categoria, g.texto), ("gatilho", 'Quando Bruno disser "cheguei": liga a sala'))
+        self.assertIn("não faça a ação agora", _contexto_do_pedido(falso.pedidos[0]))
+
+        await cer.conversar("c2", "Walter, cheguei!", [], usuario={"id": "u-bruno"})
+        self.assertIn(f'"cheguei" é um combinado [{g.id}]: liga a sala. Faça isso agora',
+                      _contexto_do_pedido(falso.pedidos[1]))
+        await cer.conversar("c3", "cheguei", [], usuario={"id": "u-ana"})
+        ctx = _contexto_do_pedido(falso.pedidos[2])
+        self.assertNotIn("é um combinado", ctx)
+        self.assertNotIn("liga a sala", ctx)
+
+    async def test_esquece_isso_aponta_a_ultima_lembranca(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        cer, falso = await self.cerebro([
+            msg([texto("Combinado.")]),
+            msg([uso("t1", "memoria_esquecer", {"ids": [1]})], "tool_use"),
+            msg([texto("Pronto, esqueci.")]),
+        ])
+        await cer.conversar("c1", "prefiro o ar em 23 graus", [], usuario={"id": "u-bruno"})
+        [m] = self.banco.combinados(bruno.id)
+        await cer.conversar("c1", "esquece isso", [])
+        self.assertIn(f'"isso" é a lembrança [{m.id}] "{m.texto}"', _contexto_do_pedido(falso.pedidos[1]))
+        self.assertEqual(self.banco.combinados(bruno.id), [])
+
+    async def test_esquece_isso_vale_para_o_que_o_modelo_guardou(self) -> None:
+        quem = Quem()
+        await self.ferr.executar("memoria_lembrar", {"texto": "O portão é o da esquerda", "categoria": "fato",
+                                                     "escopo": "casa"}, quem)
+        ap = aprender(self.banco, "Esquece isso, por favor", None, "", quem.ultima_lembranca)
+        self.assertIn("O portão é o da esquerda", ap.linhas[0])
+
+    async def test_esquece_isso_sem_nada_guardado_pergunta(self) -> None:
+        ap = aprender(self.banco, "esquece isso", None, "", None)
+        self.assertIn("pergunte", ap.linhas[0])
+
+    async def test_esquece_isso_nao_alcanca_a_lembranca_de_outra_pessoa(self) -> None:
+        ana = self.banco.salvar_pessoa("Ana")
+        bruno = self.banco.salvar_pessoa("Bruno")
+        m = self.banco.lembrar("Gosta de samba", "preferencia", ana.id)
+        ap = aprender(self.banco, "esquece isso", bruno.id, "Bruno", m.id)
+        self.assertNotIn("samba", ap.linhas[0])
+
+    async def test_o_que_voce_sabe_de_mim(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno")
+        ana = self.banco.salvar_pessoa("Ana")
+        self.banco.lembrar("Gosta de jazz", "preferencia", bruno.id)
+        self.banco.lembrar("Gosta de samba", "preferencia", ana.id)
+        self.banco.lembrar("O portão é o da esquerda", "fato")
+        linha = aprender(self.banco, "Walter, o que você sabe de mim?", bruno.id, "Bruno", None).linhas[0]
+        self.assertIn("Gosta de jazz", linha)
+        self.assertNotIn("samba", linha)
+        self.assertNotIn("portão", linha)
+        sem_quem = aprender(self.banco, "o que você sabe sobre mim", None, "", None).linhas[0]
+        self.assertIn("pessoa_identificar", sem_quem)
+        self.assertNotIn("portão", sem_quem)
+        vazio = aprender(self.banco, "o que você já sabe de mim?", self.banco.salvar_pessoa("Carla").id, "Carla",
+                         None).linhas[0]
+        self.assertIn("ainda não guardou nada sobre Carla", vazio)
+
+    async def test_no_primeiro_contato_nada_e_gravado_antes_do_sim(self) -> None:
+        cer, _ = await self.cerebro([msg([texto("Oi! Como você se chama?")]),
+                                     msg([texto("Anotado. E que horas você costuma chegar?")])])
+        await cer.conversar("c1", "oi", [])  # cria a sessão
+        cer.sessoes["c1"].quem.modo_conhecer = "primeira_vez"
+        await cer.conversar("c1", "prefiro a luz mais baixa", [])
+        self.assertEqual(self.banco.buscar(), [])
+
+    async def test_pedido_comum_nao_aprende_nada(self) -> None:
+        ap = aprender(self.banco, "liga a luz do escritório", None, "", None)
+        self.assertEqual((ap.linhas, ap.guardada), ([], None))
+        self.assertEqual(self.banco.buscar(), [])
+
+
+class TestPessoaNova(Base):
+    async def test_usuario_do_ha_desconhecido_recebe_oferta_uma_vez(self) -> None:
+        self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        cer, falso = await self.cerebro([
+            msg([texto("Oi! Aliás, ainda não te conheço. Como você se chama?")]),
+            msg([uso("t1", "conhecer_salvar", {"confirmado": False, "nome": "", "como_chamar": "", "itens": []})],
+                "tool_use"),
+            msg([texto("Tudo bem.")]),
+            msg([texto("Oi.")]),
+            msg([texto("Oi, Bruno.")]),
+        ])
+        await cer.conversar("c1", "oi", [], usuario={"id": "u-novo", "nome": "Visita"})
+        self.assertIn('usa o Home Assistant como "Visita"', _contexto_do_pedido(falso.pedidos[0]))
+        await cer.conversar("c1", "agora não", [])
+        await cer.conversar("c2", "oi", [], usuario={"id": "u-novo", "nome": "Visita"})  # recusou: não insiste
+        self.assertNotIn("ainda não é uma pessoa cadastrada", _contexto_do_pedido(falso.pedidos[3]))
+        await cer.conversar("c3", "oi", [], usuario={"id": "u-bruno"})  # já é da casa: nunca oferece
+        self.assertNotIn("ainda não é uma pessoa cadastrada", _contexto_do_pedido(falso.pedidos[4]))
+
+    def test_prompt(self) -> None:
+        s = montar_sistema("walter")
+        self.assertIn("viram preferência permanente sem a pessoa pedir \"lembra\"", s)
+        self.assertIn("O bloco \"Combinados\" vale sempre", s)
+
+
+if __name__ == "__main__":
+    unittest.main()

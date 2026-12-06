@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.0
+
+- **Correções viram preferência permanente.** Frases como "fala mais curto", "não me chama de senhor", "prefiro a luz
+  mais baixa" ou "da próxima vez avisa antes" ficam guardadas sem a pessoa precisar dizer "lembra". Quem decide é o
+  código, não o modelo. Vão para a memória de quem está falando ou, se ninguém foi identificado, para a da casa.
+  Pedidos para agora, como "fala mais alto a TV" ou "para de tocar", não contam.
+- **Combinados por voz.** "Quando eu disser 'cheguei', liga a sala" fica guardado. Depois, quando a mesma pessoa diz
+  só "cheguei", o Walter faz o combinado sem perguntar. O combinado de uma pessoa não vale para outra.
+- **Combinados sempre no contexto.** As preferências e os combinados de quem fala entram em todo pedido, num bloco
+  próprio, mesmo quando a memória já tem muitas lembranças.
+- **"O que você sabe de mim?"** traz só a memória daquela pessoa, sem a da casa nem a de outras pessoas. Se o Walter
+  não souber quem está falando, pergunta o nome antes.
+- **"Esquece isso"** apaga a última coisa guardada na conversa, nunca uma lembrança de outra pessoa.
+- **Pessoa nova pelo app.** Quando fala um usuário do Home Assistant que ainda não está ligado a ninguém da casa, o
+  Walter oferece se conhecerem. Depois de um "agora não", não oferece de novo por 7 dias.
+- No primeiro contato nada é gravado antes do "posso guardar?", como já era.
+
 ## 1.4.5
 
 - **Aparelho do YouTube decidido no código.** Quando o pedido é de YouTube ou vídeo e não diz onde, o próprio add-on

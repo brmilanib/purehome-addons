@@ -45,6 +45,7 @@ class Quem:
     area: str = ""
     modo_conhecer: str | None = None
     ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
+    ultima_lembranca: int | None = None  # última lembrança gravada nesta conversa (o "isso" de "esquece isso")
 
 
 def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None) -> str:
@@ -77,4 +78,9 @@ OFERECER_PRIMEIRA_VEZ = (
     "cumprimentou) ofereça se conhecerem com naturalidade, por exemplo \"Aliás, eu ainda não te conheço. Como você se "
     "chama?\", e chame conhecer_iniciar com modo primeira_vez quando ela topar. Se ela não quiser agora, chame "
     "conhecer_salvar com confirmado=false e não insista.")
+OFERECER_NOVA_PESSOA = (
+    "Quem está falando usa o Home Assistant como \"{nome}\", mas ainda não é uma pessoa cadastrada. Atenda primeiro o "
+    "que ela pediu; depois ofereça se conhecerem com naturalidade (\"Ainda não te conheço. Como você se chama?\"). Se "
+    "ela disser um nome já cadastrado, use pessoa_identificar; se for alguém novo e ela topar, chame conhecer_iniciar "
+    "com modo nova_pessoa. Se não quiser agora, chame conhecer_salvar com confirmado=false e não insista.")
 EM_ANDAMENTO = "Primeiro contato em andamento: siga o roteiro que conhecer_iniciar devolveu."
