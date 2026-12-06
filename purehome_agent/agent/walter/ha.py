@@ -21,6 +21,7 @@ class HACore(Protocol):
     async def servico(self, dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any: ...
     async def salvar_script(self, object_id: str, config: dict[str, Any]) -> Any: ...
     async def salvar_automacao(self, object_id: str, config: dict[str, Any]) -> Any: ...
+    async def definir_estado(self, entity_id: str, estado: str, atributos: dict[str, Any]) -> Any: ...
 
 
 class HACoreREST:
@@ -104,6 +105,10 @@ class HACoreREST:
     async def salvar_automacao(self, object_id: str, config: dict[str, Any]) -> Any:
         """Cria ou troca uma automação no automations.yaml (o HA recarrega as automações sozinho)."""
         return await self._req("POST", f"/config/automation/config/{object_id}", config)
+
+    async def definir_estado(self, entity_id: str, estado: str, atributos: dict[str, Any]) -> Any:
+        """Estado de uma entidade só do add-on (some quando o HA reinicia; o add-on publica de novo)."""
+        return await self._req("POST", f"/states/{entity_id}", {"state": estado, "attributes": atributos})
 
 
 class ListaCompras:

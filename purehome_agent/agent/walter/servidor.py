@@ -59,9 +59,19 @@ def criar_app(cerebro: Cerebro, token: str) -> web.Application:
     async def uso(request: web.Request) -> web.Response:
         return web.json_response({"uso": cerebro.banco.resumo_uso(request.query.get("desde", ""))})
 
+    async def relatorio(request: web.Request) -> web.Response:
+        """Relatório de falhas (padrão: últimos 7 dias), para o Portal."""
+        from .erros import relatorio as gerar
+        try:
+            dias = max(1, min(90, int(request.query.get("dias", "7"))))
+        except ValueError:
+            dias = 7
+        return web.json_response(gerar(cerebro.banco, dias=dias))
+
     app = web.Application(middlewares=[autenticar])
     app.router.add_get("/v1/saude", saude)
     app.router.add_post("/v1/conversa", conversa)
     app.router.add_post("/v1/continuar", continuar)
     app.router.add_get("/v1/uso", uso)
+    app.router.add_get("/v1/relatorio", relatorio)
     return app
