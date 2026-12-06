@@ -171,13 +171,12 @@ Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a 
 - "Walter, esquece minha voz" apaga na hora, e a retirada do consentimento fica registrada. Desligar a opção para o
   reconhecimento sem apagar nada.
 
-**Portão, porta, fechadura e alarme.** Com **Portão, porta, fechadura e alarme** em `identidade` (padrão), abrir,
-destrancar ou desarmar só acontece com a identidade confirmada:
-- pelo app ou painel do Home Assistant, com o usuário logado;
-- ou por uma voz reconhecida.
-
-Se a voz só parecer a de alguém, o Walter pergunta "É você, Bruno?". Sem identidade confirmada, ele pede para usar o
-app. Em `livre`, qualquer satélite pode pedir, como antes da 1.8.0.
+**Portão, porta, fechadura e alarme.** A voz serve para personalizar: sozinha, ela não abre nada. A opção
+**Portão, porta, fechadura e alarme** (`acoes_sensiveis`) tem três valores:
+- `app` (padrão): abrir, destrancar ou desarmar só acontece pelo app ou painel do Home Assistant, com o usuário logado.
+- `voz`: aceita também uma voz reconhecida. Se a voz só parecer a de alguém, o Walter pergunta "É você, Bruno?", e o
+  sim libera por 2 minutos.
+- `livre`: qualquer satélite pode pedir, como antes da 1.8.0.
 
 ## Privacidade
 

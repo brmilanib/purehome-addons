@@ -28,7 +28,7 @@ log = logging.getLogger("purehome.walter")
 
 TAXA = 16000
 MIN_SEGUNDOS = 1.0          # menos que isso não dá uma assinatura confiável
-MAX_SEGUNDOS = 30.0
+MAX_SEGUNDOS = 10.0          # o bastante para a voz; limita a memória (pico ~+150 MB com 10 s)
 TOKEN_TTL_S = 120.0
 FRASES = ("Walter, que horas são?", "Liga a luz da sala, por favor.", "Hoje o dia está bonito lá fora.",
           "Toca uma música para mim.")
@@ -231,12 +231,14 @@ class EstadoVoz:
 class Voz:
     """Liga o reconhecimento ao cérebro: cadastra, reconhece, esquece e confere a identidade de ações sensíveis."""
 
-    def __init__(self, banco: Banco, extrator: Extrator | None, ligado: bool, exigir_identidade: bool,
+    def __init__(self, banco: Banco, extrator: Extrator | None, ligado: bool, sensiveis: str = "app",
                  nome_assistente: str = "Walter") -> None:
         self.banco = banco
         self.extrator = extrator
         self.ligado = ligado
-        self.exigir_identidade = exigir_identidade
+        # portão, porta, fechadura e alarme: "app" = só com usuário logado no HA (a voz sozinha não basta);
+        # "voz" = também com a voz reconhecida (com dúvida, pergunta "É você, Bruno?"); "livre" = como antes da 1.8.0
+        self.sensiveis = sensiveis
         self.nome = nome_assistente
         self.tokens = Tokens()
 
@@ -385,8 +387,11 @@ class Voz:
     def bloqueio(self, est: EstadoVoz, ha_user: bool, motivo: str, agora: float | None = None) -> str | None:
         """None = pode. Senão, o texto para a ferramenta devolver (nada foi feito)."""
         agora = time.monotonic() if agora is None else agora
-        if not self.exigir_identidade or ha_user:
+        if self.sensiveis == "livre" or ha_user:
             return None
+        if self.sensiveis != "voz":
+            return (f"Nada foi feito: nesta casa, {motivo} só pelo app do Home Assistant, com o usuário logado; "
+                    "pelo satélite de voz não dá, mesmo com a voz reconhecida. Diga isso com gentileza.")
         if est.ident and est.ident.pessoa_id:
             return None
         if est.confirmado_ate > agora:

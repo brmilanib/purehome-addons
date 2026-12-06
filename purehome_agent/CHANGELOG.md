@@ -15,16 +15,21 @@
   o usuário logado (`context.user_id`).
 - **"Walter, esquece minha voz".** Apaga na hora a assinatura de quem está falando. Se o Walter não souber quem é,
   pergunta o nome. A revogação fica registrada.
-- **Portão, porta, fechadura e alarme** (opção `acoes_sensiveis`).
-  - Com `identidade` (padrão), essas ações só acontecem com a identidade confirmada: pelo app ou por uma voz
-    reconhecida.
-  - Com uma voz parecida, o Walter pergunta "É você, Bruno?", e o sim libera por 2 minutos.
-  - Sem identidade confirmada, o Walter explica e não faz nada.
-  - `livre` mantém o comportamento de antes, quando qualquer satélite podia pedir.
+- **Portão, porta, fechadura e alarme** (opção `acoes_sensiveis`). A voz serve para personalizar; sozinha, não abre
+  nada.
+  - `app` (padrão): essas ações só acontecem pelo app ou painel do HA, com o usuário logado.
+  - `voz`: aceita também uma voz reconhecida. Com uma voz só parecida, o Walter pergunta "É você, Bruno?", e o sim
+    libera por 2 minutos.
+  - `livre`: o comportamento de antes, quando qualquer satélite podia pedir.
 - **Integração.** Nova entidade de STT, "Walter Voz", que embrulha o STT da casa. O texto continua vindo do STT de
   verdade, e o add-on recebe só uma cópia do áudio para calcular a assinatura. Para ligar:
   1. Escolha o STT nas opções da integração.
   2. Troque o STT do assistente de voz por "Walter Voz".
+- **Imagem do add-on em Debian trixie**, com Python 3.13. O motor do modelo de voz (onnxruntime) não existe para
+  Alpine. O modelo (26,5 MB, Apache-2.0) é baixado no build, com URL e SHA-256 fixos, e não fica no repositório.
+- **Custo do modelo.** Com o modelo carregado, o add-on usa cerca de 60 MB a mais de memória. Medido num Apple M4, cada
+  assinatura gasta perto de 16 ms de CPU por segundo de áudio. O áudio que vai para a assinatura tem no máximo 10 s, e o
+  modelo só carrega com `voz_reconhecer` ligado.
 
 ## 1.7.0
 

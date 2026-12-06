@@ -100,17 +100,19 @@ class TestAssinatura(unittest.TestCase):
             f = Path(d) / "options.json"
             f.write_text("{}")
             o = carregar(f)
-            self.assertEqual((o.voz_reconhecer, o.acoes_sensiveis), (False, "identidade"))
+            self.assertEqual((o.voz_reconhecer, o.acoes_sensiveis), (False, "app"))
             f.write_text('{"voz_reconhecer": true, "acoes_sensiveis": "livre"}')
             o = carregar(f)
             self.assertEqual((o.voz_reconhecer, o.acoes_sensiveis), (True, "livre"))
+            f.write_text('{"acoes_sensiveis": "qualquer"}')
+            self.assertEqual(carregar(f).acoes_sensiveis, "app")
 
 
 class BaseVoz(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.banco = Banco(Path(self.tmp.name) / "walter.db")
-        self.voz = v.Voz(self.banco, ExtratorFalso(), ligado=True, exigir_identidade=True)
+        self.voz = v.Voz(self.banco, ExtratorFalso(), ligado=True, sensiveis="voz")
         self.bruno = self.banco.salvar_pessoa("Bruno")
 
     def tearDown(self) -> None:
@@ -194,10 +196,10 @@ class TestCadastro(BaseVoz):
 
     def test_desligado_ou_sem_motor(self) -> None:
         est = v.EstadoVoz()
-        desligado = v.Voz(self.banco, ExtratorFalso(), ligado=False, exigir_identidade=True)
+        desligado = v.Voz(self.banco, ExtratorFalso(), ligado=False, sensiveis="voz")
         self.assertIn("desligado", desligado.tratar(est, "aprende minha voz", self.bruno.id, False))
         self.assertIsNone(desligado.receber_audio(_som("bruno")))
-        sem = v.Voz(self.banco, None, ligado=True, exigir_identidade=True)
+        sem = v.Voz(self.banco, None, ligado=True, sensiveis="voz")
         self.assertIn("não está disponível", sem.tratar(est, "aprende minha voz", self.bruno.id, False))
         self.assertIsNone(self.voz.receber_audio(_som("bruno", 0.5)))  # curto demais
 
@@ -234,8 +236,18 @@ class TestIdentidade(BaseVoz):
         r = self.voz.bloqueio(est, False, "portão")
         self.assertIn("Nada foi feito", r)
         self.assertIn("app do Home Assistant", r)
-        livre = v.Voz(self.banco, ExtratorFalso(), ligado=True, exigir_identidade=False)
+        livre = v.Voz(self.banco, ExtratorFalso(), ligado=True, sensiveis="livre")
         self.assertIsNone(livre.bloqueio(est, False, "portão"))
+
+    def test_padrao_so_pelo_app_mesmo_com_voz_reconhecida(self) -> None:
+        self.cadastrar("bruno", self.bruno.id)
+        so_app = v.Voz(self.banco, ExtratorFalso(), ligado=True)
+        est = v.EstadoVoz()
+        so_app.preparar(est, so_app.receber_audio(_som("bruno")))
+        self.assertEqual(est.ident.pessoa_id, self.bruno.id)  # reconheceu (personaliza)...
+        r = so_app.bloqueio(est, False, "portão")             # ...mas não abre o portão
+        self.assertIn("só pelo app", r)
+        self.assertIsNone(so_app.bloqueio(est, True, "portão"))
 
     def test_e_voce_bruno(self) -> None:
         self.banco.salvar_voz(self.bruno.id, PERFIS["bruno"].tobytes(), 4, "falso:1")
@@ -273,7 +285,7 @@ class TestNoCerebroEFerramentas(Base):
         self.ha = HACasa()
         self.mapa = MapaCasa(self.ha, lambda: WSCasa())
         self.ferr = Ferramentas(self.banco, ListaCompras(self.ha), mapa=self.mapa)
-        self.ferr.voz = v.Voz(self.banco, ExtratorFalso(), ligado=True, exigir_identidade=True)
+        self.ferr.voz = v.Voz(self.banco, ExtratorFalso(), ligado=True, sensiveis="voz")
 
     def servicos(self) -> list[tuple[str, str]]:
         return [(d, s) for d, s, _ in self.ha.chamadas if d != "GET"]

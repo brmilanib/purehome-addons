@@ -59,7 +59,7 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         pesquisa_web=opts.pesquisa_web, limite_buscas_dia=opts.limite_buscas_dia,
     )
     extrator = await asyncio.to_thread(carregar_extrator) if opts.voz_reconhecer else None
-    cerebro.ferramentas.voz = Voz(banco, extrator, opts.voz_reconhecer, opts.acoes_sensiveis == "identidade",
+    cerebro.ferramentas.voz = Voz(banco, extrator, opts.voz_reconhecer, opts.acoes_sensiveis,
                                   "Walter" if opts.persona == "walter" else "Luna")
     if opts.voz_reconhecer:
         log.info("Reconhecimento de voz ligado%s.", "" if extrator else ", mas o modelo não carregou")

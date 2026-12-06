@@ -28,7 +28,7 @@ options:
   mapa_da_casa: true
   cenas_pela_voz: false
   voz_reconhecer: false
-  acoes_sensiveis: identidade
+  acoes_sensiveis: app
 schema:
   activation_code: str?
   portal_url: url
@@ -46,4 +46,4 @@ schema:
   mapa_da_casa: bool
   cenas_pela_voz: bool
   voz_reconhecer: bool
-  acoes_sensiveis: list(identidade|livre)
+  acoes_sensiveis: list(app|voz|livre)
