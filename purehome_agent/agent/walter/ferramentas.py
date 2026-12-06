@@ -11,6 +11,7 @@ from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
+from .habitos import automacao, desfazer_passo, passo
 from .mapa import MapaCasa
 from .persona import PERSONAS
 
@@ -190,6 +191,15 @@ DEFINICOES: list[dict[str, Any]] = [
         "input_schema": _obj({"nome": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["nome", "confirmado"]),
         "strict": True,
     },
+    {
+        "name": "automacao_responder",
+        "description": "Resposta da pessoa a uma sugestão de automação [id] do contexto ('Quer que eu faça isso "
+                       "sozinho?'). sim cria a automação no Home Assistant (só com o sim de um administrador); nao "
+                       "nunca mais sugere; depois sugere de novo em uma semana.",
+        "input_schema": _obj({"id": {"type": "integer"}, "resposta": {"type": "string", "enum": ["sim", "nao", "depois"]}},
+                             ["id", "resposta"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
@@ -198,7 +208,7 @@ NOMES = {d["name"] for d in DEFINICOES}
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
 NAO_EXECUTOU = ("Precisa de confirmação", "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
                 "Só administradores", "Pelos satélites", "Nada no mapa", "Nada foi feito", "Não conheço",
-                "Para atualizar", "A sequência não terminou")
+                "Para atualizar", "A sequência não terminou", "Ficou aguardando", "Sugestão não encontrada")
 
 SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
               "algo de todos.")
@@ -314,6 +324,8 @@ class Ferramentas:
             return await self._acoes_executar(a, quem)
         if nome == "cena_gravar":
             return await self._cena_gravar(a, quem)
+        if nome == "automacao_responder":
+            return await self._automacao_responder(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
 
     async def _mapa(self, nome: str, a: dict[str, Any]) -> str:
@@ -423,6 +435,70 @@ class Ferramentas:
         entidade = await self.acoes.gravar(str(a.get("nome", "")), ex)
         nome = " ".join(str(a.get("nome", "")).split())
         return f"Cena gravada: {entidade}. Diga que da próxima vez é só pedir '{nome}'."
+
+    def pode_gravar(self, quem: Quem) -> bool:
+        """Administrador do HA pelo app, ou satélite de voz com a opção 'Gravar cenas pelos satélites' ligada."""
+        return self.mapa is not None and (quem.ha_admin if quem.ha_user_id else self.cenas_pela_voz)
+
+    def passos_seguros(self, passos: list[dict[str, Any]]) -> bool:
+        """Passos que podem rodar sozinhos numa automação: nada de portão, porta, fechadura, alarme ou sistema."""
+        if self.mapa is None or not passos:
+            return False
+        for p in passos:
+            if "delay" in p:
+                continue
+            d = desfazer_passo(p)
+            if d is None or self.mapa.checar(*d, False, self.mapa.adb_dos_paineis())[0] != "ok":
+                return False
+        return True
+
+    def passos_da_ferramenta(self, nome: str, a: dict[str, Any], quem: Quem) -> list[dict[str, Any]] | None:
+        """O que uma ferramenta própria que deu certo fez, em formato de ação do HA (para os hábitos)."""
+        if nome == "acoes_executar" and isinstance(quem.ultima_sequencia, Execucao):
+            return [passo(p.dominio, p.servico, p.dados) for p in quem.ultima_sequencia.passos]
+        if nome == "atalho_executar" and self.mapa is not None:
+            at = self.mapa.mapa.atalhos.get(str(a.get("id", "")))
+            return [passo(at.dominio, at.servico, dict(at.dados))] if at else None
+        if nome == "servico_chamar":
+            try:
+                dados = json.loads(str(a.get("dados_json") or "{}"))
+            except ValueError:
+                return None
+            if not isinstance(dados, dict):
+                return None
+            if str(a.get("entity_id", "")).strip():
+                dados["entity_id"] = str(a["entity_id"]).strip()
+            return [passo(str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip(), dados)]
+        return None
+
+    async def _automacao_responder(self, a: dict[str, Any], quem: Quem) -> str:
+        sid = int(a.get("id") or 0)
+        s = self.banco.sugestao(sid)
+        if s is None or s[7] not in ("oferecida", "aguardando_admin"):
+            return "Sugestão não encontrada ou já respondida. Não fale dela."
+        resposta = str(a.get("resposta", ""))
+        if resposta == "nao":
+            self.banco.marcar_sugestao(sid, "recusada")
+            return "Tudo bem, não vou sugerir isso de novo. Confirme em poucas palavras."
+        if resposta != "sim":
+            self.banco.marcar_sugestao(sid, "depois")
+            return "Tudo bem, não agora: ofereço de novo daqui a uma semana. Confirme em poucas palavras."
+        if not self.pode_gravar(quem):
+            self.banco.marcar_sugestao(sid, "aguardando_admin")
+            return ("Ficou aguardando um administrador: só um administrador do Home Assistant, pelo app ou painel, pode "
+                    "criar automações. Diga isso em uma frase; nada foi criado ainda.")
+        assert self.mapa is not None
+        passos = json.loads(s[4])
+        if not self.passos_seguros(passos):
+            self.banco.marcar_sugestao(sid, "recusada")
+            return ("Nada foi feito: essa rotina mexe em portão, porta, fechadura ou alarme, e isso nunca vira automação "
+                    "sozinha. Explique em uma frase.")
+        pessoa = self.banco.pessoa(quem.pessoa_id)
+        cfg = automacao(s, pessoa.nome if pessoa else quem.ha_user_nome)
+        await self.mapa.ha.salvar_automacao(cfg["id"], cfg)
+        self.banco.marcar_sugestao(sid, "aceita", f"automation.{cfg['id']}")
+        log.info("Walter criou a automação %s (sugestão %d).", cfg["id"], sid)
+        return f"Feito: automação criada ({cfg['alias']}). Confirme em uma frase, dizendo o horário."
 
     def _conhecer_salvar(self, a: dict[str, Any], quem: Quem) -> str:
         modo, quem.modo_conhecer = quem.modo_conhecer, None

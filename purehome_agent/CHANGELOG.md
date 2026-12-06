@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.6.0
+
+- **Hábitos.** Cada pedido que muda algo na casa fica registrado no equipamento do cliente, com a pessoa, a frase, a
+  hora e o que foi feito. Nada sai da casa.
+- **Favoritos.** As cinco frases mais pedidas de cada pessoa no último mês entram no contexto. Assim o Walter entende
+  "o de sempre", e o Portal poderá mostrá-las depois.
+- **Sugestões de automação.** O Walter percebe quando a mesma pessoa pede a mesma coisa no mesmo horário, com até meia
+  hora de diferença, em quatro dias ou mais das últimas duas semanas. Então oferece, uma vez e sem insistir: "Percebi
+  que todo dia por volta das 19h você pede 'desliga o escritório'. Quer que eu faça isso sozinho?".
+  - **Sim** cria a automação `automation.walter_…` no Home Assistant, com o horário e os dias da semana. Só vale o sim
+    de um administrador do HA pelo app, ou o sim pelo satélite quando a opção "Gravar cenas e automações pelos
+    satélites" está ligada. O sim de outra pessoa fica guardado até um administrador confirmar.
+  - **Não** encerra a sugestão de vez.
+  - **Depois** oferece de novo em uma semana.
+  - Portão, porta, fechadura e alarme nunca viram automação.
+- **Gravar como cena, garantido.** Depois de um pedido composto que deu certo, a pergunta "Quer que eu grave isso como
+  uma cena? Qual nome?" não depende mais do modelo lembrar. Ela só aparece para quem pode gravar.
+
 ## 1.5.0
 
 - **Correções viram preferência permanente.** Frases como "fala mais curto", "não me chama de senhor", "prefiro a luz
