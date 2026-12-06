@@ -292,6 +292,17 @@ class TestNoCerebroEFerramentas(Base):
         self.assertEqual(falso.pedidos, [])
         self.assertTrue(self.banco.tem_voz(bruno.id))
 
+    async def test_voz_reconhecida_identifica_a_pessoa(self) -> None:
+        bruno = self.banco.salvar_pessoa("Bruno")
+        self.banco.salvar_voz(bruno.id, PERFIS["bruno"].tobytes(), 4, "falso:1")
+        c, falso = await self.cerebro([msg([texto("Oi, Bruno!")])])
+        r = await c.conversar("c3", "oi", [], voz_token=self.ferr.voz.receber_audio(_som("bruno")))
+        self.assertEqual(r.texto, "Oi, Bruno!")
+        contexto = falso.pedidos[0]["messages"][-1]["content"][0]["text"]
+        self.assertIn("Voz reconhecida: Bruno.", contexto)
+        self.assertIn("Quem está falando: Bruno", contexto)
+        self.assertEqual(c.sessoes["c3"].quem.pessoa_id, bruno.id)
+
     async def test_portao_pelo_satelite_precisa_de_identidade(self) -> None:
         passos = [{"atalho_id": "", "dominio": "cover", "servico": "open_cover", "entity_id": "cover.portao_garagem",
                    "dados_json": "{}"}]

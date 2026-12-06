@@ -561,4 +561,9 @@ class Ferramentas:
                 self.banco.lembrar(texto, str(item.get("categoria", "fato")), pid)
                 guardados += 1
         self.banco.marcar_conhecer(pessoa.id, "concluido")
-        return f"Guardado: {pessoa.nome} (chame de {pessoa.chamar}) e {guardados} lembrança(s). Agradeça em uma frase."
+        fim = f"Guardado: {pessoa.nome} (chame de {pessoa.chamar}) e {guardados} lembrança(s). Agradeça em uma frase."
+        if self.voz is not None and self.voz.disponivel and quem.voz.vetor is not None and \
+                not self.banco.tem_voz(pessoa.id):
+            fim += (" Depois, ofereça uma vez, sem insistir, aprender a voz da pessoa para reconhecê-la (\"Quer que eu "
+                    "aprenda a sua voz, para te reconhecer quando falar comigo?\"); se ela topar, chame voz_cadastrar.")
+        return fim
