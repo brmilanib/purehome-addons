@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS consentimentos (
 MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"),
              ("uso", "buscas", "INTEGER NOT NULL DEFAULT 0"))  # 1.3.0: buscas na web (cobradas à parte)
 
-CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo")
+CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo", "gatilho")  # gatilho: 1.5.0
 
 
 def agora() -> str:
@@ -170,6 +170,25 @@ class Banco:
         args.append(limite)
         with self._lock:
             linhas = self._con.execute(sql, args).fetchall()
+        return [Lembranca(*linha) for linha in linhas]
+
+    def lembranca(self, lembranca_id: int, pessoa_id: int | None = None) -> Lembranca | None:
+        """Uma lembrança ativa que esta pessoa pode ver (da casa ou dela)."""
+        args: list[object] = [lembranca_id]
+        sql = self._escopo("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 AND id = ?",
+                           args, "visivel", pessoa_id)
+        with self._lock:
+            linha = self._con.execute(sql, args).fetchone()
+        return Lembranca(*linha) if linha else None
+
+    def combinados(self, pessoa_id: int | None = None, limite: int = 50) -> list[Lembranca]:
+        """Preferências e gatilhos que valem para quem fala (os dela e os da casa), sem o limite das recentes."""
+        args: list[object] = []
+        sql = self._escopo("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 "
+                           "AND categoria IN ('preferencia', 'gatilho')", args, "visivel", pessoa_id)
+        args.append(limite)
+        with self._lock:
+            linhas = self._con.execute(sql + " ORDER BY id LIMIT ?", args).fetchall()
         return [Lembranca(*linha) for linha in linhas]
 
     def esquecer(self, ids: list[int], pessoa_id: int | None = None) -> int:

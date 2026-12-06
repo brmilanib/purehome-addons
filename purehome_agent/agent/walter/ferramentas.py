@@ -239,6 +239,7 @@ class Ferramentas:
         if nome == "memoria_lembrar":
             pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
             m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)
+            quem.ultima_lembranca = m.id
             return f"Guardado como [{m.id}]" + (" na memória da pessoa." if pid else " na memória da casa.")
         if nome == "memoria_buscar":
             escopo = str(a.get("escopo", "todos"))

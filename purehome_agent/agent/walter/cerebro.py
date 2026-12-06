@@ -30,8 +30,9 @@ from typing import Any
 
 import anthropic
 
+from .aprender import Aprendizado, aprender, texto_combinados
 from .banco import Banco
-from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
+from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .mapa import LUZES_PEDIDO, normalizar
 from .persona import linha_agora, montar_sistema, texto_memoria
@@ -207,8 +208,23 @@ class Cerebro:
     def _contexto(self, s: _Sessao, prompt_ha: str, comando: str = "") -> str:
         """Bloco de contexto do turno: hora sempre; o resto só quando mudou desde o último turno."""
         pessoas = self.banco.pessoas()
-        memoria = texto_memoria(self.banco.buscar(limite=40, pessoa_id=s.quem.pessoa_id))
-        quem = texto_quem(s.quem, self.banco.pessoa(s.quem.pessoa_id), pessoas)
+        pessoa = self.banco.pessoa(s.quem.pessoa_id)
+        nome = pessoa.chamar if pessoa else ""
+        # aprender vem antes da memória: a correção gravada agora já entra nos combinados deste turno
+        # no primeiro contato nada é gravado antes do "posso guardar?": o roteiro cuida das preferências
+        ap = (Aprendizado([]) if s.quem.modo_conhecer
+              else aprender(self.banco, comando, s.quem.pessoa_id, nome, s.quem.ultima_lembranca))
+        if ap.guardada is not None:
+            s.quem.ultima_lembranca = ap.guardada.id
+            log.info("Aprendido [%d]: %s", ap.guardada.id, ap.guardada.texto[:200])
+        combinados = self.banco.combinados(s.quem.pessoa_id)
+        ids = {m.id for m in combinados}
+        memoria = texto_memoria([m for m in self.banco.buscar(limite=40, pessoa_id=s.quem.pessoa_id)
+                                 if m.id not in ids])
+        bloco = texto_combinados(combinados, nome)
+        if bloco:
+            memoria += "\n\n" + bloco
+        quem = texto_quem(s.quem, pessoa, pessoas)
         partes = [linha_agora(datetime.now())]
         if quem != s.ultimo_quem:
             partes.append(quem)
@@ -224,13 +240,16 @@ class Cerebro:
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
             partes.append("Resultado do pedido anterior que rodou em segundo plano: " + self.ferramentas.acoes.relatorio(ex))
-        partes += self.decisoes(s.quem, comando)
+        for x in ap.linhas:
+            log.info("%s", x)
+        partes += ap.linhas + self.decisoes(s.quem, comando)
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
-        elif not pessoas and s.turnos == 1:
+        elif s.turnos == 1 and (not pessoas or (s.quem.ha_user_id and s.quem.pessoa_id is None)):
             desde = (datetime.now(timezone.utc) - timedelta(days=DIAS_SEM_INSISTIR)).isoformat(timespec="seconds")
             if not self.banco.recusou_conhecer_desde(desde):
-                partes.append(OFERECER_PRIMEIRA_VEZ)
+                partes.append(OFERECER_PRIMEIRA_VEZ if not pessoas
+                              else OFERECER_NOVA_PESSOA.format(nome=s.quem.ha_user_nome or "sem nome"))
         if prompt_ha.strip() and prompt_ha != s.ultimo_prompt_ha:
             partes.append("Informações do Home Assistant:\n" + prompt_ha.strip())
             s.ultimo_prompt_ha = prompt_ha
