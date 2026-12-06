@@ -401,6 +401,14 @@ class Ferramentas:
             return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
                     "sim, chame de novo com confirmado=true.")
         ex = Execucao(passos)
+        frase, pid = quem.pedido, quem.pessoa_id
+
+        def ao_falhar(e: Execucao) -> None:
+            if e.erro:
+                self.banco.registrar_falha("acao_parou", frase, Acoes.relatorio(e), "acoes_executar", pid)
+            if e.falhas:
+                self.banco.registrar_falha("conferencia_negativa", frase, "; ".join(e.falhas), "acoes_executar", pid)
+        ex.ao_falhar = ao_falhar
         orientacao = await self.acoes.sem_quem_ligue(ex)
         if orientacao:
             return orientacao

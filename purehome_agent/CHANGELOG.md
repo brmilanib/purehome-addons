@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.7.0
+
+- **Aprender com os erros.** Os pedidos que falham ficam registrados no equipamento por 90 dias, com a frase, o tipo e
+  um detalhe curto. Os tipos são:
+  - erro de uma ferramenta;
+  - uma sequência que parou no meio, também quando roda em segundo plano;
+  - um vídeo que não começou a tocar pela conferência da sessão de mídia;
+  - "disse que fez sem fazer";
+  - um pedido que terminou em "não consegui".
+- **"Não era isso".** Quando a pessoa corrige o Walter ("não era isso", "você errou", "tá errado"…), o pedido anterior
+  do mesmo aparelho, dos últimos 10 minutos, é registrado junto com a resposta que o Walter deu. O Walter pede
+  desculpas e faz o certo, ou pergunta o que era.
+- **Relatório semanal.** O resumo dos últimos 7 dias, por tipo, por ferramenta e pelas frases que mais falharam, vai
+  para três lugares:
+  - o arquivo `walter_relatorio_semanal.json`, na pasta de dados do add-on;
+  - o sensor `sensor.walter_aprendizado` no Home Assistant;
+  - a rota `/v1/relatorio`, para o Portal.
+- O Walter não altera o próprio código: ele só registra e relata, e quem corrige é a PureHome.
+
 ## 1.6.0
 
 - **Hábitos.** Cada pedido que muda algo na casa fica registrado no equipamento do cliente, com a pessoa, a frase, a

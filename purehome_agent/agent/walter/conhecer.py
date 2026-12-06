@@ -45,6 +45,7 @@ class Quem:
     area: str = ""
     modo_conhecer: str | None = None
     ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
+    pedido: str = ""                   # frase do pedido em andamento (para o registro de falhas)
     ultima_lembranca: int | None = None  # última lembrança gravada nesta conversa (o "isso" de "esquece isso")
 
 

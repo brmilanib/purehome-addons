@@ -83,6 +83,7 @@ class Execucao:
     terminou: bool = False
     em_fundo: bool = False
     falhas: list[str] = field(default_factory=list)       # passos que rodaram mas não deram o resultado esperado
+    ao_falhar: Any = None                                  # chamado no fim se parou ou se a conferência falhou (1.7.0)
     confirmados: list[str] = field(default_factory=list)  # o que foi conferido de verdade (ex.: YouTube na tela)
     relatado: bool = False      # o resultado do segundo plano já entrou no contexto da conversa
 
@@ -330,6 +331,11 @@ class Acoes:
                 log.info("Walter: sequência em segundo plano concluída (%d passos).", ex.feitos)
             if (ex.erro or ex.falhas) and ex.em_fundo:
                 await self._avisar_falha(ex)
+            if (ex.erro or ex.falhas) and ex.ao_falhar is not None:
+                try:
+                    ex.ao_falhar(ex)
+                except Exception:  # noqa: BLE001 - registro de falha nunca derruba a sequência
+                    log.exception("Walter: não consegui registrar a falha da sequência")
         return ex
 
     @staticmethod

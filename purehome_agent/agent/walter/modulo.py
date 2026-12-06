@@ -16,6 +16,7 @@ from .banco import Banco
 from .cerebro import Cerebro
 from .clima import Clima
 from .config import PORTA, OpcoesWalter, carregar, token_local
+from .erros import ciclo
 from .ferramentas import Ferramentas
 from .ha import HACoreREST, HAErro, ListaCompras
 from .instalador import instalar
@@ -79,9 +80,22 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
             })
         except HAErro as e:
             log.warning("Não consegui criar o aviso no Home Assistant: %s", e)
+    relatorio = asyncio.create_task(_relatorio_de_hora_em_hora(banco, ha))
     try:
         await asyncio.Event().wait()
     finally:
+        relatorio.cancel()
         await runner.cleanup()
         await ha.fechar()
         banco.fechar()
+
+
+async def _relatorio_de_hora_em_hora(banco: Banco, ha: HACoreREST) -> None:
+    """Relatório semanal de falhas (arquivo + sensor.walter_aprendizado); confere de hora em hora."""
+    await asyncio.sleep(60)  # deixa o HA e o mapa subirem primeiro
+    while True:
+        try:
+            await ciclo(banco, ha, data_dir() / "walter_relatorio_semanal.json")
+        except Exception:  # noqa: BLE001 - relatório é extra; tenta de novo na próxima hora
+            log.exception("Walter: falha no relatório semanal")
+        await asyncio.sleep(3600)

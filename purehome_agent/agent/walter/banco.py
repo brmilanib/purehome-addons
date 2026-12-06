@@ -72,6 +72,16 @@ CREATE TABLE IF NOT EXISTS sugestoes (
     atualizado TEXT NOT NULL,
     automacao TEXT
 );
+CREATE TABLE IF NOT EXISTS falhas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    quando TEXT NOT NULL,
+    pessoa_id INTEGER,
+    tipo TEXT NOT NULL,
+    ferramenta TEXT NOT NULL DEFAULT '',
+    frase TEXT NOT NULL DEFAULT '',
+    detalhe TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS falhas_quando ON falhas (quando);
 CREATE TABLE IF NOT EXISTS consentimentos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pessoa_id INTEGER,
@@ -402,6 +412,28 @@ class Banco:
             self._con.execute("UPDATE sugestoes SET status = ?, atualizado = ?, automacao = COALESCE(?, automacao) "
                               "WHERE id = ?", (status, quando or agora(), automacao, sid))
             self._con.commit()
+
+    # ───────────── falhas (1.7.0) ─────────────
+    def registrar_falha(self, tipo: str, frase: str = "", detalhe: str = "", ferramenta: str = "",
+                        pessoa_id: int | None = None) -> None:
+        with self._lock:
+            self._con.execute(
+                "INSERT INTO falhas (quando, pessoa_id, tipo, ferramenta, frase, detalhe) VALUES (?, ?, ?, ?, ?, ?)",
+                (agora(), pessoa_id, tipo, ferramenta, " ".join(frase.split())[:200], " ".join(detalhe.split())[:500]))
+            self._con.commit()
+
+    def falhas_desde(self, desde: str) -> list[dict[str, object]]:
+        with self._lock:
+            linhas = self._con.execute("SELECT quando, pessoa_id, tipo, ferramenta, frase, detalhe FROM falhas "
+                                       "WHERE quando >= ? ORDER BY id", (desde,)).fetchall()
+        chaves = ("quando", "pessoa_id", "tipo", "ferramenta", "frase", "detalhe")
+        return [dict(zip(chaves, linha)) for linha in linhas]
+
+    def limpar_falhas(self, antes: str) -> int:
+        with self._lock:
+            cur = self._con.execute("DELETE FROM falhas WHERE quando < ?", (antes,))
+            self._con.commit()
+        return cur.rowcount
 
     # ───────────── uso ─────────────
     def registrar_uso(self, servico: str, modelo: str, entrada: int = 0, saida: int = 0,

@@ -32,6 +32,7 @@ import anthropic
 
 from .aprender import Aprendizado, aprender, texto_combinados
 from .banco import Banco
+from .erros import AVISO_CORRECAO, e_correcao
 from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
@@ -59,6 +60,8 @@ NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a 
            "atalho_executar ou servico_chamar), ou diga com honestidade o que não conseguiu fazer.")
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
+ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
+CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
 TIPOS_THINKING = ("thinking", "redacted_thinking")
 BUSCAS_POR_PERGUNTA = 2
 BUSCA_WEB = {
@@ -109,6 +112,7 @@ class _Sessao:
     habito: list[dict[str, Any]] = field(default_factory=list)  # passos que mudaram a casa neste pedido
     habito_cru: list[str] = field(default_factory=list)         # ações do Assist que o mapa não traduziu
     oferecer_cena: bool = False           # pedido composto deu certo: perguntar se grava como cena
+    conversa_id: str = ""
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
     pendente_ordem: list[str] = field(default_factory=list)
@@ -135,6 +139,8 @@ class Cerebro:
         self.sistema_fixo = montar_sistema(persona, instrucoes_extras)
         self.sessoes: dict[str, _Sessao] = {}
         self.rodadas: dict[str, str] = {}  # rodada -> conversa
+        # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
+        self.ultimos: dict[str, tuple[str, str, float]] = {}
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
@@ -157,6 +163,7 @@ class Cerebro:
         s.rodadas = 0
         s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
         s.comando, s.habito, s.habito_cru, s.oferecer_cena = comando, [], [], False
+        s.quem.pedido, s.conversa_id = comando, conversa_id
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
         s.mensagens.append({"role": "user", "content": [
@@ -256,6 +263,13 @@ class Cerebro:
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
             partes.append("Resultado do pedido anterior que rodou em segundo plano: " + self.ferramentas.acoes.relatorio(ex))
+        if e_correcao(comando):
+            anterior = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
+            if anterior and time.monotonic() - anterior[2] <= CORRECAO_JANELA_S:
+                self.banco.registrar_falha("corrigido", anterior[0], f"resposta: {anterior[1]} | correção: {comando}",
+                                           pessoa_id=s.quem.pessoa_id)
+                ap.linhas.append(AVISO_CORRECAO.format(pedido=anterior[0][:120]))
+                log.info("Pedido corrigido pela pessoa: %r -> %r", anterior[0][:120], comando[:120])
         for x in ap.linhas:
             log.info("%s", x)
         partes += ap.linhas + self.decisoes(s.quem, comando)
@@ -295,6 +309,9 @@ class Cerebro:
                 nome = s.pendente_nomes.get(tid, "?")
                 log.info("Ferramenta do HA %s -> %s%s", nome, _curto(r.get("conteudo", ""), 200),
                          " (erro)" if erro else "")
+                if erro:
+                    self.banco.registrar_falha("ferramenta_erro", s.comando, _curto(r.get("conteudo", ""), 300), nome,
+                                               s.quem.pessoa_id)
                 if not erro and not nome.startswith("Get"):
                     s.acoes_turno += 1
                     args = s.pendente_args.get(tid, {})
@@ -339,6 +356,7 @@ class Cerebro:
                     if not s.cobrado and s.rodadas < MAX_RODADAS:
                         log.warning("O Claude disse que fez sem executar nada (%r); pedindo para executar.", texto[:120])
                         s.cobrado = True
+                        self.banco.registrar_falha("disse_sem_fazer", s.comando, texto[:300], pessoa_id=s.quem.pessoa_id)
                         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": NAO_FEZ}]})
                         continue
                     log.warning("O Claude insistiu que fez sem executar nada (%r).", texto[:120])
@@ -353,6 +371,9 @@ class Cerebro:
                 if b.name in NOMES:
                     conteudo, erro = await self.ferramentas.executar(b.name, args, s.quem)
                     resultados[b.id] = _tool_result(b.id, conteudo, erro)
+                    if erro:
+                        self.banco.registrar_falha("ferramenta_erro", s.comando, conteudo[:300], b.name,
+                                                   s.quem.pessoa_id)
                     if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
                         s.acoes_turno += 1
                         if b.name in HABITO:
@@ -380,7 +401,7 @@ class Cerebro:
 
             s.mensagens.append({"role": "user", "content": [resultados[b.id] for b in usos]})
 
-        return self._final(s, "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?")
+        return self._final(s, ENROLEI)
 
     async def _chamar(self, s: _Sessao, max_tokens: int = MAX_TOKENS) -> Any:
         ferramentas = sorted(s.ferramentas_ha or [], key=lambda f: f["name"]) + DEFINICOES + ([BUSCA_WEB] if s.busca else [])
@@ -445,6 +466,10 @@ class Cerebro:
                     and "cena" not in normalizar(texto) and self.ferramentas.pode_gravar(s.quem):
                 texto = f"{texto} {PERGUNTA_CENA}"
         s.oferecer_cena = False
+        if texto in (NAO_CONSEGUI, ENROLEI):
+            self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
+        if s.comando and not e_correcao(s.comando):
+            self.ultimos[s.quem.dispositivo or s.conversa_id] = (s.comando, texto, time.monotonic())
         return Resposta(texto, texto.endswith("?"))
 
     def _registrar_habito(self, s: _Sessao) -> None:
