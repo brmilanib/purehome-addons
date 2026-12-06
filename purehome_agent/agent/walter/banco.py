@@ -46,6 +46,32 @@ CREATE TABLE IF NOT EXISTS conhecer (
     status TEXT NOT NULL,
     atualizado TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS usos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pessoa_id INTEGER,
+    quando TEXT NOT NULL,
+    dia TEXT NOT NULL,
+    minuto INTEGER NOT NULL,
+    dia_semana INTEGER NOT NULL,
+    comodo TEXT NOT NULL DEFAULT '',
+    frase TEXT NOT NULL,
+    chave TEXT NOT NULL,
+    passos TEXT
+);
+CREATE INDEX IF NOT EXISTS usos_pessoa ON usos (pessoa_id, dia);
+CREATE TABLE IF NOT EXISTS sugestoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pessoa_id INTEGER,
+    chave TEXT NOT NULL,
+    frase TEXT NOT NULL,
+    passos TEXT NOT NULL,
+    hora TEXT NOT NULL,
+    dias TEXT NOT NULL,
+    status TEXT NOT NULL,
+    criado TEXT NOT NULL,
+    atualizado TEXT NOT NULL,
+    automacao TEXT
+);
 CREATE TABLE IF NOT EXISTS consentimentos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pessoa_id INTEGER,
@@ -308,6 +334,74 @@ class Banco:
                 "SELECT 1 FROM consentimentos WHERE tipo = 'conhecer' AND aceito = 0 AND quando >= ? LIMIT 1",
                 (desde,)).fetchone()
         return linha is not None
+
+    # ───────────── hábitos (1.6.0) ─────────────
+    def registrar_habito(self, pessoa_id: int | None, quando: datetime, frase: str, chave: str,
+                         passos: str | None, comodo: str = "") -> None:
+        """Um pedido que mudou algo na casa. `quando` é a hora local (dia, minuto e dia da semana saem dela)."""
+        with self._lock:
+            self._con.execute(
+                "INSERT INTO usos (pessoa_id, quando, dia, minuto, dia_semana, comodo, frase, chave, passos) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pessoa_id, quando.isoformat(timespec="seconds"), quando.date().isoformat(),
+                 quando.hour * 60 + quando.minute, quando.weekday(), comodo, " ".join(frase.split())[:200], chave,
+                 passos))
+            self._con.commit()
+
+    def habitos(self, desde_dia: str, pessoa_id: int | None = None, todas: bool = False) -> list[tuple]:
+        """(pessoa_id, dia, minuto, dia_semana, frase, chave, passos) desde `desde_dia` (AAAA-MM-DD)."""
+        sql = "SELECT pessoa_id, dia, minuto, dia_semana, frase, chave, passos FROM usos WHERE dia >= ?"
+        args: list[object] = [desde_dia]
+        if not todas:
+            sql += " AND pessoa_id IS ?"
+            args.append(pessoa_id)
+        with self._lock:
+            return self._con.execute(sql + " ORDER BY id", args).fetchall()
+
+    def favoritos(self, pessoa_id: int | None, desde_dia: str, limite: int = 5) -> list[tuple[str, int]]:
+        """As frases mais usadas pela pessoa (a mais recente de cada ação), com quantas vezes."""
+        with self._lock:
+            linhas = self._con.execute(
+                "SELECT (SELECT frase FROM usos u2 WHERE u2.chave = u.chave AND u2.pessoa_id IS u.pessoa_id "
+                "ORDER BY id DESC LIMIT 1), COUNT(*) AS n FROM usos u WHERE pessoa_id IS ? AND dia >= ? "
+                "GROUP BY chave HAVING n >= 2 ORDER BY n DESC, MAX(id) DESC LIMIT ?",
+                (pessoa_id, desde_dia, limite)).fetchall()
+        return [(f, int(n)) for f, n in linhas]
+
+    _COLS_SUG = "id, pessoa_id, chave, frase, passos, hora, dias, status, atualizado, automacao"
+
+    def sugestao(self, sid: int) -> tuple | None:
+        with self._lock:
+            return self._con.execute(f"SELECT {self._COLS_SUG} FROM sugestoes WHERE id = ?", (sid,)).fetchone()
+
+    def sugestoes(self, status: str = "") -> list[tuple]:
+        sql = f"SELECT {self._COLS_SUG} FROM sugestoes"
+        args: list[object] = []
+        if status:
+            sql += " WHERE status = ?"
+            args.append(status)
+        with self._lock:
+            return self._con.execute(sql + " ORDER BY id", args).fetchall()
+
+    def ja_sugerido(self, pessoa_id: int | None, chave: str) -> bool:
+        with self._lock:
+            return self._con.execute("SELECT 1 FROM sugestoes WHERE pessoa_id IS ? AND chave = ?",
+                                     (pessoa_id, chave)).fetchone() is not None
+
+    def nova_sugestao(self, pessoa_id: int | None, chave: str, frase: str, passos: str, hora: str, dias: str) -> int:
+        quando = agora()
+        with self._lock:
+            cur = self._con.execute(
+                "INSERT INTO sugestoes (pessoa_id, chave, frase, passos, hora, dias, status, criado, atualizado) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'nova', ?, ?)", (pessoa_id, chave, frase, passos, hora, dias, quando, quando))
+            self._con.commit()
+        return int(cur.lastrowid)
+
+    def marcar_sugestao(self, sid: int, status: str, automacao: str | None = None, quando: str | None = None) -> None:
+        with self._lock:
+            self._con.execute("UPDATE sugestoes SET status = ?, atualizado = ?, automacao = COALESCE(?, automacao) "
+                              "WHERE id = ?", (status, quando or agora(), automacao, sid))
+            self._con.commit()
 
     # ───────────── uso ─────────────
     def registrar_uso(self, servico: str, modelo: str, entrada: int = 0, saida: int = 0,

@@ -40,6 +40,9 @@ guarde com `memoria_lembrar`. Para "esquece isso" ou "esquece que...", procure c
 disser 'cheguei', liga a sala") viram preferência permanente sem a pessoa pedir "lembra"; o código já grava e avisa \
 no contexto. O bloco "Combinados" vale sempre: siga sem a pessoa repetir. Quando ela disser só a frase de um \
 combinado, faça o que foi combinado.
+- Favoritos e sugestões: o contexto pode trazer os pedidos favoritos de quem fala (use para entender "o de \
+sempre") e uma "Sugestão [id]" de automação. Ofereça a sugestão uma vez, depois de atender o pedido, com as palavras \
+dela, e registre a resposta com `automacao_responder`. Nunca crie automação sem esse sim.
 - Memória por pessoa: o que é de uma pessoa (preferências, rotina, jeito de falar com ela) vai com escopo "pessoa"; \
 o que vale para todos vai com escopo "casa". Nunca conte a uma pessoa o que está na memória de outra.
 - Conhecer a casa: para "vamos nos conhecer de novo" ou "cadastra uma pessoa nova", use `conhecer_iniciar` e siga \

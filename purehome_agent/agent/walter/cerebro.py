@@ -34,6 +34,8 @@ from .aprender import Aprendizado, aprender, texto_combinados
 from .banco import Banco
 from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
+from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
+                      texto_oferta)
 from .mapa import LUZES_PEDIDO, normalizar
 from .persona import linha_agora, montar_sistema, texto_memoria
 
@@ -46,6 +48,9 @@ MAX_TOKENS = 4096
 MAX_TOKENS_GRANDE = 12000  # resposta cortada (pedido composto com thinking): repete uma vez com mais espaço
 # ferramentas próprias que só leem (não contam como "fez alguma coisa")
 SO_LEITURA = frozenset({"mapa_buscar", "luzes_comodo", "memoria_buscar", "compras_ler", "tempo_previsao"})
+# ferramentas próprias que mexem na casa e contam como hábito (1.6.0)
+HABITO = frozenset({"acoes_executar", "servico_chamar", "atalho_executar"})
+PERGUNTA_CENA = "Quer que eu grave isso como uma cena? Qual nome?"
 # a resposta diz que fez algo na casa
 DISSE_QUE_FEZ = re.compile(r"^\W*(pronto|feito|prontinho)\b|\b(liguei|desliguei|apaguei|acendi|coloquei|abri|fechei|"
                            r"ajustei|deixei|executei|toquei|aumentei|diminu[ií]|baixei|subi)\b", re.IGNORECASE)
@@ -99,6 +104,11 @@ class _Sessao:
     cobrado: bool = False                 # já avisamos o modelo de que ele disse que fez sem fazer
     ampliado: bool = False                # já repetimos com MAX_TOKENS_GRANDE neste pedido
     pendente_nomes: dict[str, str] = field(default_factory=dict)
+    pendente_args: dict[str, dict[str, Any]] = field(default_factory=dict)
+    comando: str = ""                     # frase deste pedido (sem a palavra de ativação)
+    habito: list[dict[str, Any]] = field(default_factory=list)  # passos que mudaram a casa neste pedido
+    habito_cru: list[str] = field(default_factory=list)         # ações do Assist que o mapa não traduziu
+    oferecer_cena: bool = False           # pedido composto deu certo: perguntar se grava como cena
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
     pendente_ordem: list[str] = field(default_factory=list)
@@ -146,6 +156,7 @@ class Cerebro:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
         s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
+        s.comando, s.habito, s.habito_cru, s.oferecer_cena = comando, [], [], False
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
         s.mensagens.append({"role": "user", "content": [
@@ -224,6 +235,11 @@ class Cerebro:
         bloco = texto_combinados(combinados, nome)
         if bloco:
             memoria += "\n\n" + bloco
+        hoje = datetime.now().astimezone().date()
+        fav = texto_favoritos(self.banco.favoritos(s.quem.pessoa_id, (hoje - timedelta(days=FAVORITOS_DIAS)).isoformat()),
+                              nome)
+        if fav:
+            memoria += "\n\n" + fav
         quem = texto_quem(s.quem, pessoa, pessoas)
         partes = [linha_agora(datetime.now())]
         if quem != s.ultimo_quem:
@@ -243,6 +259,17 @@ class Cerebro:
         for x in ap.linhas:
             log.info("%s", x)
         partes += ap.linhas + self.decisoes(s.quem, comando)
+        if s.turnos == 1 and not s.quem.modo_conhecer and self.ferramentas.mapa is not None:
+            try:
+                sug = sugestao_para_oferecer(self.banco, s.quem.pessoa_id, bool(s.quem.ha_user_id and s.quem.ha_admin),
+                                             hoje, self.ferramentas.passos_seguros)
+            except Exception:  # noqa: BLE001 - sugestão é extra
+                log.exception("Não consegui procurar sugestões de automação")
+                sug = None
+            if sug is not None:
+                linha = texto_oferta(sug, sug[7] == "aguardando_admin")
+                log.info("%s", linha)
+                partes.append(linha)
         if s.quem.modo_conhecer:
             partes.append(EM_ANDAMENTO)
         elif s.turnos == 1 and (not pessoas or (s.quem.ha_user_id and s.quem.pessoa_id is None)):
@@ -270,6 +297,12 @@ class Cerebro:
                          " (erro)" if erro else "")
                 if not erro and not nome.startswith("Get"):
                     s.acoes_turno += 1
+                    args = s.pendente_args.get(tid, {})
+                    passos = resolver_intencao(self.ferramentas.mapa, nome, args)
+                    if passos:
+                        s.habito += passos
+                    else:
+                        s.habito_cru.append(chave_crua(nome, args))
         blocos = [s.pendente_resultados.get(tid) or _tool_result(tid, "Sem resultado do Home Assistant.", True)
                   for tid in s.pendente_ordem]
         s.mensagens.append({"role": "user", "content": blocos})
@@ -322,6 +355,15 @@ class Cerebro:
                     resultados[b.id] = _tool_result(b.id, conteudo, erro)
                     if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
                         s.acoes_turno += 1
+                        if b.name in HABITO:
+                            passos = self.ferramentas.passos_da_ferramenta(b.name, args, s.quem)
+                            if passos:
+                                s.habito += passos
+                            else:
+                                s.habito_cru.append(chave_crua(b.name, args))
+                        if b.name == "acoes_executar" and conteudo.startswith(("Feito", "Começou")) and \
+                                len([p for p in s.habito if "action" in p]) >= 2:
+                            s.oferecer_cena = True
                 else:
                     log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
@@ -332,6 +374,7 @@ class Cerebro:
                 s.pendente_ordem = [b.id for b in usos]
                 s.pendente_resultados = resultados
                 s.pendente_nomes = {b.id: b.name for b in usos}
+                s.pendente_args = {b.id: (b.input if isinstance(b.input, dict) else {}) for b in usos}
                 self.rodadas[rodada] = conversa_id
                 return PedidoFerramentas(rodada, para_ha)
 
@@ -395,7 +438,26 @@ class Cerebro:
 
     def _final(self, s: _Sessao, texto: str) -> Resposta:
         texto = texto.strip()
+        if s.acoes_turno:
+            self._registrar_habito(s)
+            # pedido composto que deu certo: a pergunta de gravar a cena não depende do modelo lembrar
+            if s.oferecer_cena and texto and texto != NAO_CONSEGUI and not texto.endswith("?") \
+                    and "cena" not in normalizar(texto) and self.ferramentas.pode_gravar(s.quem):
+                texto = f"{texto} {PERGUNTA_CENA}"
+        s.oferecer_cena = False
         return Resposta(texto, texto.endswith("?"))
+
+    def _registrar_habito(self, s: _Sessao) -> None:
+        if not (s.habito or s.habito_cru) or not s.comando:
+            return
+        passos = s.habito if s.habito and not s.habito_cru else None
+        ch = chave(s.habito) if passos else "|".join([chave(s.habito)] * bool(s.habito) + s.habito_cru)
+        try:
+            self.banco.registrar_habito(s.quem.pessoa_id, datetime.now().astimezone(), s.comando, ch,
+                                        chave(passos) if passos else None, s.quem.area)
+        except Exception:  # noqa: BLE001 - hábito é extra; nunca atrapalha a resposta
+            log.exception("Não consegui registrar o hábito")
+        s.habito, s.habito_cru = [], []
 
     def _limpar(self) -> None:
         limite = time.monotonic() - SESSAO_TTL_S
