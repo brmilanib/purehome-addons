@@ -152,6 +152,33 @@ Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a 
 | A TV não liga depois da tomada | O Walter tenta por uns 2 minutos e registra no log `não ligou`. Confira se a integração Android TV conecta com a tomada ligada. |
 | Walter não acha um botão que está no painel | O mapa é refeito a cada 10 minutos. Botões com modelo (`{{ }}`) no comando ficam de fora. |
 
+### Reconhecer quem fala pela voz
+
+1. Ligue **Reconhecer quem fala pela voz** (`voz_reconhecer`) nas opções do add-on e reinicie.
+2. Em Configurações → Dispositivos e serviços → Walter PureHome → **Configurar**, escolha o reconhecimento de fala
+   (STT) que a casa já usa.
+3. Em Configurações → Assistentes de voz, troque o **Reconhecimento de fala** do assistente por **Walter Voz**.
+4. Cada pessoa diz "Walter, aprende minha voz" pelo satélite e responde às perguntas.
+
+**Como a voz é tratada (LGPD).** A voz é um dado biométrico, e por isso é um dado pessoal sensível.
+- O Walter só cadastra depois de perguntar e ouvir um sim claro. A pergunta, a resposta e a hora ficam registradas no
+  equipamento.
+- O áudio não é guardado: cada frase vira na hora uma assinatura de voz (uma lista de 256 números) e o áudio é
+  descartado. O Walter guarda só a média das assinaturas de cada pessoa.
+- A finalidade é uma só: reconhecer a pessoa nesta casa.
+- Tudo fica no equipamento do cliente (`/data/walter.db`). Nada vai para a PureHome, para a Anthropic nem para a
+  internet.
+- "Walter, esquece minha voz" apaga na hora, e a retirada do consentimento fica registrada. Desligar a opção para o
+  reconhecimento sem apagar nada.
+
+**Portão, porta, fechadura e alarme.** Com **Portão, porta, fechadura e alarme** em `identidade` (padrão), abrir,
+destrancar ou desarmar só acontece com a identidade confirmada:
+- pelo app ou painel do Home Assistant, com o usuário logado;
+- ou por uma voz reconhecida.
+
+Se a voz só parecer a de alguém, o Walter pergunta "É você, Bruno?". Sem identidade confirmada, ele pede para usar o
+app. Em `livre`, qualquer satélite pode pedir, como antes da 1.8.0.
+
 ## Privacidade
 
 O agente não envia senhas, nomes de usuários, câmeras nem histórico da casa para o portal. Com o Walter ligado, a frase
@@ -161,5 +188,5 @@ ligado, também vão um resumo dos cômodos, aparelhos, cenas, scripts e botões
 procurar na conversa; senhas, câmeras e histórico continuam de fora. Com a pesquisa na
 internet ligada, o Claude transforma a pergunta em termos de busca, que vão para o serviço de busca da Anthropic; a
 memória e os dados da casa não entram na busca, a não ser que façam parte da pergunta. A memória, os
-consentimentos e a cópia do mapa da casa ficam só em `/data`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
+consentimentos, as assinaturas de voz e a cópia do mapa da casa ficam só em `/data`, no equipamento do cliente. A chave da Anthropic fica só nas opções do add-on. O token de acesso ao portal fica só em
 `/data/agent.json` (dentro do add-on) e nunca aparece no log.

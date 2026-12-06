@@ -1,7 +1,9 @@
 """Entidade conversation.walter: repassa a frase ao add-on e executa no HA as ferramentas do Assist que ele pedir."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from typing import Any, Literal
 
 from homeassistant.components import conversation
@@ -13,9 +15,9 @@ from homeassistant.helpers import llm
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from . import WalterConfigEntry
+from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
-from .const import DOMAIN, MAX_RODADAS_HA
+from .const import DOMAIN, MAX_RODADAS_HA, VOZ_VALIDADE_S
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,7 +89,7 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         try:
             usuario, dispositivo = await self._quem(user_input)
             resp = await cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha,
-                                           usuario, dispositivo)
+                                           usuario, dispositivo, await self._voz_token(user_input.text))
             for _ in range(MAX_RODADAS_HA):
                 if resp.get("tipo") != "ferramentas":
                     break
@@ -105,6 +107,17 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             conversation.AssistantContent(agent_id=self.entity_id, content=texto or "Não peguei essa, pode repetir?")
         )
         return conversation.async_get_result_from_chat_log(user_input, chat_log)
+
+    async def _voz_token(self, texto: str) -> str | None:
+        """Token da assinatura de voz, se este texto acabou de sair da entidade "Walter (voz)" (uso único)."""
+        dados = self.entry.runtime_data
+        voz, dados.voz = dados.voz, None
+        if voz is None or time.monotonic() - voz.quando > VOZ_VALIDADE_S or voz.texto != normalizar(texto):
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.shield(voz.tarefa), 3)
+        except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - sem token, segue sem reconhecer a voz
+            return None
 
     async def _quem(self, user_input: conversation.ConversationInput) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         """Usuário logado (app/painel) e dispositivo de onde veio a frase (satélite), com a área."""

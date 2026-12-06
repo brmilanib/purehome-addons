@@ -140,3 +140,91 @@ async def test_manda_usuario_e_dispositivo(hass: HomeAssistant, aioclient_mock, 
     await conversation.async_converse(hass, "oi", None, Context(), language="pt-BR", agent_id="conversation.walter")
     pedido = aioclient_mock.mock_calls[1][2]
     assert (pedido["usuario"], pedido["dispositivo"]) == (None, None)
+
+
+# ───────────── 1.8.0: entidade "Walter (voz)" ─────────────
+
+async def _stt_base(hass: HomeAssistant) -> object:
+    from homeassistant.components import stt
+
+    class STTFalso(stt.SpeechToTextEntity):
+        _attr_name = "STT de teste"
+        _attr_unique_id = "stt_teste"
+        recebido = b""
+
+        supported_languages = ["pt-BR"]
+        supported_formats = [stt.AudioFormats.WAV]
+        supported_codecs = [stt.AudioCodecs.PCM]
+        supported_bit_rates = [stt.AudioBitRates.BITRATE_16]
+        supported_sample_rates = [stt.AudioSampleRates.SAMPLERATE_16000]
+        supported_channels = [stt.AudioChannels.CHANNEL_MONO]
+
+        async def async_process_audio_stream(self, metadata, stream):
+            async for pedaco in stream:
+                self.recebido += pedaco
+            return stt.SpeechResult("Abre o portão", stt.SpeechResultState.SUCCESS)
+
+    base = STTFalso()
+    await hass.data[stt.DATA_COMPONENT].async_add_entities([base])
+    return base
+
+
+async def test_opcoes_escolhem_o_stt_de_verdade(hass: HomeAssistant) -> None:
+    entry = await _preparar(hass)
+    base = await _stt_base(hass)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["type"] is FlowResultType.FORM
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"stt_base": base.entity_id})
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == {"stt_base": base.entity_id}
+
+
+async def test_stt_do_walter_repassa_o_audio_e_a_conversa_leva_o_token(hass: HomeAssistant, aioclient_mock) -> None:
+    import base64
+
+    from homeassistant.components import stt
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _preparar(hass)
+    base = await _stt_base(hass)
+    hass.config_entries.async_update_entry(entry, options={"stt_base": base.entity_id})
+    await hass.async_block_till_done()  # recarrega com a opção nova
+    entry = hass.config_entries.async_get_entry(entry.entry_id)
+    voz_id = er.async_get(hass).async_get_entity_id("stt", "walter", f"{entry.entry_id}_voz")
+    walter = stt.async_get_speech_to_text_entity(hass, voz_id)
+    assert walter is not None and walter.available
+    assert walter.supported_languages == ["pt-BR"]
+
+    aioclient_mock.post(f"{URL}/v1/voz/audio", json={"token": "tok-voz"})
+    aioclient_mock.post(f"{URL}/v1/conversa", json={"tipo": "resposta", "texto": "Oi!", "continuar": False})
+    audio = bytes(range(256)) * 50
+
+    async def pedacos():
+        for i in range(0, len(audio), 1000):
+            yield audio[i: i + 1000]
+
+    meta = stt.SpeechMetadata(language="pt-BR", format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+                              bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                              channel=stt.AudioChannels.CHANNEL_MONO)
+    r = await walter.internal_async_process_audio_stream(meta, pedacos())
+    assert r.text == "Abre o portão"                # o texto é o do STT de verdade
+    assert base.recebido == audio                    # que recebeu o áudio inteiro
+    await conversation.async_converse(hass, "Abre o portão.", None, Context(), language="pt-BR",
+                                      agent_id="conversation.walter")
+    chamadas = {str(c[1]).rsplit("/", 1)[-1]: c[2] for c in aioclient_mock.mock_calls}
+    assert base64.b64decode(chamadas["audio"]["audio"]) == audio
+    assert chamadas["audio"]["taxa"] == 16000
+    assert chamadas["conversa"]["voz_token"] == "tok-voz"
+
+    # outro texto (não veio deste áudio) e token já usado: vai sem token
+    await conversation.async_converse(hass, "Abre o portão.", None, Context(), language="pt-BR",
+                                      agent_id="conversation.walter")
+    assert aioclient_mock.mock_calls[-1][2]["voz_token"] is None
+
+
+async def test_stt_do_walter_sem_base_configurada(hass: HomeAssistant) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _preparar(hass)
+    voz_id = er.async_get(hass).async_get_entity_id("stt", "walter", f"{entry.entry_id}_voz")
+    assert hass.states.get(voz_id).state == "unavailable"

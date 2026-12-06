@@ -17,5 +17,23 @@
     "abort": {
       "already_configured": "Walter is already configured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Voice recognition",
+        "description": "To let Walter recognize who is speaking, pick the speech-to-text (STT) engine this home already uses. Then, in the voice assistant, switch STT to \"Walter Voice\". Text still comes from the chosen STT; the add-on only receives a copy of the audio to compute the voice signature and keeps no recordings. Also enable \"voz_reconhecer\" in the add-on options.",
+        "data": {
+          "stt_base": "Actual speech-to-text (STT) engine"
+        }
+      }
+    }
+  },
+  "entity": {
+    "stt": {
+      "voz": {
+        "name": "Voice"
+      }
+    }
   }
 }

@@ -44,3 +44,9 @@ configuration:
   cenas_pela_voz:
     name: Gravar cenas e automações pelos satélites de voz
     description: Pelo app ou painel, só administradores do HA gravam cenas novas e aceitam as automações que o Walter sugere. Ligue para permitir também pelos satélites de voz (lá o Walter não sabe quem está falando).
+  voz_reconhecer:
+    name: Reconhecer quem fala pela voz
+    description: O Walter aprende a voz de quem pedir ("Walter, aprende minha voz"), sempre com um sim explícito, e passa a reconhecer a pessoa pelos satélites. Só guarda uma assinatura da voz, nunca gravações, e tudo fica neste equipamento. "Walter, esquece minha voz" apaga na hora. Também é preciso escolher o STT nas opções da integração Walter e usar "Walter Voz" no assistente de voz.
+  acoes_sensiveis:
+    name: Portão, porta, fechadura e alarme
+    description: "identidade" (recomendado) só abre, destranca ou desarma com a identidade confirmada, pelo app do Home Assistant ou por uma voz reconhecida. "livre" aceita de qualquer satélite, como antes da 1.8.0.

@@ -91,10 +91,18 @@ CREATE TABLE IF NOT EXISTS consentimentos (
     quando TEXT NOT NULL,
     revogado TEXT
 );
+CREATE TABLE IF NOT EXISTS vozes (
+    pessoa_id INTEGER PRIMARY KEY,
+    vetor BLOB NOT NULL,
+    amostras INTEGER NOT NULL,
+    modelo TEXT NOT NULL,
+    criado TEXT NOT NULL
+);
 """
 # colunas novas em tabelas da 1.1.x (o ALTER só roda se a coluna ainda não existir)
 MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"),
-             ("uso", "buscas", "INTEGER NOT NULL DEFAULT 0"))  # 1.3.0: buscas na web (cobradas à parte)
+             ("uso", "buscas", "INTEGER NOT NULL DEFAULT 0"),  # 1.3.0: buscas na web (cobradas à parte)
+             ("consentimentos", "resposta", "TEXT NOT NULL DEFAULT ''"))  # 1.8.0: o que a pessoa respondeu
 
 CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo", "gatilho")  # gatilho: 1.5.0
 
@@ -315,14 +323,51 @@ class Banco:
             linha = self._con.execute("SELECT status FROM conhecer WHERE pessoa_id = ?", (pessoa_id,)).fetchone()
         return linha[0] if linha else None
 
-    def registrar_consentimento(self, pessoa_id: int | None, tipo: str, pergunta: str, aceito: bool) -> Consentimento:
+    def registrar_consentimento(self, pessoa_id: int | None, tipo: str, pergunta: str, aceito: bool,
+                                resposta: str = "") -> Consentimento:
         quando = agora()
         with self._lock:
             cur = self._con.execute(
-                "INSERT INTO consentimentos (pessoa_id, tipo, pergunta, aceito, quando) VALUES (?, ?, ?, ?, ?)",
-                (pessoa_id, tipo, pergunta, int(aceito), quando))
+                "INSERT INTO consentimentos (pessoa_id, tipo, pergunta, aceito, quando, resposta) VALUES (?, ?, ?, ?, ?, ?)",
+                (pessoa_id, tipo, pergunta, int(aceito), quando, resposta[:200]))
             self._con.commit()
         return Consentimento(int(cur.lastrowid), pessoa_id, tipo, pergunta, aceito, quando, None)
+
+    def revogar_consentimentos(self, pessoa_id: int, tipo: str) -> int:
+        """Marca como revogados os consentimentos aceitos (o registro fica, para mostrar quando foi dado e retirado)."""
+        with self._lock:
+            cur = self._con.execute("UPDATE consentimentos SET revogado = ? WHERE pessoa_id = ? AND tipo = ? "
+                                    "AND aceito = 1 AND revogado IS NULL", (agora(), pessoa_id, tipo))
+            self._con.commit()
+        return cur.rowcount
+
+    # ───────────── assinaturas de voz (1.8.0): só o vetor, nunca o áudio ─────────────
+    def salvar_voz(self, pessoa_id: int, vetor: bytes, amostras: int, modelo: str) -> None:
+        with self._lock:
+            self._con.execute("INSERT INTO vozes (pessoa_id, vetor, amostras, modelo, criado) VALUES (?, ?, ?, ?, ?) "
+                              "ON CONFLICT(pessoa_id) DO UPDATE SET vetor = excluded.vetor, amostras = excluded.amostras, "
+                              "modelo = excluded.modelo, criado = excluded.criado",
+                              (pessoa_id, vetor, amostras, modelo, agora()))
+            self._con.commit()
+
+    def vozes(self, modelo: str = "") -> list[tuple[int, bytes]]:
+        """(pessoa_id, vetor) das pessoas ativas; só as do mesmo modelo, se ele for dado."""
+        sql = "SELECT v.pessoa_id, v.vetor FROM vozes v JOIN pessoas p ON p.id = v.pessoa_id WHERE p.ativo = 1"
+        args: tuple[object, ...] = ()
+        if modelo:
+            sql, args = sql + " AND v.modelo = ?", (modelo,)
+        with self._lock:
+            return [(int(i), bytes(v)) for i, v in self._con.execute(sql, args).fetchall()]
+
+    def tem_voz(self, pessoa_id: int) -> bool:
+        with self._lock:
+            return self._con.execute("SELECT 1 FROM vozes WHERE pessoa_id = ?", (pessoa_id,)).fetchone() is not None
+
+    def apagar_voz(self, pessoa_id: int) -> bool:
+        with self._lock:
+            cur = self._con.execute("DELETE FROM vozes WHERE pessoa_id = ?", (pessoa_id,))
+            self._con.commit()
+        return cur.rowcount > 0
 
     def consentimentos(self, pessoa_id: int | None = None, tipo: str = "") -> list[Consentimento]:
         sql = "SELECT id, pessoa_id, tipo, pergunta, aceito, quando, revogado FROM consentimentos WHERE 1 = 1"

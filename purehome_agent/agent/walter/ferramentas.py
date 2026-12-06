@@ -14,6 +14,7 @@ from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
 from .mapa import MapaCasa
 from .persona import PERSONAS
+from .voz import Voz
 
 log = logging.getLogger("purehome.walter")
 
@@ -183,6 +184,14 @@ DEFINICOES: list[dict[str, Any]] = [
         "strict": True,
     },
     {
+        "name": "voz_cadastrar",
+        "description": "Começa o cadastro da voz de quem está falando, para o Walter reconhecer a pessoa (pede o "
+                       "consentimento e depois algumas frases; o código conduz). Só se a pessoa pedir ou topar quando "
+                       "você oferecer. Repita para a pessoa, palavra por palavra, o texto que voltar.",
+        "input_schema": _obj({}, []),
+        "strict": True,
+    },
+    {
         "name": "cena_gravar",
         "description": "Grava a última sequência de acoes_executar desta conversa como uma cena (script do Home "
                        "Assistant 'Walter · <nome>', com rótulo Walter e exposto ao Assist), para repetir depois "
@@ -224,6 +233,7 @@ class Ferramentas:
         self.mapa = mapa  # None = mapa da casa desligado nesta casa
         self.acoes = Acoes(mapa) if mapa is not None else None
         self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
+        self.voz: Voz | None = None  # reconhecimento de voz (1.8.0); None = desligado
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -238,6 +248,12 @@ class Ferramentas:
             log.exception("Erro inesperado na ferramenta %s", nome)
             return f"Erro interno: {type(e).__name__}", True
 
+    def _identidade(self, quem: Quem, motivo: str) -> str | None:
+        """Portão, porta, fechadura e alarme: só com a identidade confirmada, se a casa exigir (1.8.0)."""
+        if self.voz is None:
+            return None
+        return self.voz.bloqueio(quem.voz, bool(quem.ha_user_id), motivo)
+
     def _pessoa_do_escopo(self, escopo: str, quem: Quem) -> int | None:
         if escopo != "pessoa":
             return None
@@ -246,6 +262,10 @@ class Ferramentas:
         return quem.pessoa_id
 
     async def _executar(self, nome: str, a: dict[str, Any], quem: Quem) -> str:
+        if nome == "voz_cadastrar":
+            if self.voz is None:
+                return "O reconhecimento de voz está desligado nesta casa. Dá para ligar nas opções do add-on PureHome."
+            return self.voz.iniciar(quem.voz, quem.pessoa_id)
         if nome == "memoria_lembrar":
             pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
             m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)
@@ -319,7 +339,7 @@ class Ferramentas:
             log.info("Walter: %s abre vídeo/app; indo pelo executor (pacote, diálogos e conferência).", nome)
             return await self._acoes_executar({"passos": [bruto], "confirmado": a.get("confirmado", False)}, quem)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
-            return await self._mapa(nome, a)
+            return await self._mapa(nome, a, quem)
         if nome == "acoes_executar":
             return await self._acoes_executar(a, quem)
         if nome == "cena_gravar":
@@ -328,7 +348,7 @@ class Ferramentas:
             return await self._automacao_responder(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
 
-    async def _mapa(self, nome: str, a: dict[str, Any]) -> str:
+    async def _mapa(self, nome: str, a: dict[str, Any], quem: Quem | None = None) -> str:
         if self.mapa is None:
             return "O mapa da casa está desligado nesta casa (opção do add-on). Use só as ferramentas do Assist."
         await self.mapa.atualizar()
@@ -361,6 +381,10 @@ class Ferramentas:
         if veredito == "confirmar" and not a.get("confirmado"):
             return (f"Precisa de confirmação ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
                     "com confirmado=true.")
+        if veredito == "confirmar":
+            barrado = self._identidade(quem or Quem(), motivo)
+            if barrado:
+                return barrado
         await self.mapa.ha.servico(dominio, servico, dados)
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
@@ -400,6 +424,10 @@ class Ferramentas:
         if confirmar and not a.get("confirmado"):
             return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
                     "sim, chame de novo com confirmado=true.")
+        if confirmar:
+            barrado = self._identidade(quem, confirmar[0])
+            if barrado:
+                return barrado
         ex = Execucao(passos)
         frase, pid = quem.pedido, quem.pessoa_id
 
