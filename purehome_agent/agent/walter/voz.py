@@ -42,6 +42,9 @@ MODELO_PADRAO = Path(os.environ.get("WALTER_MODELO_VOZ", "/opt/purehome/modelos/
 PERGUNTA_CONSENTIMENTO = ("Posso guardar como a sua voz soa, só para te reconhecer aqui em casa? Eu não guardo "
                           "gravações, só uma assinatura da voz, e você pode pedir para eu esquecer quando quiser.")
 
+SO_PELO_APP = ("Não reconheci a sua voz, então não apaguei nada. Para apagar a voz de alguém, peça pelo app do Home "
+               "Assistant, com o usuário logado, ou fale comigo com a voz que está guardada.")
+
 PEDIR_CADASTRO = re.compile(r"\b(aprend\w*|cadastr\w*|grav\w*|guard\w*|reconhec\w*|decor\w*)\b.{0,25}\b(minha|a minha)\s+voz\b")
 ESQUECER = re.compile(r"\b(esquec\w*|esquece|apag\w*|delet\w*|remov\w*|tir\w*)\b.{0,25}\b(minha|a minha)\s+voz\b")
 _SIM = re.compile(r"^(?:e\s+)?(sim|pode|claro|autorizo|aceito|concordo|ok|okay|isso|sou eu|e eu|sou|com certeza|pode sim|"
@@ -290,15 +293,17 @@ class Voz:
         """Frase decidida no código para este pedido (cadastro/esquecer), ou None para seguir com o Claude."""
         agora = time.monotonic() if agora is None else agora
         if pede_esquecer(comando):
-            return self._esquecer(est, pessoa_id, agora)
+            return self._esquecer(est, pessoa_id, ha_user, agora)
         if est.etapa == "esquecer_nome":
             self._mudar(est, None, agora)
+            if not ha_user:  # apagar a voz de outra pessoa pelo nome: só pelo app, com usuário logado
+                return SO_PELO_APP
             p = self.banco.pessoa_por_nome(_limpo(comando).removeprefix("e ").removeprefix("sou ").strip())
             if p is None:
                 return "Não achei ninguém com esse nome. Não apaguei nada."
             return self._apagar(p)
         if pede_cadastro(comando):
-            return self.iniciar(est, pessoa_id, agora)
+            return self.iniciar(est, pessoa_id, agora, ha_user)
         if est.etapa is None:
             return None
         if _CANCELA.match(_limpo(comando)):
@@ -311,7 +316,11 @@ class Voz:
             nome = " ".join(w.capitalize() for w in nome.split()[:3])
             if not nome:
                 return "Qual é o seu nome?"
-            p = self.banco.pessoa_por_nome(nome) or self.banco.salvar_pessoa(nome)
+            p = self.banco.pessoa_por_nome(nome)
+            if p is not None and not self._pode_gravar(est, p.id, ha_user):
+                self._mudar(est, None, agora)
+                return self._ja_tem_voz(p)
+            p = p or self.banco.salvar_pessoa(nome)
             est.pessoa_id = p.id
             self._mudar(est, "consentimento", agora)
             return f"Prazer, {p.chamar}. {PERGUNTA_CONSENTIMENTO}"
@@ -342,7 +351,7 @@ class Voz:
                     f"\"{self.nome}, esquece minha voz\".")
         return None
 
-    def iniciar(self, est: EstadoVoz, pessoa_id: int | None, agora: float | None = None) -> str:
+    def iniciar(self, est: EstadoVoz, pessoa_id: int | None, agora: float | None = None, ha_user: bool = False) -> str:
         agora = time.monotonic() if agora is None else agora
         if not self.ligado:
             return "O reconhecimento de voz está desligado nesta casa. Dá para ligar nas opções do add-on PureHome."
@@ -352,18 +361,36 @@ class Voz:
         if pessoa_id is None:
             self._mudar(est, "nome", agora)
             return "Claro. Antes, me diz: qual é o seu nome?"
+        if not self._pode_gravar(est, pessoa_id, ha_user):
+            p = self.banco.pessoa(pessoa_id)
+            self._mudar(est, None, agora)
+            return self._ja_tem_voz(p) if p else "Não consegui confirmar quem você é. Não guardei nada."
         est.pessoa_id = pessoa_id
         self._mudar(est, "consentimento", agora)
         return PERGUNTA_CONSENTIMENTO
 
-    def _esquecer(self, est: EstadoVoz, pessoa_id: int | None, agora: float) -> str:
+    def _pode_gravar(self, est: EstadoVoz, pessoa_id: int, ha_user: bool) -> bool:
+        """Trocar uma voz já guardada só com a própria voz reconhecida ou pelo app (senão, alguém tomaria o lugar)."""
+        if ha_user or not self.banco.tem_voz(pessoa_id):
+            return True
+        return est.ident is not None and est.ident.pessoa_id == pessoa_id
+
+    def _ja_tem_voz(self, p: Pessoa) -> str:
+        return (f"Eu já tenho a voz de {p.chamar} guardada e não reconheci a sua como sendo dela. Não mudei nada. Se a "
+                f"voz mudou, {p.chamar} pode pedir \"{self.nome}, esquece minha voz\" pelo app do Home Assistant e "
+                "cadastrar de novo.")
+
+    def _esquecer(self, est: EstadoVoz, pessoa_id: int | None, ha_user: bool, agora: float) -> str:
         self._mudar(est, None, agora)
-        pid = est.ident.pessoa_id if est.ident and est.ident.pessoa_id else pessoa_id
-        p = self.banco.pessoa(pid)
-        if p is None:
-            self._mudar(est, "esquecer_nome", agora)
-            return "De quem é a voz que eu devo esquecer? Diga o nome."
-        return self._apagar(p)
+        # quem está falando: a voz reconhecida ou o usuário logado; um "eu sou o Bruno" dito ao satélite não vale
+        pid = est.ident.pessoa_id if est.ident and est.ident.pessoa_id else (pessoa_id if ha_user else None)
+        p = self.banco.pessoa(pid) if pid else None
+        if p is not None:
+            return self._apagar(p)
+        if not ha_user:
+            return SO_PELO_APP
+        self._mudar(est, "esquecer_nome", agora)
+        return "De quem é a voz que eu devo esquecer? Diga o nome."
 
     def _apagar(self, p: Pessoa) -> str:
         apagou = self.banco.apagar_voz(p.id)

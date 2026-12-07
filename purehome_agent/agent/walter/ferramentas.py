@@ -265,7 +265,7 @@ class Ferramentas:
         if nome == "voz_cadastrar":
             if self.voz is None:
                 return "O reconhecimento de voz está desligado nesta casa. Dá para ligar nas opções do add-on PureHome."
-            return self.voz.iniciar(quem.voz, quem.pessoa_id)
+            return self.voz.iniciar(quem.voz, quem.pessoa_id, ha_user=bool(quem.ha_user_id))
         if nome == "memoria_lembrar":
             pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
             m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)

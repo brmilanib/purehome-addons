@@ -116,7 +116,7 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             return None
         try:
             return await asyncio.wait_for(asyncio.shield(voz.tarefa), 3)
-        except (asyncio.TimeoutError, Exception):  # noqa: BLE001 - sem token, segue sem reconhecer a voz
+        except Exception:  # noqa: BLE001 - sem token, segue sem reconhecer a voz
             return None
 
     async def _quem(self, user_input: conversation.ConversationInput) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:

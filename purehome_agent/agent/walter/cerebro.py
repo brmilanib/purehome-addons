@@ -520,6 +520,9 @@ class Cerebro:
                 self.rodadas.pop(s.pendente_id, None)
 
 
+CORTINAS = frozenset({"curtain", "blind", "shade", "shutter", "awning", "window"})
+
+
 def _lista(valor: Any) -> list[str]:
     if isinstance(valor, str):
         return [valor]
@@ -530,13 +533,17 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     """Pelo nome da ferramenta e pelos alvos (domínio, classe do aparelho, nome): portão, porta, fechadura, alarme."""
     if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
         return True
-    if set(_lista(args.get("domain"))) & SENSIVEIS_DOMINIOS:
+    dominios, classes = set(_lista(args.get("domain"))), set(_lista(args.get("device_class")))
+    if dominios & SENSIVEIS_DOMINIOS or classes & SENSIVEIS_CLASSES:
         return True
-    if set(_lista(args.get("device_class"))) & SENSIVEIS_CLASSES:
-        return True
-    alvos = " ".join(_lista(args.get("name")) + _lista(args.get("entity_id")))
+    # o nome da ferramenta entra: um script exposto (script__abrir_portao) chega sem argumentos
+    alvos = " ".join([nome] + _lista(args.get("name")) + _lista(args.get("entity_id")))
     t = normalizar(alvos)
-    return bool(t and (SENSIVEIS_NOMES.search(t) or re.search(r"\bportas?\b", t)))
+    if SENSIVEIS_NOMES.search(t) or re.search(r"\bportas?\b", t):
+        return True
+    # cover sem nome nem classe de cortina (ex.: área inteira) pode incluir o portão
+    sem_alvo = not args.get("name") and not args.get("entity_id")
+    return "cover" in dominios and sem_alvo and not classes & CORTINAS
 
 
 def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:

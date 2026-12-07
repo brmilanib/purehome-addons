@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.1
+
+Correções de segurança do reconhecimento de voz e do bloqueio de portão, porta, fechadura e alarme.
+
+- **Scripts expostos também são barrados.** Um script como "abrir portão", que chega ao Walter sem argumentos, passava
+  pelo bloqueio. Agora o nome da própria ferramenta também é conferido.
+- **Portão pela área inteira.** Um pedido de "abrir" cover de um cômodo, sem nome e sem dizer que é cortina, agora conta
+  como sensível, porque pode incluir o portão.
+- **Ninguém toma o lugar de quem já tem voz.** Se alguém disser o nome de uma pessoa que já tem a voz guardada (ou
+  disser "eu sou o Bruno" antes), o Walter não grava a voz nova por cima. Só a própria pessoa, reconhecida pela voz,
+  refaz o cadastro.
+- **Apagar a voz de outra pessoa só pelo app.** "Esquece minha voz" vindo de uma voz que o Walter não reconhece não
+  apaga mais nada pelo nome. Pelo app do Home Assistant, com o usuário logado, continua dando.
+- **Modelo de voz num endereço fixo.** O arquivo do modelo foi republicado no GitHub e o build passou a falhar na
+  conferência do SHA-256. Agora ele vem de um commit fixo do Hugging Face, com o mesmo arquivo (e o mesmo hash) de antes;
+  as vozes já cadastradas continuam valendo.
+
 ## 1.8.0
 
 - **Reconhecer quem fala pela voz** (opção `voz_reconhecer`, desligada por padrão).
