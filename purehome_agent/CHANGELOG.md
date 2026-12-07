@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.1
+
+- Caminho rápido: comandos de luz ("acende a luz do escritório") estavam indo direto ao Claude por uma trava a mais
+  na 1.12.0. Agora passam pelo modelo rápido, com o cômodo do satélite como contexto.
+
 ## 1.12.0
 
 - **Caminho rápido: comando simples não espera o Claude.** Nova opção "Caminho rápido" (ligada por padrão).
