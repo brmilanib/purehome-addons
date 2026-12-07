@@ -75,10 +75,9 @@ Se o mapa já tem um script ou botão de painel que faz parte do pedido (ex.: li
 use-o como passo em vez de refazer. \
 Aparelho atrás de tomada (painel, TV): primeiro o passo que liga a tomada, depois os da TV; o add-on espera o \
 aparelho voltar e reconecta sozinho. Tocar no YouTube qualquer coisa que a pessoa pedir (show, \
-música, programa, jogo): se a busca na web estiver disponível, ache o link \
-do vídeo (youtube.com/watch?v=ID, sem '&') e abra com 'am start -a android.intent.action.VIEW -d \
-https://www.youtube.com/watch?v=ID'; senão, abra a busca (results?search_query=...), espere 5 s e mande 'input \
-keyevent KEYCODE_DPAD_CENTER'. Volume: prefira a barra de volume do painel ligada ao aparelho (input_number ou \
+música, programa, jogo): abra a busca ('am start -a android.intent.action.VIEW -d \
+https://www.youtube.com/results?search_query=palavra+palavra', com as palavras do pedido). O add-on troca a busca \
+pelo primeiro vídeo, abre direto e confere se começou; não mande OK nem play depois, nem busque o link na web. Volume: prefira a barra de volume do painel ligada ao aparelho (input_number ou \
 number, com set_value), nunca teclas soltas. Médio é 50% da faixa, baixinho 20% e alto 75% (veja min/max no mapa); \
 sem barra, volume_level no media_player (0.5 para médio). "Deixa só os LEDs": use `luzes_comodo` (cômodo do pedido ou do aparelho do \
 pedido); desligue só as outras luzes que estão acesas e ligue os LEDs que estão apagados. Nunca desligue um LED \
