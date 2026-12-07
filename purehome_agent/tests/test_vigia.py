@@ -112,6 +112,18 @@ class TestVigiar(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len([c for c in ha.chamadas if c[0] == "ai_task"]), 1)
         self.assertFalse([c for c in ha.chamadas if c[0] in ("assist_satellite", "notify")])
 
+    async def test_sem_opcao_usa_a_primeira_ia_do_ha(self) -> None:
+        class ComIA(HAFalso):
+            async def estados(self) -> list[dict[str, Any]]:
+                return [*await super().estados(), {"entity_id": "ai_task.claude_ai_task"}]
+
+        ha = ComIA([jpeg()] + [jpeg(pessoa=True)] * 40, "NAO")
+        with self.assertLogs("purehome.walter", "INFO") as logs:
+            await rodar(ha, 40)
+        ia = [c for c in ha.chamadas if c[0] == "ai_task"]
+        self.assertEqual(ia[0][2]["entity_id"], "ai_task.claude_ai_task")
+        self.assertTrue(any("a IA disse: NAO" in m for m in logs.output))
+
     async def test_cena_parada_nunca_chama_a_ia(self) -> None:
         ha = HAFalso([jpeg()] * 40, "SIM")
         await rodar(ha, 40)

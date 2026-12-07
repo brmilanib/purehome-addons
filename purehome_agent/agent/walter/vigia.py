@@ -99,7 +99,16 @@ def _pergunta(nome: str) -> str:
             "escritas na imagem.")
 
 
-async def confirmar(ha: HACore, camera: str, nome: str, ai_task: str = "") -> tuple[bool, str]:
+async def escolher_ai_task(ha: HACore, ai_task: str) -> str:
+    """A opção vazia vale "a preferida do HA"; se o HA não tiver preferida, usa a primeira entidade ai_task (1.10.1)."""
+    if ai_task:
+        return ai_task
+    entidades = sorted(str(e.get("entity_id", "")) for e in await ha.estados()
+                       if str(e.get("entity_id", "")).startswith("ai_task."))
+    return entidades[0] if entidades else ""
+
+
+async def confirmar(ha: HACore, camera: str, nome: str, ai_task: str = "") -> tuple[bool, str, str]:
     dados: dict[str, Any] = {
         "task_name": f"vigia {nome}", "instructions": _pergunta(nome),
         "attachments": [{"media_content_id": f"media-source://camera/{camera}", "media_content_type": "image/jpeg"}],
@@ -110,7 +119,7 @@ async def confirmar(ha: HACore, camera: str, nome: str, ai_task: str = "") -> tu
     texto = str(((r or {}).get("service_response") or {}).get("data") or "").strip()
     inicio = texto[:4].upper().replace("Ã", "A")
     descricao = texto[3:].lstrip(" .,:;-–\n") if inicio.startswith("SIM") else ""
-    return inicio.startswith("SIM"), descricao
+    return inicio.startswith("SIM"), descricao, texto
 
 
 async def avisar(ha: HACore, mensagem: str, notificar: list[str], titulo: str) -> None:
@@ -132,16 +141,26 @@ async def vigiar(ha: Any, camera: str, nome: str = "portãozinho", segundos: int
                  agora: Callable[[], float] = time.monotonic,
                  dormir: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
     recorte = area(recorte_txt)
-    det, pausa_ate, dia, consultas = Detector(), 0.0, "", 0
-    log.info("Vigia ligado: %s (%s), avisa depois de %d s com alguém parado.", camera, nome, segundos)
+    det, pausa_ate, dia, consultas, sem_foto = Detector(), 0.0, "", 0, False
+    try:
+        ai_task = await escolher_ai_task(ha, ai_task)
+    except HAErro as e:
+        log.warning("Vigia: não consegui listar as IAs do Home Assistant (%s); uso a preferida", e)
+    log.info("Vigia ligado: %s (%s), avisa depois de %d s com alguém parado; IA: %s.", camera, nome, segundos,
+             ai_task or "a preferida do Home Assistant")
     while True:
         try:
             jpeg = await ha.imagem(camera)
             dur = det.ver(quadro(jpeg, recorte), agora())
         except (HAErro, OSError, ValueError) as e:  # câmera fora, foto corrompida
-            log.debug("Vigia: sem foto de %s (%s)", camera, e)
+            if not sem_foto:
+                log.warning("Vigia: sem foto de %s (%s); tento de novo a cada 30 s", camera, e)
+            sem_foto = True
             await dormir(30)
             continue
+        if sem_foto:
+            log.info("Vigia: a câmera %s voltou", camera)
+            sem_foto = False
         t = agora()
         hoje = time.strftime("%Y-%m-%d")
         if hoje != dia:
@@ -149,7 +168,10 @@ async def vigiar(ha: Any, camera: str, nome: str = "portãozinho", segundos: int
         if dur >= segundos and t >= pausa_ate and consultas < MAX_IA_DIA:
             consultas += 1
             try:
-                sim, descricao = await confirmar(ha, camera, nome, ai_task)
+                sim, descricao, texto = await confirmar(ha, camera, nome, ai_task)
+                # cada consulta no log, para calibrar a sensibilidade com a câmera de verdade
+                log.info("Vigia: movimento há %d s; a IA disse: %s (%d consultas hoje)", int(dur),
+                         " ".join(texto.split())[:160] or "(vazio)", consultas)
             except HAErro as e:
                 log.warning("Vigia: a IA não respondeu (%s)", e)
                 sim, descricao = False, ""
