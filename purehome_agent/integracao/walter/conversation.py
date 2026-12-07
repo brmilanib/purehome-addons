@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import random
+import re
 import time
 from collections.abc import AsyncGenerator, Awaitable
 from typing import Any, Literal, TypeVar
@@ -19,7 +20,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
-from .const import DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA, VOZ_VALIDADE_S
+from .const import (DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA, PALAVRAS_CAMERA,
+                    VOZ_VALIDADE_S)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,14 +62,25 @@ class _Espera:
     final entra na mesma fala depois. Sem TTS em fluxo, a frase só fica no histórico e nada muda para quem ouve.
     """
 
-    def __init__(self, entidade: "WalterConversationEntity", chat_log: conversation.ChatLog) -> None:
+    ultima = ""  # a mesma frase não sai duas vezes seguidas
+
+    def __init__(self, entidade: "WalterConversationEntity", chat_log: conversation.ChatLog, pedido: str = "") -> None:
         self.entidade, self.chat_log = entidade, chat_log
-        self.prazo = time.monotonic() + ESPERA_FALA_S
+        self.camera = bool(re.search(PALAVRAS_CAMERA, pedido.lower()))
+        self.prazo = time.monotonic() + (0 if self.camera else ESPERA_FALA_S)
         self.falou = False
 
-    async def falar(self, texto: str) -> None:
+    @classmethod
+    def sortear(cls, camera: bool) -> str:
+        frase = random.choice([f for f in (FRASES_CAMERA if camera else FRASES_ESPERA) if f != cls.ultima])
+        cls.ultima = frase
+        return frase
+
+    async def falar(self, texto: str, espera: bool = False) -> None:
         async def fluxo() -> AsyncGenerator[dict[str, Any]]:
             yield {"role": "assistant", "content": texto}
+            if espera:  # texto seguido de chamada de ferramenta: o HA liga a fala em fluxo na hora, mesmo frase curta
+                yield {"tool_calls": [llm.ToolInput(tool_name="aguardar", tool_args={}, external=True)]}
 
         async for _ in self.chat_log.async_add_delta_content_stream(self.entidade.entity_id, fluxo()):
             pass
@@ -75,11 +88,13 @@ class _Espera:
     async def __call__(self, aguardavel: Awaitable[T], camera: bool = False) -> T:
         tarefa = asyncio.ensure_future(aguardavel)
         if not self.falou:
+            if camera:  # o cérebro pediu a câmera: fala já
+                self.prazo, self.camera = 0.0, True
             feito, _ = await asyncio.wait({tarefa}, timeout=max(self.prazo - time.monotonic(), 0))
             if not feito:
                 self.falou = True
                 try:
-                    await self.falar(random.choice(FRASES_CAMERA if camera else FRASES_ESPERA))
+                    await self.falar(self.sortear(self.camera), espera=True)
                 except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
                     _LOGGER.exception("Não consegui falar a frase de espera")
         return await tarefa
@@ -130,7 +145,7 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         prompt_ha = "\n".join(p for p in ((api.api_prompt if api else ""), user_input.extra_system_prompt or "") if p)
         cliente = self.entry.runtime_data.cliente
 
-        espera = _Espera(self, chat_log)
+        espera = _Espera(self, chat_log, user_input.text)
         try:
             usuario, dispositivo = await self._quem(user_input)
             resp = await espera(cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha,
