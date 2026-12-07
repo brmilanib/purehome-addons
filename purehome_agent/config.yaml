@@ -1,5 +1,5 @@
 name: PureHome Agent
-version: "1.9.0"
+version: "1.10.0"
 slug: purehome_agent
 description: Conecta este Home Assistant ao Portal PureHome e traz o Walter, o agente de voz da PureHome.
 url: https://github.com/brmilanib/purehome-addons/tree/main/purehome_agent
@@ -29,6 +29,9 @@ options:
   cenas_pela_voz: false
   voz_reconhecer: false
   acoes_sensiveis: app
+  vigia_camera: ""
+  vigia_nome: portãozinho
+  vigia_segundos: 45
 schema:
   activation_code: str?
   portal_url: url
@@ -47,3 +50,9 @@ schema:
   cenas_pela_voz: bool
   voz_reconhecer: bool
   acoes_sensiveis: list(app|voz|livre)
+  vigia_camera: str?
+  vigia_nome: str?
+  vigia_segundos: int(10,600)
+  vigia_area: str?
+  vigia_notificar: str?
+  vigia_ai_task: str?

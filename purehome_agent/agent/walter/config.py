@@ -29,6 +29,12 @@ class OpcoesWalter:
     cenas_pela_voz: bool = False
     voz_reconhecer: bool = False      # 1.8.0: reconhecer quem fala pela voz
     acoes_sensiveis: str = "app"  # portão/porta/fechadura/alarme: "app" (só logado), "voz" ou "livre"
+    vigia_camera: str = ""            # 1.10.0: câmera vigiada (vazio = desligado)
+    vigia_nome: str = "portãozinho"
+    vigia_segundos: int = 45
+    vigia_area: str = ""              # "x1,y1,x2,y2" em % da imagem; vazio = imagem inteira
+    vigia_notificar: tuple[str, ...] = ()  # serviços notify (ex.: mobile_app_iphone)
+    vigia_ai_task: str = ""           # entidade ai_task; vazio = a preferida do Home Assistant
 
 
 def _modo_sensivel(valor: object) -> str:
@@ -65,7 +71,20 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
         voz_reconhecer=bool(raw.get("voz_reconhecer", False)),
         acoes_sensiveis=_modo_sensivel(raw.get("acoes_sensiveis")),
+        vigia_camera=str(raw.get("vigia_camera") or "").strip(),
+        vigia_nome=str(raw.get("vigia_nome") or "portãozinho").strip(),
+        vigia_segundos=_inteiro(raw.get("vigia_segundos"), 45, 10, 600),
+        vigia_area=str(raw.get("vigia_area") or "").strip(),
+        vigia_notificar=tuple(v.strip() for v in str(raw.get("vigia_notificar") or "").split(",") if v.strip()),
+        vigia_ai_task=str(raw.get("vigia_ai_task") or "").strip(),
     )
+
+
+def _inteiro(valor: object, padrao: int, minimo: int, maximo: int) -> int:
+    try:
+        return max(minimo, min(maximo, int(valor)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return padrao
 
 
 def token_local(pasta: Path | None = None) -> str:
