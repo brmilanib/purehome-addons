@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.2
+
+- **Perguntar se o portão está aberto funciona pelo satélite de voz.** A trava de segurança de portão, porta,
+  fechadura e alarme também barrava só *olhar* (o script "verificar portão" e a leitura de estados). Agora só abrir,
+  fechar, trancar e desarmar continuam travados; consultar fica liberado.
+
 ## 1.10.1
 
 - **Vigia: escolhe a IA sozinho.** Com "Vigia: IA que confirma" vazio e sem IA preferida no Home Assistant, a 1.10.0

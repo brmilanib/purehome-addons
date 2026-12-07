@@ -533,6 +533,9 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     """Pelo nome da ferramenta e pelos alvos (domínio, classe do aparelho, nome): portão, porta, fechadura, alarme."""
     if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
         return True
+    # só olhar não é sensível (1.10.2): ferramentas de leitura e scripts de consulta (script__verificar_portao)
+    if re.match(r"(Hass)?Get|script__(verificar|consultar|ver|estado|status)_", nome):
+        return False
     dominios, classes = set(_lista(args.get("domain"))), set(_lista(args.get("device_class")))
     if dominios & SENSIVEIS_DOMINIOS or classes & SENSIVEIS_CLASSES:
         return True
