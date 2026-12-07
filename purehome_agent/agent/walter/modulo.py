@@ -10,8 +10,9 @@ import aiohttp
 import anthropic
 from aiohttp import web
 
-from ..config import data_dir
+from ..config import StateStore, data_dir, load_options
 from ..ha_ws import HAWebSocket
+from ..portal import PortalClient, PortalError
 from .banco import Banco
 from .cerebro import Cerebro
 from .clima import Clima
@@ -66,7 +67,15 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     token = token_local()
     url = f"http://{socket.gethostname()}:{PORTA}"
 
-    runner = web.AppRunner(criar_app(cerebro, token), access_log=None)
+    async def transcrever(wav: bytes) -> str:
+        """Fala na nuvem: usa o mesmo token com que o agente fala com o portal (lido a cada pedido: pode ser trocado)."""
+        estado = StateStore().load()
+        if estado is None:
+            raise PortalError("add-on ainda não está registrado no portal")
+        o = load_options()
+        return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).transcrever(wav)
+
+    runner = web.AppRunner(criar_app(cerebro, token, transcrever), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORTA).start()
     log.info("Walter ouvindo em %s (persona %s, modelo %s, pesquisa na web %s).", url, opts.persona, opts.modelo,

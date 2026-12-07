@@ -1,3 +1,3 @@
 """PureHome Agent: conecta o Home Assistant do cliente ao Portal PureHome e roda o Walter, o agente de voz."""
 
-VERSION = "1.8.2"
+VERSION = "1.9.0"

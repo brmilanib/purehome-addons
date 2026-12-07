@@ -176,7 +176,7 @@ async def test_opcoes_escolhem_o_stt_de_verdade(hass: HomeAssistant) -> None:
     assert r["type"] is FlowResultType.FORM
     r = await hass.config_entries.options.async_configure(r["flow_id"], {"stt_base": base.entity_id})
     assert r["type"] is FlowResultType.CREATE_ENTRY
-    assert entry.options == {"stt_base": base.entity_id}
+    assert entry.options == {"stt_base": base.entity_id, "stt_nuvem": False}
 
 
 async def test_stt_do_walter_repassa_o_audio_e_a_conversa_leva_o_token(hass: HomeAssistant, aioclient_mock) -> None:
@@ -228,3 +228,68 @@ async def test_stt_do_walter_sem_base_configurada(hass: HomeAssistant) -> None:
     entry = await _preparar(hass)
     voz_id = er.async_get(hass).async_get_entity_id("stt", "walter", f"{entry.entry_id}_voz")
     assert hass.states.get(voz_id).state == "unavailable"
+
+
+# ───────────── 1.9.0: fala na nuvem, com o STT de verdade como reserva ─────────────
+
+async def _walter_na_nuvem(hass: HomeAssistant, com_base: bool = True):
+    from homeassistant.components import stt
+    from homeassistant.helpers import entity_registry as er
+
+    entry = await _preparar(hass)
+    base = await _stt_base(hass) if com_base else None
+    hass.config_entries.async_update_entry(
+        entry, options={"stt_base": base.entity_id if base else "", "stt_nuvem": True})
+    await hass.async_block_till_done()
+    voz_id = er.async_get(hass).async_get_entity_id("stt", "walter", f"{entry.entry_id}_voz")
+    return stt.async_get_speech_to_text_entity(hass, voz_id), base
+
+
+def _meta_e_audio():
+    from homeassistant.components import stt
+
+    meta = stt.SpeechMetadata(language="pt-BR", format=stt.AudioFormats.WAV, codec=stt.AudioCodecs.PCM,
+                              bit_rate=stt.AudioBitRates.BITRATE_16, sample_rate=stt.AudioSampleRates.SAMPLERATE_16000,
+                              channel=stt.AudioChannels.CHANNEL_MONO)
+    audio = bytes(range(256)) * 50
+
+    async def pedacos():
+        for i in range(0, len(audio), 1000):
+            yield audio[i: i + 1000]
+
+    return meta, audio, pedacos
+
+
+async def test_nuvem_responde_e_o_stt_local_nem_e_chamado(hass: HomeAssistant, aioclient_mock) -> None:
+    import base64
+
+    walter, base = await _walter_na_nuvem(hass)
+    aioclient_mock.post(f"{URL}/v1/voz/texto", json={"texto": "Liga a luz da sala"})
+    aioclient_mock.post(f"{URL}/v1/voz/audio", json={"token": None})
+    meta, audio, pedacos = _meta_e_audio()
+    r = await walter.internal_async_process_audio_stream(meta, pedacos())
+    assert r.text == "Liga a luz da sala"
+    assert base.recebido == b""
+    corpo = next(c[2] for c in aioclient_mock.mock_calls if str(c[1]).endswith("/v1/voz/texto"))
+    assert base64.b64decode(corpo["audio"]) == audio and corpo["taxa"] == 16000
+
+
+async def test_nuvem_falha_e_o_stt_local_recebe_o_audio_inteiro(hass: HomeAssistant, aioclient_mock) -> None:
+    walter, base = await _walter_na_nuvem(hass)
+    aioclient_mock.post(f"{URL}/v1/voz/texto", status=502, json={"erro": "Groq fora"})
+    aioclient_mock.post(f"{URL}/v1/voz/audio", json={"token": None})
+    meta, audio, pedacos = _meta_e_audio()
+    r = await walter.internal_async_process_audio_stream(meta, pedacos())
+    assert r.text == "Abre o portão"
+    assert base.recebido == audio
+
+
+async def test_nuvem_sem_reserva_fica_disponivel_e_erro_quando_falha(hass: HomeAssistant, aioclient_mock) -> None:
+    from homeassistant.components import stt
+
+    walter, _ = await _walter_na_nuvem(hass, com_base=False)
+    assert walter.available
+    aioclient_mock.post(f"{URL}/v1/voz/texto", status=503, json={"erro": "x"})
+    meta, _, pedacos = _meta_e_audio()
+    r = await walter.internal_async_process_audio_stream(meta, pedacos())
+    assert r.result is stt.SpeechResultState.ERROR

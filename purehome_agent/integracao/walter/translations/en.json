@@ -22,9 +22,10 @@
     "step": {
       "init": {
         "title": "Voice recognition",
-        "description": "To let Walter recognize who is speaking, pick the speech-to-text (STT) engine this home already uses. Then, in the voice assistant, switch STT to \"Walter Voice\". Text still comes from the chosen STT; the add-on only receives a copy of the audio to compute the voice signature and keeps no recordings. Also enable \"voz_reconhecer\" in the add-on options.",
+        "description": "To let Walter recognize who is speaking, pick the speech-to-text (STT) engine this home already uses. Then, in the voice assistant, switch STT to \"Walter Voice\". Text still comes from the chosen STT; the add-on only receives a copy of the audio to compute the voice signature and keeps no recordings. Also enable \"voz_reconhecer\" in the add-on options. Optional: with \"Cloud speech\" on, the request audio goes through the PureHome portal to cloud Whisper (much faster); if the cloud fails, the STT above takes over at once. Audio is not stored.",
         "data": {
-          "stt_base": "Actual speech-to-text (STT) engine"
+          "stt_base": "Actual speech-to-text (STT) engine",
+          "stt_nuvem": "Cloud speech (faster; the STT above becomes the fallback)"
         }
       }
     }
