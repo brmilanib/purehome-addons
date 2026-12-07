@@ -161,6 +161,41 @@ async def test_resposta_rapida_sem_frase_de_espera(hass: HomeAssistant, aioclien
     assert r.response.speech["plain"]["speech"] == "Oi!"
 
 
+async def test_script_de_acao_dispara_e_responde_sem_esperar(hass: HomeAssistant, aioclient_mock) -> None:
+    import time as _t
+
+    await _preparar(hass)
+    ligar = async_mock_service(hass, "light", "turn_on")
+    assert await async_setup_component(hass, "script", {"script": {
+        "luzes_devagar": {"alias": "Luzes devagar", "sequence": [{"delay": {"seconds": 5}},
+                                                                    {"action": "light.turn_on"}]},
+    }})
+    async_expose_entity(hass, conversation.DOMAIN, "script.luzes_devagar", True)
+    aioclient_mock.post(f"{URL}/v1/conversa", json={
+        "tipo": "ferramentas", "rodada": "r1", "chamadas": [{"id": "t1", "nome": "script__luzes_devagar", "args": {}}]})
+    aioclient_mock.post(f"{URL}/v1/continuar", json={"tipo": "resposta", "texto": "Pronto.", "continuar": False})
+
+    inicio = _t.monotonic()
+    r = await conversation.async_converse(hass, "apaga as luzes", None, Context(), language="pt-BR",
+                                          agent_id="conversation.walter")
+    assert _t.monotonic() - inicio < 2  # não esperou os 5 s do script
+    assert r.response.speech["plain"]["speech"] == "Pronto."
+    resultado = aioclient_mock.mock_calls[1][2]["resultados"][0]
+    assert resultado["id"] == "t1" and resultado["erro"] is False and resultado["conteudo"]["success"] is True
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert hass.states.get("script.luzes_devagar").state == "on" and not ligar  # segue rodando depois da resposta
+    await hass.async_block_till_done()
+    assert len(ligar) == 1  # e termina sozinho
+
+
+def test_so_script_de_acao_e_disparado() -> None:
+    from custom_components.walter.conversation import _dispara
+
+    assert _dispara("script__abrir_portao") and not _dispara("script__verificar_portao")
+    assert not _dispara("HassTurnOn")
+
+
 async def test_pergunta_mantem_conversa_aberta(hass: HomeAssistant, aioclient_mock) -> None:
     await _preparar(hass)
     aioclient_mock.post(f"{URL}/v1/conversa", json={"tipo": "resposta", "texto": "Qual cômodo?", "continuar": True})

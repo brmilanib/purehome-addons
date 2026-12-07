@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
 from .const import (DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA, PALAVRAS_CAMERA,
-                    VOZ_VALIDADE_S)
+                    SCRIPT_CONSULTA, VOZ_VALIDADE_S)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +45,11 @@ def formatar_ferramenta(tool: llm.Tool, serializer: Any) -> dict[str, Any]:
     esquema.setdefault("type", "object")
     esquema.setdefault("properties", {})
     return {"name": tool.name, "description": tool.description or "", "input_schema": esquema}
+
+
+def _dispara(nome: str) -> bool:
+    """Script de ação (abrir, ligar, cena): dispara sem esperar. Script de consulta devolve dados: espera."""
+    return nome.startswith("script__") and not re.match(SCRIPT_CONSULTA, nome)
 
 
 def _olha_camera(chamadas: list[dict[str, Any]]) -> bool:
@@ -154,7 +159,8 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
                 if resp.get("tipo") != "ferramentas":
                     break
                 chamadas = resp.get("chamadas") or []
-                resultados = await espera(self._executar(chat_log, chamadas), camera=_olha_camera(chamadas))
+                resultados = await espera(self._executar(chat_log, chamadas, user_input.context),
+                                          camera=_olha_camera(chamadas))
                 resp = await espera(cliente.continuar(str(resp.get("rodada")), resultados))
             texto = str(resp.get("texto") or "") if resp.get("tipo") == "resposta" else ""
         except ErroAutenticacao:
@@ -199,10 +205,12 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
                 dispositivo = {"id": dev.id, "nome": dev.name_by_user or dev.name or "", "area": area.name if area else ""}
         return usuario, dispositivo
 
-    async def _executar(self, chat_log: conversation.ChatLog, chamadas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def _executar(self, chat_log: conversation.ChatLog, chamadas: list[dict[str, Any]],
+                        contexto: Any = None) -> list[dict[str, Any]]:
         if not chamadas:
             return []
-        tool_calls = [llm.ToolInput(tool_name=str(c.get("nome")), tool_args=dict(c.get("args") or {}), id=str(c.get("id")))
+        tool_calls = [llm.ToolInput(tool_name=str(c.get("nome")), tool_args=dict(c.get("args") or {}), id=str(c.get("id")),
+                                    external=_dispara(str(c.get("nome"))))
                       for c in chamadas]
         resultados = []
         async for tr in chat_log.async_add_assistant_content(
@@ -210,4 +218,24 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         ):
             dados, erro = _dados_resultado(tr)
             resultados.append({"id": tr.tool_call_id, "conteudo": dados, "erro": erro})
+        for t in tool_calls:
+            if t.external:
+                dados, erro = self._disparar(t, contexto)
+                chat_log.async_add_assistant_content_without_tools(conversation.ToolResultContent(
+                    agent_id=self.entity_id, tool_call_id=t.id, tool_name=t.tool_name,
+                    result=llm.ToolResult(data=dados, error=erro)))
+                resultados.append({"id": t.id, "conteudo": dados, "erro": erro})
         return resultados
+
+    def _disparar(self, t: llm.ToolInput, contexto: Any) -> tuple[dict[str, Any], bool]:
+        """script.turn_on sem esperar: o script segue rodando e o Walter já responde (1.11.2)."""
+        entidade = "script." + t.tool_name.removeprefix("script__")
+        if self.hass.states.get(entidade) is None:
+            return {"error": "ScriptNaoEncontrado", "error_text": f"{entidade} não existe"}, True
+        dados: dict[str, Any] = {"entity_id": entidade}
+        if t.tool_args:
+            dados["variables"] = t.tool_args
+        self.hass.async_create_task(
+            self.hass.services.async_call("script", "turn_on", dados, blocking=True, context=contexto),
+            name=f"walter_{entidade}")
+        return {"success": True, "status": "iniciado; o script segue rodando"}, False
