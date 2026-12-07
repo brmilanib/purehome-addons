@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.12.0
+
+- **Caminho rápido: comando simples não espera o Claude.** Nova opção "Caminho rápido" (ligada por padrão).
+  "Acende a luz do escritório", cenas e scripts são decididos por um modelo rápido na nuvem (Groq, pelo portal
+  PureHome) e a confirmação já vem pronta, sem a segunda consulta à IA. A mesma frase, da segunda vez em diante, nem
+  passa pelo modelo. Perguntas, câmera, conversa, pedidos compostos e qualquer dúvida seguem pelo Claude, como antes.
+- Segurança: o modelo rápido só pode escolher uma ferramenta que o Home Assistant já expõe, com os campos que ela
+  aceita; pouca certeza, erro do Home Assistant ou demora de mais de 2 s caem no Claude. A trava de portão, porta,
+  fechadura e alarme vale igual.
+- O texto do pedido e a lista de aparelhos expostos passam pelo portal até a Groq e não são guardados. Para desligar,
+  desmarque "Caminho rápido".
+- Cada decisão aparece no log ("Rápido (420 ms): ..."), para medir o acerto.
+
 ## 1.11.2
 
 - **Scripts respondem na hora, como a Alexa.** Script de ação (cenas, "desligar luzes da diretoria", abrir portão) é

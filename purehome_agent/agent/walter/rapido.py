@@ -1,0 +1,168 @@
+"""Caminho rápido (1.12.0): comando simples não espera o Claude.
+
+Bruno (07/12): "ele tem que se comportar como uma Alexa". Três camadas:
+0. frase que já deu certo antes (mesma frase, mesmo cômodo) -> a mesma ação, sem modelo nenhum;
+1. modelo rápido na Groq, pelo portal (/api/agent/rapido): devolve UMA ferramenta do Assist, os argumentos, a certeza
+   e três jeitos curtos de confirmar;
+2. o resto (pergunta, câmera, conversa, pedido composto, dúvida, erro, demora) segue para o Claude como antes.
+A confirmação já vem pronta: comando de aparelho não faz a segunda chamada ao modelo.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+import time
+from collections import OrderedDict
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from .mapa import normalizar
+
+log = logging.getLogger("purehome.walter")
+
+TIMEOUT_S = 2.0          # passou disso, segue pelo Claude (a pessoa não espera duas vezes)
+CERTEZA_MIN = 0.8
+MAX_PALAVRAS = 14        # frase comprida é conversa ou pedido composto: Claude
+MAX_CATALOGO = 40_000    # letras de contexto do HA mandadas ao modelo rápido
+MAX_FRASES = 300         # frases lembradas (camada 0)
+# só olhar ou perguntar não é comando: essas ferramentas devolvem dados que o Claude precisa transformar em resposta
+CONSULTA = re.compile(r"^(?:\w+__)?(?:Hass)?Get|^script__(?:verificar|consultar|ver|estado|status)_")
+# sinais de que não é um comando simples
+NAO_SIMPLES = re.compile(r"\b(?:e depois|depois|tambem|quando|se|por ?que|porque|quanto|quantos|quantas|qual|quais|quem|"
+                         r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez)\b|\?")
+
+REGRAS = """Você é o roteador rápido de um assistente de voz de casa inteligente no Brasil. Recebe UM pedido falado, já \
+transcrito (pode ter erro de transcrição), e decide se ele é um comando simples que dá para executar agora com UMA \
+ferramenta do catálogo abaixo.
+
+Responda só com um objeto JSON:
+{"rota": "rapida" ou "claude", "ferramenta": "nome exato do catálogo", "args": {...}, "certeza": 0 a 1, \
+"falas": ["...", "...", "..."]}
+
+Use "rapida" só quando TUDO isto for verdade:
+- é um único comando direto para ligar, desligar, abrir, fechar, ajustar ou rodar uma cena/script;
+- existe no catálogo uma ferramenta que faz exatamente isso, e o alvo (aparelho, cômodo ou script) está claro;
+- os argumentos usam só campos que a ferramenta aceita, com nomes de aparelho e cômodo exatamente como aparecem no \
+contexto do Home Assistant.
+Quando houver um script feito para o pedido (ex.: "desligar luzes" de um cômodo), prefira o script.
+
+Use "claude" (com certeza 0 e sem os outros campos) em todos os outros casos: perguntas, estado de aparelhos, câmera, \
+conversa, lembretes, memórias, dois pedidos na mesma frase, alvo ambíguo ou que não está no catálogo, ou qualquer dúvida.
+
+"certeza" é o quanto você tem certeza de que essa é a ação pedida. "falas" são três confirmações diferentes, em \
+português do Brasil falado, com no máximo 6 palavras cada, no passado ou "pronto", sem emoji, sem repetir o pedido \
+inteiro (ex.: "Pronto, escritório ligado.", "Feito.", "Luz acesa.")."""
+
+
+@dataclass
+class Decisao:
+    ferramenta: str
+    args: dict[str, Any]
+    falas: list[str]
+    certeza: float = 1.0
+    origem: str = "modelo"   # "modelo" ou "memória"
+
+
+@dataclass
+class Rapido:
+    """`perguntar(sistema, pedido)` devolve o texto JSON do modelo rápido (falha = exceção)."""
+    perguntar: Callable[[str, str], Awaitable[str]]
+    frases: OrderedDict[str, Decisao] = field(default_factory=OrderedDict)
+    ultima_fala: str = ""
+
+    def candidato(self, comando: str) -> bool:
+        t = normalizar(comando)
+        return bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
+
+    async def decidir(self, comando: str, ferramentas_ha: list[dict[str, Any]], prompt_ha: str,
+                      comodo: str = "") -> Decisao | None:
+        """A ação para este pedido, ou None para seguir pelo Claude. Nunca levanta erro."""
+        if not self.candidato(comando):
+            return None
+        validas = {str(f.get("name")): f for f in ferramentas_ha if not CONSULTA.search(str(f.get("name")))}
+        chave = _chave(comando, comodo)
+        lembrada = self.frases.get(chave)
+        if lembrada is not None and lembrada.ferramenta in validas:
+            self.frases.move_to_end(chave)
+            return Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória")
+        inicio = time.monotonic()
+        try:
+            texto = await asyncio.wait_for(
+                self.perguntar(montar_sistema(validas.values(), prompt_ha),
+                               (f"[o pedido veio do cômodo: {comodo}]\n" if comodo else "") + comando), TIMEOUT_S)
+            d = interpretar(texto, validas)
+        except asyncio.TimeoutError:
+            log.info("Rápido: o modelo demorou mais de %.1f s; segue pelo Claude", TIMEOUT_S)
+            return None
+        except Exception as e:  # noqa: BLE001 - qualquer falha do atalho cai no caminho normal
+            log.info("Rápido: indisponível (%s); segue pelo Claude", str(e)[:120])
+            return None
+        ms = int((time.monotonic() - inicio) * 1000)
+        if d is None:
+            log.info("Rápido (%d ms): não é comando simples; segue pelo Claude", ms)
+            return None
+        if d.certeza < CERTEZA_MIN:
+            log.info("Rápido (%d ms): pouca certeza (%.2f) em %s; segue pelo Claude", ms, d.certeza, d.ferramenta)
+            return None
+        log.info("Rápido (%d ms): %s %s (certeza %.2f)", ms, d.ferramenta, json.dumps(d.args, ensure_ascii=False)[:200],
+                 d.certeza)
+        return d
+
+    def lembrar(self, comando: str, comodo: str, d: Decisao) -> None:
+        """Deu certo no HA: da próxima vez a mesma frase nem passa pelo modelo."""
+        self.frases[_chave(comando, comodo)] = d
+        while len(self.frases) > MAX_FRASES:
+            self.frases.popitem(last=False)
+
+    def esquecer(self, comando: str, comodo: str) -> None:
+        self.frases.pop(_chave(comando, comodo), None)
+
+    def fala(self, d: Decisao) -> str:
+        opcoes = [f for f in d.falas if f != self.ultima_fala] or d.falas or ["Pronto."]
+        self.ultima_fala = random.choice(opcoes)
+        return self.ultima_fala
+
+
+def _chave(comando: str, comodo: str) -> str:
+    return normalizar(comodo) + "|" + " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
+
+
+def montar_sistema(ferramentas: Any, prompt_ha: str) -> str:
+    linhas = []
+    for f in ferramentas:
+        campos = ", ".join((f.get("input_schema") or {}).get("properties") or {})
+        desc = " ".join(str(f.get("description") or "").split())[:160]
+        linhas.append(f"- {f.get('name')}({campos}){': ' + desc if desc else ''}")
+    return (f"{REGRAS}\n\nCATÁLOGO DE FERRAMENTAS:\n" + "\n".join(linhas) +
+            "\n\nCONTEXTO DO HOME ASSISTANT (aparelhos e cômodos):\n" + prompt_ha.strip()[:MAX_CATALOGO])
+
+
+def interpretar(texto: str, validas: dict[str, dict[str, Any]]) -> Decisao | None:
+    """JSON do modelo -> Decisao conferida contra o catálogo; qualquer coisa fora do combinado vira None."""
+    try:
+        d = json.loads(texto)
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or d.get("rota") != "rapida":
+        return None
+    nome, args = str(d.get("ferramenta") or ""), d.get("args")
+    f = validas.get(nome)
+    if f is None or not isinstance(args, dict):
+        return None
+    esquema = f.get("input_schema") or {}
+    campos = esquema.get("properties") or {}
+    args = {k: v for k, v in args.items() if v not in (None, "", [])}
+    if set(args) - set(campos) or set(esquema.get("required") or []) - set(args):
+        return None
+    if not args and not nome.startswith("script__"):  # ligar/desligar sem alvo pegaria a casa inteira
+        return None
+    try:
+        certeza = float(d.get("certeza") or 0)
+    except (TypeError, ValueError):
+        return None
+    falas = [" ".join(str(x).split())[:80] for x in (d.get("falas") or []) if isinstance(x, str) and x.strip()][:3]
+    return Decisao(nome, args, falas or ["Pronto."], certeza)

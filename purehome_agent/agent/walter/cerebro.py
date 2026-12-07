@@ -117,6 +117,8 @@ class _Sessao:
     pendente_id: str | None = None
     pendente_ordem: list[str] = field(default_factory=list)
     pendente_resultados: dict[str, dict[str, Any]] = field(default_factory=dict)
+    rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
+    perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
 
 
 class ErroCerebro(Exception):
@@ -141,6 +143,7 @@ class Cerebro:
         self.rodadas: dict[str, str] = {}  # rodada -> conversa
         # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
         self.ultimos: dict[str, tuple[str, str, float]] = {}
+        self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
@@ -178,11 +181,40 @@ class Cerebro:
         s.quem.pedido, s.conversa_id = comando, conversa_id
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
+        pedido = await self._tentar_rapido(conversa_id, s, comando, prompt_ha)
+        if pedido is not None:
+            return pedido
+        return await self._pelo_claude(conversa_id, s, comando, prompt_ha)
+
+    async def _pelo_claude(self, conversa_id: str, s: _Sessao, comando: str,
+                           prompt_ha: str) -> Resposta | PedidoFerramentas:
         s.mensagens.append({"role": "user", "content": [
             {"type": "text", "text": self._contexto(s, prompt_ha, comando)},
             {"type": "text", "text": comando},
         ]})
         return await self._laco(conversa_id, s)
+
+    async def _tentar_rapido(self, conversa_id: str, s: _Sessao, comando: str, prompt_ha: str) -> PedidoFerramentas | None:
+        """Comando simples: uma ferramenta do Assist decidida pelo caminho rápido, sem passar pelo Claude (1.12.0)."""
+        if self.rapido is None or s.perguntou or s.quem.modo_conhecer or e_correcao(comando):
+            return None
+        mapa = self.ferramentas.mapa
+        if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume, luz sem cômodo)
+                mapa.decidir_youtube(comando, s.quem.area) is not None
+                or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None
+                or (LUZES_PEDIDO.search(normalizar(comando)) and not mapa.comodo_citado(comando))):
+            return None
+        d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area)
+        if d is None or self._identidade_assist(s, d.ferramenta, d.args):
+            return None  # portão/fechadura sem identidade: o Claude explica com jeito
+        tid, rodada = "rapido_" + uuid.uuid4().hex[:12], uuid.uuid4().hex
+        s.rapido = {"decisao": d, "comando": comando, "prompt_ha": prompt_ha}
+        s.pendente_id, s.pendente_ordem, s.pendente_resultados = rodada, [tid], {}
+        s.pendente_nomes, s.pendente_args = {tid: d.ferramenta}, {tid: d.args}
+        self.rodadas[rodada] = conversa_id
+        if d.origem == "memória":
+            log.info("Rápido (frase conhecida): %s %s", d.ferramenta, _curto(d.args, 200))
+        return PedidoFerramentas(rodada, [{"id": tid, "nome": d.ferramenta, "args": d.args}])
 
     def busca_liberada(self, agora: datetime | None = None) -> bool:
         """Busca ligada nesta casa e ainda abaixo do limite de hoje (dia local, desde a meia-noite)."""
@@ -336,12 +368,36 @@ class Cerebro:
                         s.habito += passos
                     else:
                         s.habito_cru.append(chave_crua(nome, args))
+        if s.rapido is not None:
+            return await self._fim_do_rapido(conversa_id or "", s, resultados)
         blocos = [s.pendente_resultados.get(tid) or _tool_result(tid, "Sem resultado do Home Assistant.", True)
                   for tid in s.pendente_ordem]
         s.mensagens.append({"role": "user", "content": blocos})
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = None, [], {}
         s.atualizada = time.monotonic()
         return await self._laco(conversa_id or "", s)
+
+    async def _fim_do_rapido(self, conversa_id: str, s: _Sessao,
+                             resultados: list[dict[str, Any]]) -> Resposta | PedidoFerramentas:
+        r, s.rapido = s.rapido or {}, None
+        d, comando = r["decisao"], r["comando"]
+        s.pendente_id, s.pendente_ordem, s.pendente_resultados = None, [], {}
+        s.atualizada = time.monotonic()
+        if not resultados or any(x.get("erro") for x in resultados):
+            # o atalho errou o alvo: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
+            self.rapido.esquecer(comando, s.quem.area)
+            s.acoes_turno = 0
+            log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
+            return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
+        self.rapido.lembrar(comando, s.quem.area, d)
+        fala = self.rapido.fala(d)
+        # o Claude precisa saber o que já foi feito, para um "e a do meio?" logo depois
+        s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
+            f"{comando}\n<nota>Este pedido já foi executado direto no Home Assistant, com sucesso: {d.ferramenta} "
+            f"{json.dumps(d.args, ensure_ascii=False)}. Não execute de novo.</nota>")}]})
+        s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
+        log.info("Resposta (rápido): %s", fala)
+        return self._final(s, fala)
 
     # ───────────── laço ─────────────
     async def _laco(self, conversa_id: str, s: _Sessao) -> Resposta | PedidoFerramentas:
@@ -498,7 +554,8 @@ class Cerebro:
             self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
         if s.comando and not e_correcao(s.comando):
             self.ultimos[s.quem.dispositivo or s.conversa_id] = (s.comando, texto, time.monotonic())
-        return Resposta(texto, texto.endswith("?"))
+        s.perguntou = texto.endswith("?")
+        return Resposta(texto, s.perguntou)
 
     def _registrar_habito(self, s: _Sessao) -> None:
         if not (s.habito or s.habito_cru) or not s.comando:
@@ -534,7 +591,7 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
         return True
     # só olhar não é sensível (1.10.2): ferramentas de leitura e scripts de consulta (script__verificar_portao)
-    if re.match(r"(Hass)?Get|script__(verificar|consultar|ver|estado|status)_", nome):
+    if re.match(r"(?:\w+__)?(?:Hass)?Get|script__(verificar|consultar|ver|estado|status)_", nome):
         return False
     dominios, classes = set(_lista(args.get("domain"))), set(_lista(args.get("device_class")))
     if dominios & SENSIVEIS_DOMINIOS or classes & SENSIVEIS_CLASSES:

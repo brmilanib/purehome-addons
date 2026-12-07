@@ -44,6 +44,9 @@ configuration:
   cenas_pela_voz:
     name: Save scenes and automations from voice satellites
     description: From the app or dashboard, only Home Assistant admins can save new scenes and accept the automations Walter suggests. Turn on to also allow it from voice satellites (where Walter cannot tell who is speaking).
+  caminho_rapido:
+    name: Fast path (simple commands)
+    description: Simple commands, such as turning on a light or running a scene, are decided by a fast cloud model (through the PureHome portal) and answered in about 1 second. Questions, cameras and conversation still go to Claude. The request text and the list of exposed devices pass through the portal and are not stored.
   voz_reconhecer:
     name: Recognize who is speaking by voice
     description: Walter learns the voice of whoever asks ("Walter, learn my voice"), always after an explicit yes, and then recognizes that person on voice satellites. Only a voice signature is kept, never recordings, and everything stays on this device. "Walter, forget my voice" deletes it immediately. You also need to pick the STT in the Walter integration options and use "Walter Voice" in the voice assistant.
