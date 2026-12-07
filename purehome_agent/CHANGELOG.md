@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.0
+
+- **Vigia do portãozinho.** Nova opção "Vigia: câmera". O add-on compara as fotos da câmera aqui mesmo, sem custo, e
+  quando alguém fica parado ali mais de "Vigia: segundos parado" (padrão 45 s), manda uma foto à IA do Home Assistant
+  para confirmar se é uma pessoa esperando. Quem só passa na calçada e carro na rua não contam. Confirmado, o Walter
+  avisa nos satélites e nos celulares escolhidos, e espera 5 minutos antes de avisar de novo. Até 200 consultas à IA
+  por dia; as fotos não são guardadas.
+- Corrigida a tradução da opção "Portão, porta, fechadura e alarme" (o texto quebrava o arquivo de traduções).
+
 ## 1.9.0
 
 - **Fala na nuvem (mais rápida).** Nova opção "Fala na nuvem" na integração Walter (Configurar). Ligada, o áudio do

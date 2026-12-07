@@ -49,4 +49,22 @@ configuration:
     description: Walter learns the voice of whoever asks ("Walter, learn my voice"), always after an explicit yes, and then recognizes that person on voice satellites. Only a voice signature is kept, never recordings, and everything stays on this device. "Walter, forget my voice" deletes it immediately. You also need to pick the STT in the Walter integration options and use "Walter Voice" in the voice assistant.
   acoes_sensiveis:
     name: Gate, door, lock and alarm
-    description: "app" (default, safest) only opens, unlocks or disarms from the Home Assistant app or dashboard with a logged-in user; voice alone is not enough. "voz" also accepts a recognized voice (when unsure, Walter asks "Is that you, Bruno?"). "livre" accepts any satellite, as before 1.8.0.
+    description: "\"app\" (default, safest) only opens, unlocks or disarms from the Home Assistant app or dashboard with a logged-in user; voice alone is not enough. \"voz\" also accepts a recognized voice (when unsure, Walter asks \"Is that you, Bruno?\"). \"livre\" accepts any satellite, as before 1.8.0."
+  vigia_camera:
+    name: "Watcher: camera"
+    description: "Camera to watch (e.g. camera.portaozinho). Frames are compared locally at no cost; only when someone stays still is the Home Assistant AI asked to confirm. Empty = off."
+  vigia_nome:
+    name: "Watcher: place name"
+    description: "How Walter names the place in the alert (e.g. front gate)."
+  vigia_segundos:
+    name: "Watcher: seconds standing"
+    description: "Alert when someone stays this long on camera (default 45)."
+  vigia_area:
+    name: "Watcher: image area (optional)"
+    description: "Only watch part of the image: \"x1,y1,x2,y2\" in % (e.g. 15,20,65,95). Empty = whole image."
+  vigia_notificar:
+    name: "Watcher: notify phones (optional)"
+    description: "Comma-separated notify services (e.g. mobile_app_iphone). The alert is also spoken on Walter's satellites."
+  vigia_ai_task:
+    name: "Watcher: confirming AI (optional)"
+    description: "ai_task entity that looks at the photo. Empty = Home Assistant's preferred one."

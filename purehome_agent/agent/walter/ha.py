@@ -106,6 +106,19 @@ class HACoreREST:
         """Cria ou troca uma automação no automations.yaml (o HA recarrega as automações sozinho)."""
         return await self._req("POST", f"/config/automation/config/{object_id}", config)
 
+    async def imagem(self, entity_id: str) -> bytes:
+        """Foto atual de uma câmera (JPEG). Uma tentativa só: o vigia pede outra daqui a pouco."""
+        try:
+            async with (self._propria or self.session).get(
+                f"{self.base}/camera_proxy/{entity_id}", headers={"Authorization": f"Bearer {self.token}"},
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                if resp.status >= 400:
+                    raise HAErro(f"câmera {entity_id}: HTTP {resp.status}")
+                return await resp.read()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            raise HAErro(f"câmera {entity_id}: {type(e).__name__}") from e
+
     async def definir_estado(self, entity_id: str, estado: str, atributos: dict[str, Any]) -> Any:
         """Estado de uma entidade só do add-on (some quando o HA reinicia; o add-on publica de novo)."""
         return await self._req("POST", f"/states/{entity_id}", {"state": estado, "attributes": atributos})

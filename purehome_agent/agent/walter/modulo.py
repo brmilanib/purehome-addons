@@ -96,13 +96,30 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         except HAErro as e:
             log.warning("Não consegui criar o aviso no Home Assistant: %s", e)
     relatorio = asyncio.create_task(_relatorio_de_hora_em_hora(banco, ha))
+    vigia = asyncio.create_task(_vigia(ha, opts)) if opts.vigia_camera else None
     try:
         await asyncio.Event().wait()
     finally:
         relatorio.cancel()
+        if vigia is not None:
+            vigia.cancel()
         await runner.cleanup()
         await ha.fechar()
         banco.fechar()
+
+
+async def _vigia(ha: HACoreREST, opts: OpcoesWalter) -> None:
+    """Vigia de câmera (1.10.0); se cair por um erro inesperado, volta em 1 min sem derrubar o Walter."""
+    from .vigia import vigiar
+    while True:
+        try:
+            await vigiar(ha, opts.vigia_camera, opts.vigia_nome, opts.vigia_segundos, opts.vigia_area,
+                         list(opts.vigia_notificar), opts.vigia_ai_task)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Vigia parou com erro; volta em 1 minuto")
+            await asyncio.sleep(60)
 
 
 async def _relatorio_de_hora_em_hora(banco: Banco, ha: HACoreREST) -> None:
