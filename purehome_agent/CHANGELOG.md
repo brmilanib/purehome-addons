@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.1
+
+- **Vigia: escolhe a IA sozinho.** Com "Vigia: IA que confirma" vazio e sem IA preferida no Home Assistant, a 1.10.0
+  falhava em toda confirmação. Agora usa a primeira entidade ai_task da casa.
+- **Vigia: cada consulta à IA aparece no log** ("movimento há 52 s; a IA disse: NAO..."), para ajustar a sensibilidade
+  com a câmera de verdade. Câmera fora do ar também aparece (uma vez, e de novo quando volta).
+
 ## 1.10.0
 
 - **Vigia do portãozinho.** Nova opção "Vigia: câmera". O add-on compara as fotos da câmera aqui mesmo, sem custo, e
