@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.11.0
+
+- **O Walter não fica mais mudo quando demora.** Se a resposta passar de 2,5 s, ele fala na hora uma frase de espera
+  ("Opa, deixa eu dar uma olhada na câmera agora, aguarda só um instante, tá?" quando vai olhar a câmera; "Opa, só um
+  instante, estou analisando isso agora..." nos outros casos), e a resposta vem logo depois, na mesma fala. Respostas
+  rápidas continuam sem frase. Precisa de voz (TTS) com fala em fluxo, como o Piper; sem isso nada muda.
+- Para valer, reinicie o Home Assistant depois de atualizar o add-on (a integração Walter é atualizada no reinício).
+
 ## 1.10.2
 
 - **Perguntar se o portão está aberto funciona pelo satélite de voz.** A trava de segurança de portão, porta,

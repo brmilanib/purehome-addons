@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
-from typing import Any, Literal
+from collections.abc import AsyncGenerator, Awaitable
+from typing import Any, Literal, TypeVar
 
 from homeassistant.components import conversation
 from homeassistant.const import MATCH_ALL
@@ -17,11 +19,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
-from .const import DOMAIN, MAX_RODADAS_HA, VOZ_VALIDADE_S
+from .const import DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA, VOZ_VALIDADE_S
 
 _LOGGER = logging.getLogger(__name__)
 
 FALHA_CONEXAO = "Não consegui falar com o meu cérebro no add-on PureHome. Confira se ele está ligado."
+T = TypeVar("T")
 
 try:  # HA 2026.x
     from probatio import to_openapi as _to_openapi
@@ -42,6 +45,46 @@ def formatar_ferramenta(tool: llm.Tool, serializer: Any) -> dict[str, Any]:
     return {"name": tool.name, "description": tool.description or "", "input_schema": esquema}
 
 
+def _olha_camera(chamadas: list[dict[str, Any]]) -> bool:
+    for c in chamadas:
+        args = c.get("args") or {}
+        if args.get("olhar_camera") or "camera" in str(c.get("nome", "")).lower():
+            return True
+    return False
+
+
+class _Espera:
+    """Frase de espera (1.11.0): se a resposta passar de ESPERA_FALA_S, o Walter fala uma vez para não ficar mudo.
+
+    A frase entra no chat_log como texto em fluxo; o pipeline do HA começa a falar na hora (TTS em fluxo) e a resposta
+    final entra na mesma fala depois. Sem TTS em fluxo, a frase só fica no histórico e nada muda para quem ouve.
+    """
+
+    def __init__(self, entidade: "WalterConversationEntity", chat_log: conversation.ChatLog) -> None:
+        self.entidade, self.chat_log = entidade, chat_log
+        self.prazo = time.monotonic() + ESPERA_FALA_S
+        self.falou = False
+
+    async def falar(self, texto: str) -> None:
+        async def fluxo() -> AsyncGenerator[dict[str, Any]]:
+            yield {"role": "assistant", "content": texto}
+
+        async for _ in self.chat_log.async_add_delta_content_stream(self.entidade.entity_id, fluxo()):
+            pass
+
+    async def __call__(self, aguardavel: Awaitable[T], camera: bool = False) -> T:
+        tarefa = asyncio.ensure_future(aguardavel)
+        if not self.falou:
+            feito, _ = await asyncio.wait({tarefa}, timeout=max(self.prazo - time.monotonic(), 0))
+            if not feito:
+                self.falou = True
+                try:
+                    await self.falar(random.choice(FRASES_CAMERA if camera else FRASES_ESPERA))
+                except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
+                    _LOGGER.exception("Não consegui falar a frase de espera")
+        return await tarefa
+
+
 def _dados_resultado(tr: Any) -> tuple[Any, bool]:
     res = getattr(tr, "result", None)
     if res is not None and hasattr(res, "data"):
@@ -59,6 +102,7 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
     _attr_has_entity_name = True
     _attr_name = None
     _attr_supported_features = conversation.ConversationEntityFeature.CONTROL
+    _attr_supports_streaming = True  # 1.11.0: frase de espera + resposta na mesma fala
 
     def __init__(self, entry: WalterConfigEntry) -> None:
         self.entry = entry
@@ -86,15 +130,17 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
         prompt_ha = "\n".join(p for p in ((api.api_prompt if api else ""), user_input.extra_system_prompt or "") if p)
         cliente = self.entry.runtime_data.cliente
 
+        espera = _Espera(self, chat_log)
         try:
             usuario, dispositivo = await self._quem(user_input)
-            resp = await cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha,
-                                           usuario, dispositivo, await self._voz_token(user_input.text))
+            resp = await espera(cliente.conversar(chat_log.conversation_id, user_input.text, ferramentas, prompt_ha,
+                                                  usuario, dispositivo, await self._voz_token(user_input.text)))
             for _ in range(MAX_RODADAS_HA):
                 if resp.get("tipo") != "ferramentas":
                     break
-                resultados = await self._executar(chat_log, resp.get("chamadas") or [])
-                resp = await cliente.continuar(str(resp.get("rodada")), resultados)
+                chamadas = resp.get("chamadas") or []
+                resultados = await espera(self._executar(chat_log, chamadas), camera=_olha_camera(chamadas))
+                resp = await espera(cliente.continuar(str(resp.get("rodada")), resultados))
             texto = str(resp.get("texto") or "") if resp.get("tipo") == "resposta" else ""
         except ErroAutenticacao:
             _LOGGER.error("O add-on recusou o token do Walter; remova e adicione a integração de novo")
@@ -103,9 +149,12 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             _LOGGER.error("Add-on do Walter indisponível: %s", err)
             texto = FALHA_CONEXAO
 
-        chat_log.async_add_assistant_content_without_tools(
-            conversation.AssistantContent(agent_id=self.entity_id, content=texto or "Não peguei essa, pode repetir?")
-        )
+        texto = texto or "Não peguei essa, pode repetir?"
+        if espera.falou:  # a fala já começou com a frase de espera: a resposta entra no mesmo fluxo
+            await espera.falar(texto)
+        else:
+            chat_log.async_add_assistant_content_without_tools(
+                conversation.AssistantContent(agent_id=self.entity_id, content=texto))
         return conversation.async_get_result_from_chat_log(user_input, chat_log)
 
     async def _voz_token(self, texto: str) -> str | None:

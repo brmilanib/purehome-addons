@@ -5,6 +5,7 @@ O add-on é simulado com o aioclient_mock; a ferramenta HassTurnOn é a do Assis
 """
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import patch
 
 from homeassistant.components import conversation
@@ -85,6 +86,42 @@ async def test_conversa_executa_ferramenta_do_assist(hass: HomeAssistant, aiocli
     assert continuacao["rodada"] == "r1"
     assert continuacao["resultados"][0]["id"] == "t1"
     assert continuacao["resultados"][0]["erro"] is False
+
+
+async def test_resposta_demorada_fala_frase_de_espera_antes(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.walter import conversation as conv
+    from custom_components.walter.const import FRASES_ESPERA
+
+    entry = await _preparar(hass)
+
+    async def devagar(*_a, **_k) -> dict:
+        await asyncio.sleep(0.05)
+        return {"tipo": "resposta", "texto": "Tem três carros.", "continuar": False}
+
+    entry.runtime_data.cliente.conversar = devagar
+    faladas: list[str] = []
+    original = conv._Espera.falar
+
+    async def espiar(self, texto: str) -> None:
+        faladas.append(texto)
+        await original(self, texto)
+
+    with patch.object(conv, "ESPERA_FALA_S", 0.01), patch.object(conv._Espera, "falar", espiar):
+        r = await conversation.async_converse(hass, "quantos carros tem", None, Context(), language="pt-BR",
+                                              agent_id="conversation.walter")
+    assert faladas[0] in FRASES_ESPERA and faladas[1] == "Tem três carros."
+    assert r.response.speech["plain"]["speech"] == "Tem três carros."
+
+
+async def test_resposta_rapida_sem_frase_de_espera(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.walter import conversation as conv
+
+    await _preparar(hass)
+    aioclient_mock.post(f"{URL}/v1/conversa", json={"tipo": "resposta", "texto": "Oi!", "continuar": False})
+    with patch.object(conv._Espera, "falar", side_effect=AssertionError("não devia falar")):
+        r = await conversation.async_converse(hass, "oi", None, Context(), language="pt-BR",
+                                              agent_id="conversation.walter")
+    assert r.response.speech["plain"]["speech"] == "Oi!"
 
 
 async def test_pergunta_mantem_conversa_aberta(hass: HomeAssistant, aioclient_mock) -> None:
