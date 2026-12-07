@@ -694,5 +694,55 @@ class TestInstalacao(unittest.TestCase):
             self.assertGreater(len(t1), 30)
 
 
+class TestFalaNaNuvem(unittest.IsolatedAsyncioTestCase):
+    """1.9.0: /v1/voz/texto embrulha o PCM em WAV e repassa ao portal; falha vira 502 (a integração usa o STT local)."""
+
+    async def _cliente(self, transcrever: Any) -> TestClient:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        banco = Banco(Path(tmp.name) / "w.db")
+        cerebro = Cerebro(None, banco, Ferramentas(banco, ListaCompras(HAFalso(), "")))  # type: ignore[arg-type]
+        cli = TestClient(TestServer(criar_app(cerebro, "tok", transcrever)))
+        await cli.start_server()
+        self.addAsyncCleanup(cli.close)
+        return cli
+
+    async def test_texto_da_nuvem(self) -> None:
+        import base64
+        import io
+        import wave
+        recebido: list[bytes] = []
+
+        async def transcrever(wav: bytes) -> str:
+            recebido.append(wav)
+            return "liga a luz"
+
+        cli = await self._cliente(transcrever)
+        pcm = b"\x01\x00" * 16000
+        r = await cli.post("/v1/voz/texto", json={"audio": base64.b64encode(pcm).decode(), "taxa": 16000, "canais": 1},
+                           headers={"Authorization": "Bearer tok"})
+        self.assertEqual(await r.json(), {"texto": "liga a luz"})
+        with wave.open(io.BytesIO(recebido[0])) as w:
+            self.assertEqual((w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()), (16000, 1, 2, 16000))
+
+    async def test_falha_da_nuvem_vira_502(self) -> None:
+        import base64
+
+        async def transcrever(wav: bytes) -> str:
+            raise RuntimeError("Groq fora")
+
+        cli = await self._cliente(transcrever)
+        r = await cli.post("/v1/voz/texto", json={"audio": base64.b64encode(b"\x00" * 3200).decode()},
+                           headers={"Authorization": "Bearer tok"})
+        self.assertEqual(r.status, 502)
+        r = await cli.post("/v1/voz/texto", json={"audio": "@@"}, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(r.status, 400)
+
+    async def test_sem_nuvem_vira_503(self) -> None:
+        cli = await self._cliente(None)
+        r = await cli.post("/v1/voz/texto", json={"audio": "AAAA"}, headers={"Authorization": "Bearer tok"})
+        self.assertEqual(r.status, 503)
+
+
 if __name__ == "__main__":
     unittest.main()

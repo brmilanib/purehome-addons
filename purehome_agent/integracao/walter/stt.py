@@ -3,6 +3,9 @@
 O texto é sempre o do STT escolhido nas opções da integração; nada muda na transcrição. Se o reconhecimento de voz
 estiver ligado no add-on, ele transforma a cópia do áudio numa assinatura de voz e devolve um token; o áudio não é
 guardado em lugar nenhum. A entidade de conversa manda o token junto com o texto, para o Walter saber quem falou.
+
+1.9.0: com "Fala na nuvem" ligada nas opções, o áudio inteiro do pedido vai ao add-on, que o manda pelo portal ao Whisper
+na nuvem (Groq). Se a nuvem falhar ou demorar, o mesmo áudio é entregue ao STT de verdade, como antes.
 """
 from __future__ import annotations
 
@@ -19,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import VozRecente, WalterConfigEntry, normalizar
 from .cliente import ErroConexao
-from .const import CONF_STT_BASE, DOMAIN, MAX_AUDIO_BYTES
+from .const import CONF_NUVEM, CONF_STT_BASE, DOMAIN, MAX_AUDIO_BYTES, MAX_NUVEM_BYTES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,9 +54,12 @@ class WalterVozSTT(stt.SpeechToTextEntity):
         base = self._base()
         return list(getattr(base, nome)) if base is not None else padrao
 
+    def _nuvem(self) -> bool:
+        return bool(self.entry.options.get(CONF_NUVEM))
+
     @property
     def available(self) -> bool:
-        return self._base() is not None
+        return self._nuvem() or self._base() is not None
 
     @property
     def supported_languages(self) -> list[str]:
@@ -82,11 +88,26 @@ class WalterVozSTT(stt.SpeechToTextEntity):
     async def async_process_audio_stream(self, metadata: stt.SpeechMetadata,
                                          stream: AsyncIterable[bytes]) -> stt.SpeechResult:
         base = self._base()
+        pcm = metadata.codec == stt.AudioCodecs.PCM and metadata.bit_rate == stt.AudioBitRates.BITRATE_16
+        taxa, canais = int(metadata.sample_rate), int(metadata.channel)
+
+        if self._nuvem() and pcm:
+            audio = bytearray()
+            async for pedaco in stream:
+                audio.extend(pedaco)
+            resultado = await self._pela_nuvem(bytes(audio), taxa, canais)
+            if resultado is None:
+                if base is None:
+                    _LOGGER.error("Walter (voz): a nuvem falhou e não há STT de reserva nas opções da integração")
+                    return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
+                resultado = await self._na_base(base, metadata, _repetir(bytes(audio)))
+            self._lembrar_voz(resultado, bytes(audio[:MAX_AUDIO_BYTES]), taxa, canais)
+            return resultado
+
         if base is None:
             _LOGGER.error("Walter (voz): escolha o STT de verdade nas opções da integração Walter")
             return stt.SpeechResult(None, stt.SpeechResultState.ERROR)
         copia = bytearray()
-        pcm = metadata.codec == stt.AudioCodecs.PCM and metadata.bit_rate == stt.AudioBitRates.BITRATE_16
 
         async def repassar() -> AsyncIterable[bytes]:
             async for pedaco in stream:
@@ -94,17 +115,33 @@ class WalterVozSTT(stt.SpeechToTextEntity):
                     copia.extend(pedaco[: MAX_AUDIO_BYTES - len(copia)])
                 yield pedaco
 
-        if isinstance(base, stt.SpeechToTextEntity):
-            resultado = await base.internal_async_process_audio_stream(metadata, repassar())
-        else:  # provedor antigo (legacy)
-            resultado = await base.async_process_audio_stream(metadata, repassar())
-        dados = self.entry.runtime_data
-        if resultado.text and copia:
-            audio = bytes(copia)
-            tarefa = asyncio.create_task(self._token(audio, int(metadata.sample_rate), int(metadata.channel)))
-            dados.voz = VozRecente(normalizar(resultado.text), tarefa, time.monotonic())
-        copia.clear()
+        resultado = await self._na_base(base, metadata, repassar())
+        self._lembrar_voz(resultado, bytes(copia), taxa, canais)
         return resultado
+
+    async def _pela_nuvem(self, audio: bytes, taxa: int, canais: int) -> stt.SpeechResult | None:
+        """Texto da nuvem; None = usar o STT de reserva (falhou, demorou ou o áudio é longo demais)."""
+        if not audio or len(audio) > MAX_NUVEM_BYTES:
+            return None
+        inicio = time.monotonic()
+        try:
+            texto = await self.entry.runtime_data.cliente.voz_texto(audio, taxa, canais)
+        except ErroConexao as err:
+            _LOGGER.warning("Walter (voz): fala na nuvem falhou (%s); usando o STT de reserva", err)
+            return None
+        _LOGGER.debug("Walter (voz): nuvem em %.2f s", time.monotonic() - inicio)
+        return stt.SpeechResult(texto, stt.SpeechResultState.SUCCESS)
+
+    @staticmethod
+    async def _na_base(base: Any, metadata: stt.SpeechMetadata, audio: AsyncIterable[bytes]) -> stt.SpeechResult:
+        if isinstance(base, stt.SpeechToTextEntity):
+            return await base.internal_async_process_audio_stream(metadata, audio)
+        return await base.async_process_audio_stream(metadata, audio)  # provedor antigo (legacy)
+
+    def _lembrar_voz(self, resultado: stt.SpeechResult, audio: bytes, taxa: int, canais: int) -> None:
+        if resultado.text and audio:
+            tarefa = asyncio.create_task(self._token(audio, taxa, canais))
+            self.entry.runtime_data.voz = VozRecente(normalizar(resultado.text), tarefa, time.monotonic())
 
     async def _token(self, audio: bytes, taxa: int, canais: int) -> str | None:
         try:
@@ -112,3 +149,9 @@ class WalterVozSTT(stt.SpeechToTextEntity):
         except ErroConexao as err:
             _LOGGER.warning("Walter (voz): add-on não recebeu o áudio: %s", err)
             return None
+
+
+async def _repetir(audio: bytes, pedaco: int = 3200) -> AsyncIterable[bytes]:
+    """Entrega de novo, em pedaços de 100 ms, o áudio já recebido (para o STT de reserva)."""
+    for i in range(0, len(audio), pedaco):
+        yield audio[i: i + pedaco]

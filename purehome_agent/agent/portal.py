@@ -84,6 +84,26 @@ class PortalClient:
         )
 
 
+    async def transcrever(self, wav: bytes) -> str:
+        """Fala na nuvem (1.9.0): WAV do pedido -> texto. O portal repassa à Groq; erro vira PortalError."""
+        try:
+            async with self.session.post(
+                f"{self.base}/api/agent/stt", data=wav, headers={**self._headers(), "Content-Type": "audio/wav"},
+                timeout=aiohttp.ClientTimeout(total=12),
+            ) as resp:
+                try:
+                    data = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                if resp.status >= 400:
+                    raise PortalError(str(data.get("error") or f"HTTP {resp.status}"), resp.status)
+                return str(data.get("text") or "").strip()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            raise PortalError(f"Portal inacessível ({type(e).__name__})", retry=True) from e
+
+
 class Backoff:
     """Backoff exponencial: 5 s, 10 s, 20 s... até 5 min."""
 

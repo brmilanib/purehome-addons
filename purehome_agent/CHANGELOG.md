@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.9.0
+
+- **Fala na nuvem (mais rápida).** Nova opção "Fala na nuvem" na integração Walter (Configurar). Ligada, o áudio do
+  pedido vai pelo portal da PureHome para o Whisper large-v3-turbo na nuvem, em menos de um segundo, no lugar dos ~7 s
+  do Whisper no próprio equipamento. O add-on usa o mesmo acesso que já tem ao portal; nenhuma chave nova no cliente.
+- **O STT da casa vira reserva.** Se a nuvem falhar, demorar mais de 10 s ou o pedido passar de 30 s, o mesmo áudio vai
+  na hora para o STT escolhido nas opções, como antes. O áudio não é guardado em lugar nenhum.
+- No assistente de voz, use o STT **"Walter Voz"** para valer a opção.
+
 ## 1.8.2
 
 - **"Põe X no YouTube" troca o vídeo de verdade.** Na Fire TV, a página de busca não trocava o vídeo que já estava
