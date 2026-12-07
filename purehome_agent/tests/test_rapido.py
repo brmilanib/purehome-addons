@@ -82,6 +82,15 @@ class TestInterpretar(Base):
             mod.TIMEOUT_S = antes
         self.assertIsNone(await r.decidir("acende a luz do escritório", FERR, "ctx"))  # erro do portal
 
+    async def test_lista_de_aparelhos_vai_enxuta_com_as_regras_da_casa(self) -> None:
+        ctx = ("Static Context: An overview\n- names: Frente escritório\n  domain: light\n  areas: Administrativo\n"
+               "- names: Portão\n  domain: cover\n")
+        s = mod.montar_sistema(FERR, ctx, "Escritório e diretoria são o mesmo lugar.")
+        self.assertIn("Frente escritório | light | Administrativo\nPortão | cover", s)
+        self.assertNotIn("Static Context", s)
+        self.assertIn("diretoria são o mesmo lugar", s)
+        self.assertIn("sem lista", mod.aparelhos("sem lista"))  # formato desconhecido: vai como veio
+
     async def test_pouca_certeza_vai_para_o_claude(self) -> None:
         r = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"}, 0.5)]))
         self.assertIsNone(await r.decidir("acende aquela luz lá", FERR, "ctx"))
