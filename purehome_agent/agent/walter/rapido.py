@@ -25,9 +25,9 @@ from .mapa import normalizar
 log = logging.getLogger("purehome.walter")
 
 TIMEOUT_S = 2.0          # passou disso, segue pelo Claude (a pessoa não espera duas vezes)
-CERTEZA_MIN = 0.8
+CERTEZA_MIN = 0.85
 MAX_PALAVRAS = 14        # frase comprida é conversa ou pedido composto: Claude
-MAX_CATALOGO = 40_000    # letras de contexto do HA mandadas ao modelo rápido
+MAX_CATALOGO = 12_000    # letras da lista de aparelhos mandada ao modelo rápido (a conta da Groq limita por minuto)
 MAX_FRASES = 300         # frases lembradas (camada 0)
 # só olhar ou perguntar não é comando: essas ferramentas devolvem dados que o Claude precisa transformar em resposta
 CONSULTA = re.compile(r"^(?:\w+__)?(?:Hass)?Get|^script__(?:verificar|consultar|ver|estado|status)_")
@@ -48,7 +48,8 @@ Use "rapida" só quando TUDO isto for verdade:
 - existe no catálogo uma ferramenta que faz exatamente isso, e o alvo (aparelho, cômodo ou script) está claro;
 - os argumentos usam só campos que a ferramenta aceita, com nomes de aparelho e cômodo exatamente como aparecem no \
 contexto do Home Assistant.
-Quando houver um script feito para o pedido (ex.: "desligar luzes" de um cômodo), prefira o script.
+Quando houver um script feito para o pedido (ex.: "desligar luzes" de um cômodo), prefira o script. "A luz" ou "as \
+luzes" de um cômodo são todas as luzes dele (use o script do cômodo ou a área com domain light), nunca uma só.
 
 Use "claude" (com certeza 0 e sem os outros campos) em todos os outros casos: perguntas, estado de aparelhos, câmera, \
 conversa, lembretes, memórias, dois pedidos na mesma frase, alvo ambíguo ou que não está no catálogo, ou qualquer dúvida.
@@ -71,6 +72,7 @@ class Decisao:
 class Rapido:
     """`perguntar(sistema, pedido)` devolve o texto JSON do modelo rápido (falha = exceção)."""
     perguntar: Callable[[str, str], Awaitable[str]]
+    regras_da_casa: str = ""   # instruções do dono ("escritório e diretoria são o mesmo lugar")
     frases: OrderedDict[str, Decisao] = field(default_factory=OrderedDict)
     ultima_fala: str = ""
 
@@ -92,7 +94,7 @@ class Rapido:
         inicio = time.monotonic()
         try:
             texto = await asyncio.wait_for(
-                self.perguntar(montar_sistema(validas.values(), prompt_ha),
+                self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa),
                                (f"[o pedido veio do cômodo: {comodo}]\n" if comodo else "") + comando), TIMEOUT_S)
             d = interpretar(texto, validas)
         except asyncio.TimeoutError:
@@ -102,6 +104,7 @@ class Rapido:
             log.info("Rápido: indisponível (%s); segue pelo Claude", str(e)[:120])
             return None
         ms = int((time.monotonic() - inicio) * 1000)
+        log.debug("Rápido: contexto de %d letras", len(prompt_ha))
         if d is None:
             log.info("Rápido (%d ms): não é comando simples; segue pelo Claude", ms)
             return None
@@ -131,14 +134,35 @@ def _chave(comando: str, comodo: str) -> str:
     return normalizar(comodo) + "|" + " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
 
 
-def montar_sistema(ferramentas: Any, prompt_ha: str) -> str:
+def aparelhos(prompt_ha: str) -> str:
+    """Lista de aparelhos expostos do prompt do Assist (YAML) -> uma linha curta por aparelho: nome | tipo | cômodo."""
+    linhas, atual = [], {}
+
+    def fechar() -> None:
+        if atual.get("names"):
+            linhas.append(" | ".join(x for x in (atual["names"], atual.get("domain", ""), atual.get("areas", "")) if x))
+
+    for bruta in prompt_ha.splitlines():
+        m = re.match(r"^(- |  )(names|domain|areas): *(.*)$", bruta)
+        if not m:
+            continue
+        if m.group(1) == "- ":
+            fechar()
+            atual = {}
+        atual[m.group(2)] = m.group(3).strip().strip("'\"")
+    fechar()
+    return "\n".join(linhas) if linhas else prompt_ha.strip()
+
+
+def montar_sistema(ferramentas: Any, prompt_ha: str, regras_da_casa: str = "") -> str:
     linhas = []
     for f in ferramentas:
         campos = ", ".join((f.get("input_schema") or {}).get("properties") or {})
-        desc = " ".join(str(f.get("description") or "").split())[:160]
+        desc = " ".join(str(f.get("description") or "").split())[:100]
         linhas.append(f"- {f.get('name')}({campos}){': ' + desc if desc else ''}")
-    return (f"{REGRAS}\n\nCATÁLOGO DE FERRAMENTAS:\n" + "\n".join(linhas) +
-            "\n\nCONTEXTO DO HOME ASSISTANT (aparelhos e cômodos):\n" + prompt_ha.strip()[:MAX_CATALOGO])
+    casa = f"\n\nREGRAS DESTA CASA (valem para escolher o alvo):\n{regras_da_casa.strip()[:2000]}" if regras_da_casa.strip() else ""
+    return (f"{REGRAS}{casa}\n\nCATÁLOGO DE FERRAMENTAS:\n" + "\n".join(linhas) +
+            "\n\nAPARELHOS (nome | tipo | cômodo):\n" + aparelhos(prompt_ha)[:MAX_CATALOGO])
 
 
 def interpretar(texto: str, validas: dict[str, dict[str, Any]]) -> Decisao | None:

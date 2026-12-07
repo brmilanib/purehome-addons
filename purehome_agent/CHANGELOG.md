@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.2
+
+- Caminho rápido mais certeiro: o modelo rápido agora recebe as "Instruções extras" da casa (ex.: "escritório e
+  diretoria são o mesmo lugar") e a regra de que "a luz do cômodo" são todas as luzes dele. Certeza mínima de 0,85.
+- Lista de aparelhos enviada ao modelo rápido bem menor (uma linha por aparelho), para caber no limite por minuto da
+  conta da Groq.
+
 ## 1.12.1
 
 - Caminho rápido: comandos de luz ("acende a luz do escritório") estavam indo direto ao Claude por uma trava a mais
