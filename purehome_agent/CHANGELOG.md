@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.11.2
+
+- **Scripts respondem na hora, como a Alexa.** Script de ação (cenas, "desligar luzes da diretoria", abrir portão) é
+  disparado e o Walter já responde, sem esperar o script terminar (o da diretoria leva uns 10 s). Scripts de consulta
+  (verificar_, consultar_, ver_, estado_, status_) continuam esperando, porque devolvem o que o Walter vai falar.
+- Reinicie o Home Assistant depois de atualizar o add-on.
+
 ## 1.11.1
 
 - **Frase de espera mais cedo, curta e variada.** Pergunta de câmera (carros, alguém, pessoa, câmera) faz o Walter

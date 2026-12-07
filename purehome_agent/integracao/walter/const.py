@@ -24,3 +24,5 @@ FRASES_CAMERA = (
 )
 # pergunta que com certeza vai olhar a câmera: a frase sai na hora, sem esperar o cérebro decidir
 PALAVRAS_CAMERA = r"c[aâ]mera|carros?\b|algu[eé]m|pessoas?\b|\bgente\b|quem (est[aá]|t[aá])|ve[ií]culos?"
+# 1.11.2: script de ação (não de consulta) é disparado e o Walter responde na hora, como a Alexa
+SCRIPT_CONSULTA = r"script__(verificar|consultar|ver|estado|status)_"
