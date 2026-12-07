@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.11.1
+
+- **Frase de espera mais cedo, curta e variada.** Pergunta de câmera (carros, alguém, pessoa, câmera) faz o Walter
+  falar na hora ("Deixa eu olhar a câmera.", "Já olho a câmera."...), sem esperar o cérebro decidir; o resto ganha a
+  frase depois de 2 s em vez de 2,5 s. São 8 frases de cada tipo, curtas, e a mesma não sai duas vezes seguidas.
+- Reinicie o Home Assistant depois de atualizar o add-on.
+
 ## 1.11.0
 
 - **O Walter não fica mais mudo quando demora.** Se a resposta passar de 2,5 s, ele fala na hora uma frase de espera

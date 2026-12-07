@@ -12,15 +12,15 @@ MAX_NUVEM_BYTES = 30 * 16000 * 2  # pedido de até 30 s vai para a nuvem; mais q
 TIMEOUT_NUVEM_S = 10           # se a nuvem não responder nisso, o STT local entra
 MAX_AUDIO_BYTES = 10 * 16000 * 2  # cópia do áudio para a assinatura de voz: até 10 s
 VOZ_VALIDADE_S = 30.0          # o texto da conversa precisa bater com o do STT de até 30 s atrás
-ESPERA_FALA_S = 2.5            # 1.11.0: resposta demorando mais que isso -> o Walter fala uma frase de espera
-# cada frase passa de 60 letras: é o que faz o HA começar a falar na hora, antes da resposta final
+ESPERA_FALA_S = 2.0            # 1.11.0: resposta demorando mais que isso -> o Walter fala uma frase de espera
+# 1.11.1: frases curtas e variadas (o HA começa a falar na hora por causa de uma chamada externa "aguardar" logo depois)
 FRASES_ESPERA = (
-    "Opa, só um instante, estou analisando isso agora para te responder certinho.",
-    "Deixa eu ver isso aqui rapidinho, aguarda só um momento que eu já te respondo.",
-    "Um momento, estou verificando aqui no sistema da casa e já te falo, tá bom?",
+    "Só um instante.", "Um segundinho.", "Já vejo isso.", "Deixa comigo, um momento.", "Peraí, já te falo.",
+    "Hum, deixa eu ver.", "Um momentinho.", "Já te digo.",
 )
 FRASES_CAMERA = (
-    "Opa, deixa eu dar uma olhada na câmera agora, aguarda só um instante, tá?",
-    "Estou acessando a câmera agora, só um momento que eu já te digo o que aparece.",
-    "Um instante, estou analisando a imagem da câmera para te responder certinho.",
+    "Deixa eu olhar a câmera.", "Já olho a câmera.", "Olhando a câmera agora.", "Um instante, vendo a câmera.",
+    "Abrindo a câmera aqui.", "Peraí, vou espiar a câmera.", "Vou conferir na câmera.", "Deixa eu ver na câmera.",
 )
+# pergunta que com certeza vai olhar a câmera: a frase sai na hora, sem esperar o cérebro decidir
+PALAVRAS_CAMERA = r"c[aâ]mera|carros?\b|algu[eé]m|pessoas?\b|\bgente\b|quem (est[aá]|t[aá])|ve[ií]culos?"

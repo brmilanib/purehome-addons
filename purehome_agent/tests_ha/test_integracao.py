@@ -102,15 +102,52 @@ async def test_resposta_demorada_fala_frase_de_espera_antes(hass: HomeAssistant,
     faladas: list[str] = []
     original = conv._Espera.falar
 
-    async def espiar(self, texto: str) -> None:
+    async def espiar(self, texto: str, espera: bool = False) -> None:
         faladas.append(texto)
-        await original(self, texto)
+        await original(self, texto, espera)
 
     with patch.object(conv, "ESPERA_FALA_S", 0.01), patch.object(conv._Espera, "falar", espiar):
-        r = await conversation.async_converse(hass, "quantos carros tem", None, Context(), language="pt-BR",
+        r = await conversation.async_converse(hass, "vai chover hoje", None, Context(), language="pt-BR",
                                               agent_id="conversation.walter")
     assert faladas[0] in FRASES_ESPERA and faladas[1] == "Tem três carros."
     assert r.response.speech["plain"]["speech"] == "Tem três carros."
+
+
+async def test_pergunta_de_camera_fala_na_hora_e_liga_a_fala_em_fluxo(hass: HomeAssistant, aioclient_mock) -> None:
+    from homeassistant.helpers import chat_session
+
+    from custom_components.walter.const import FRASES_CAMERA
+
+    entry = await _preparar(hass)
+
+    async def devagar(*_a, **_k) -> dict:
+        await asyncio.sleep(0.05)
+        return {"tipo": "resposta", "texto": "Tem três carros.", "continuar": False}
+
+    entry.runtime_data.cliente.conversar = devagar
+    deltas: list[dict] = []
+    # como o pipeline de voz do HA: a frase curta precisa vir seguida de tool_calls para a fala começar na hora
+    with chat_session.async_get_chat_session(hass) as sessao, conversation.async_get_chat_log(
+        hass, sessao, chat_log_delta_listener=lambda _log, d: deltas.append(d)
+    ):
+        r = await conversation.async_converse(hass, "quantos carros tem na frente", sessao.conversation_id, Context(),
+                                              language="pt-BR", agent_id="conversation.walter")
+    falas = [d["content"] for d in deltas if d.get("content")]
+    assert falas[0] in FRASES_CAMERA and falas[-1] == "Tem três carros."
+    i = next(n for n, d in enumerate(deltas) if d.get("content") == falas[0])
+    assert any(d.get("tool_calls") for d in deltas[i:]), deltas
+    assert r.response.speech["plain"]["speech"] == "Tem três carros."
+    # a conversa segue normal depois (a chamada "aguardar" fica no histórico sem atrapalhar)
+    r2 = await conversation.async_converse(hass, "e agora", r.conversation_id, Context(), language="pt-BR",
+                                           agent_id="conversation.walter")
+    assert r2.response.speech["plain"]["speech"] == "Tem três carros."
+
+
+def test_frase_de_espera_nao_repete_seguida() -> None:
+    from custom_components.walter.conversation import _Espera
+
+    frases = [_Espera.sortear(True) for _ in range(30)]
+    assert all(a != b for a, b in zip(frases, frases[1:]))
 
 
 async def test_resposta_rapida_sem_frase_de_espera(hass: HomeAssistant, aioclient_mock) -> None:
