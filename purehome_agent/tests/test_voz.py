@@ -303,6 +303,8 @@ class TestIdentidade(BaseVoz):
         self.assertFalse(e_sensivel_assist("HassTurnOn", {"name": "Luz da portaria"}))
         # 1.8.1: script exposto sem argumentos e cover da área inteira
         self.assertTrue(e_sensivel_assist("script__abrir_portao", {}))
+        self.assertFalse(e_sensivel_assist("script__verificar_portao", {"olhar_camera": True}))
+        self.assertFalse(e_sensivel_assist("GetLiveContext", {}))
         self.assertTrue(e_sensivel_assist("intent__HassTurnOn", {"area": "Garagem", "domain": ["cover"]}))
         self.assertFalse(e_sensivel_assist("intent__HassTurnOn", {"area": "Sala", "domain": ["cover"],
                                                                   "device_class": ["curtain"]}))
