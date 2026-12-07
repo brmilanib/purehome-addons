@@ -199,10 +199,10 @@ class Cerebro:
         if self.rapido is None or s.perguntou or s.quem.modo_conhecer or e_correcao(comando):
             return None
         mapa = self.ferramentas.mapa
-        if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume, luz sem cômodo)
+        if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume)
                 mapa.decidir_youtube(comando, s.quem.area) is not None
-                or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None
-                or (LUZES_PEDIDO.search(normalizar(comando)) and not mapa.comodo_citado(comando))):
+                or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None):
+            log.info("Rápido: YouTube ou volume, o código já escolhe o aparelho; segue pelo Claude")
             return None
         d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area)
         if d is None or self._identidade_assist(s, d.ferramenta, d.args):
