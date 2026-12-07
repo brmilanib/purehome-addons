@@ -120,10 +120,10 @@ class BaseVoz(unittest.TestCase):
         self.tmp.cleanup()
 
     def falar(self, est: v.EstadoVoz, quem: str | None, frase: str, pessoa_id: int | None = None,
-              agora: float = 0.0) -> str | None:
+              agora: float = 0.0, ha_user: bool = False) -> str | None:
         tok = self.voz.receber_audio(_som(quem)) if quem else None
         self.voz.preparar(est, tok, agora)
-        return self.voz.tratar(est, frase, pessoa_id, False, agora)
+        return self.voz.tratar(est, frase, pessoa_id, ha_user, agora)
 
     def cadastrar(self, quem: str, pessoa_id: int) -> None:
         est = v.EstadoVoz()
@@ -194,6 +194,21 @@ class TestCadastro(BaseVoz):
         self.falar(est, "bruno", "aprende minha voz", self.bruno.id, agora=0)
         self.assertIsNone(self.falar(est, "bruno", "sim", self.bruno.id, agora=v.ETAPA_TTL_S + 1))  # esqueceu
 
+    def test_nao_toma_o_lugar_de_quem_ja_tem_voz(self) -> None:
+        self.cadastrar("bruno", self.bruno.id)
+        [(_, antes)] = self.banco.vozes("falso:1")
+        est = v.EstadoVoz()
+        self.falar(est, "estranho", "aprende minha voz")
+        r = self.falar(est, "estranho", "Meu nome é Bruno")
+        self.assertIn("já tenho a voz de Bruno", r)
+        self.assertIsNone(est.etapa)
+        # dizendo "eu sou o Bruno" antes (pessoa_id vem da conversa, não da voz): também não
+        self.assertIn("já tenho a voz de Bruno", self.falar(est, "estranho", "aprende minha voz", self.bruno.id))
+        self.assertEqual(self.banco.vozes("falso:1"), [(self.bruno.id, antes)])
+        self.assertEqual([c.aceito for c in self.banco.consentimentos(self.bruno.id, "voz")], [True])
+        # o próprio Bruno, reconhecido pela voz, pode refazer
+        self.assertEqual(self.falar(est, "bruno", "aprende minha voz", self.bruno.id), v.PERGUNTA_CONSENTIMENTO)
+
     def test_desligado_ou_sem_motor(self) -> None:
         est = v.EstadoVoz()
         desligado = v.Voz(self.banco, ExtratorFalso(), ligado=False, sensiveis="voz")
@@ -215,14 +230,24 @@ class TestEsquecer(BaseVoz):
         self.assertIsNotNone(cs[0].revogado)            # o sim de antes fica marcado como revogado
         self.assertEqual(cs[-1].pergunta, "esquece minha voz")
 
-    def test_sem_saber_quem_e_pergunta_o_nome(self) -> None:
+    def test_voz_desconhecida_nao_apaga_a_de_outra_pessoa(self) -> None:
         ana = self.banco.salvar_pessoa("Ana")
         self.cadastrar("ana", ana.id)
         est = v.EstadoVoz()
-        self.assertIn("Diga o nome", self.falar(est, "estranho", "apaga minha voz"))
-        self.assertIn("esqueci a voz de Ana", self.falar(est, "estranho", "Ana"))
+        self.assertEqual(self.falar(est, "estranho", "apaga minha voz"), v.SO_PELO_APP)
+        self.assertEqual(self.falar(est, "estranho", "apaga minha voz", ana.id), v.SO_PELO_APP)  # "sou a Ana" não vale
+        self.assertTrue(self.banco.tem_voz(ana.id))
+        self.assertEqual(self.banco.consentimentos(ana.id, "voz")[-1].revogado, None)
+
+    def test_pelo_app_pergunta_o_nome(self) -> None:
+        ana = self.banco.salvar_pessoa("Ana")
+        self.cadastrar("ana", ana.id)
+        est = v.EstadoVoz()
+        self.assertIn("Diga o nome", self.falar(est, None, "apaga minha voz", ha_user=True))
+        self.assertIn("esqueci a voz de Ana", self.falar(est, None, "Ana", ha_user=True))
         self.assertFalse(self.banco.tem_voz(ana.id))
-        self.assertIn("Não achei", (self.falar(est, None, "esquece minha voz"), self.falar(est, None, "Zé"))[1])
+        self.falar(est, None, "esquece minha voz", ha_user=True)
+        self.assertIn("Não achei", self.falar(est, None, "Zé", ha_user=True))
 
 
 class TestIdentidade(BaseVoz):
@@ -276,6 +301,13 @@ class TestIdentidade(BaseVoz):
         self.assertFalse(e_sensivel_assist("HassTurnOn", {"name": "Luz da sala", "domain": ["light"]}))
         self.assertFalse(e_sensivel_assist("HassGetCurrentTime", {}))
         self.assertFalse(e_sensivel_assist("HassTurnOn", {"name": "Luz da portaria"}))
+        # 1.8.1: script exposto sem argumentos e cover da área inteira
+        self.assertTrue(e_sensivel_assist("script__abrir_portao", {}))
+        self.assertTrue(e_sensivel_assist("intent__HassTurnOn", {"area": "Garagem", "domain": ["cover"]}))
+        self.assertFalse(e_sensivel_assist("intent__HassTurnOn", {"area": "Sala", "domain": ["cover"],
+                                                                  "device_class": ["curtain"]}))
+        self.assertFalse(e_sensivel_assist("intent__HassTurnOn", {"name": "Cortina da sala", "domain": ["cover"]}))
+        self.assertFalse(e_sensivel_assist("script__ligar_telao", {}))
 
 
 class TestNoCerebroEFerramentas(Base):
