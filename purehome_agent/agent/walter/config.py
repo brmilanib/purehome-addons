@@ -27,6 +27,7 @@ class OpcoesWalter:
     entidade_clima: str = ""
     mapa_da_casa: bool = True
     cenas_pela_voz: bool = False
+    caminho_rapido: bool = True
     voz_reconhecer: bool = False      # 1.8.0: reconhecer quem fala pela voz
     acoes_sensiveis: str = "app"  # portão/porta/fechadura/alarme: "app" (só logado), "voz" ou "livre"
     vigia_camera: str = ""            # 1.10.0: câmera vigiada (vazio = desligado)
@@ -69,6 +70,7 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         entidade_clima=str(raw.get("entidade_clima") or "").strip(),
         mapa_da_casa=bool(raw.get("mapa_da_casa", True)),
         cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
+        caminho_rapido=bool(raw.get("caminho_rapido", True)),
         voz_reconhecer=bool(raw.get("voz_reconhecer", False)),
         acoes_sensiveis=_modo_sensivel(raw.get("acoes_sensiveis")),
         vigia_camera=str(raw.get("vigia_camera") or "").strip(),

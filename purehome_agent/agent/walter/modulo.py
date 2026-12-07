@@ -22,6 +22,7 @@ from .ferramentas import Ferramentas
 from .ha import HACoreREST, HAErro, ListaCompras
 from .instalador import instalar
 from .mapa import MapaCasa
+from .rapido import Rapido
 from .servidor import criar_app
 from .voz import Voz, carregar_extrator
 
@@ -74,6 +75,17 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
             raise PortalError("add-on ainda não está registrado no portal")
         o = load_options()
         return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).transcrever(wav)
+
+    async def perguntar_rapido(sistema: str, pedido: str) -> str:
+        estado = StateStore().load()
+        if estado is None:
+            raise PortalError("add-on ainda não está registrado no portal")
+        o = load_options()
+        return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).rapido(sistema, pedido)
+
+    if opts.caminho_rapido:
+        cerebro.rapido = Rapido(perguntar_rapido)
+        log.info("Caminho rápido ligado: comando simples é decidido pelo modelo rápido, o resto segue pelo Claude.")
 
     runner = web.AppRunner(criar_app(cerebro, token, transcrever), access_log=None)
     await runner.setup()

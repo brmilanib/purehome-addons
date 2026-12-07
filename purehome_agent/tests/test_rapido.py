@@ -1,0 +1,151 @@
+"""Caminho rápido (1.12.0): comando simples decidido pelo modelo rápido, sem passar pelo Claude.
+
+Rodar (na pasta purehome_agent):  python -m unittest tests.test_rapido -v
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from agent.walter import rapido as mod  # noqa: E402
+from agent.walter.cerebro import PedidoFerramentas, Resposta  # noqa: E402
+from agent.walter.rapido import Rapido, interpretar  # noqa: E402
+from test_walter import Base, msg, texto  # noqa: E402
+
+LIGAR = {"name": "intent__HassTurnOn", "description": "Liga um aparelho",
+         "input_schema": {"type": "object", "properties": {"name": {}, "area": {}, "domain": {}}}}
+CENA = {"name": "script__diretoria_desligar_luzes", "description": "Desliga as luzes da diretoria",
+        "input_schema": {"type": "object", "properties": {}}}
+OLHAR = {"name": "script__verificar_portao", "description": "Olha o portão",
+         "input_schema": {"type": "object", "properties": {"olhar_camera": {}}}}
+ABRIR = {"name": "script__abrir_portao", "description": "Abre o portão", "input_schema": {"type": "object", "properties": {}}}
+FERR = [LIGAR, CENA, OLHAR, ABRIR]
+
+
+def decisao(ferramenta: str, args: dict[str, Any], certeza: float = 0.95) -> str:
+    return json.dumps({"rota": "rapida", "ferramenta": ferramenta, "args": args, "certeza": certeza,
+                       "falas": ["Pronto.", "Feito.", "Luz acesa."]})
+
+
+class ModeloFalso:
+    def __init__(self, respostas: list[Any]) -> None:
+        self.respostas, self.pedidos = list(respostas), []
+
+    async def __call__(self, sistema: str, pedido: str) -> str:
+        self.pedidos.append((sistema, pedido))
+        r = self.respostas.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        if isinstance(r, float):
+            await asyncio.sleep(r)
+            return "{}"
+        return r
+
+
+class TestInterpretar(Base):
+    async def test_so_aceita_o_que_esta_no_catalogo(self) -> None:
+        validas = {f["name"]: f for f in FERR}
+        d = interpretar(decisao("intent__HassTurnOn", {"name": "Escritório", "area": ""}), validas)
+        self.assertEqual((d.ferramenta, d.args), ("intent__HassTurnOn", {"name": "Escritório"}))
+        self.assertIsNone(interpretar(decisao("intent__Inventada", {"name": "x"}), validas))
+        self.assertIsNone(interpretar(decisao("intent__HassTurnOn", {"brilho": 3}), validas))   # campo que não existe
+        self.assertIsNone(interpretar(decisao("intent__HassTurnOn", {}), validas))              # sem alvo: casa inteira
+        self.assertIsNone(interpretar('{"rota": "claude"}', validas))
+        self.assertIsNone(interpretar("não é json", validas))
+        self.assertIsNotNone(interpretar(decisao("script__diretoria_desligar_luzes", {}), validas))
+
+    async def test_pergunta_e_frase_longa_nem_chegam_ao_modelo(self) -> None:
+        modelo = ModeloFalso([])
+        r = Rapido(modelo)
+        for frase in ("quantos carros tem na frente da loja", "o portão está fechado?", "olha a câmera do portão",
+                      "acende a luz e depois fecha o portão", "me lembra de ligar para o cliente amanhã",
+                      " ".join(["palavra"] * 20)):
+            self.assertIsNone(await r.decidir(frase, FERR, "ctx"), frase)
+        self.assertEqual(modelo.pedidos, [])
+
+    async def test_consulta_fica_fora_do_catalogo_e_demora_cai_no_claude(self) -> None:
+        modelo = ModeloFalso([decisao("script__verificar_portao", {"olhar_camera": True}), 5.0, RuntimeError("fora")])
+        r = Rapido(modelo)
+        self.assertIsNone(await r.decidir("verifica o portão", FERR, "ctx"))
+        self.assertNotIn("script__verificar_portao", modelo.pedidos[0][0])
+        antes = mod.TIMEOUT_S
+        mod.TIMEOUT_S = 0.05
+        try:
+            self.assertIsNone(await r.decidir("acende a luz do escritório", FERR, "ctx"))
+        finally:
+            mod.TIMEOUT_S = antes
+        self.assertIsNone(await r.decidir("acende a luz do escritório", FERR, "ctx"))  # erro do portal
+
+    async def test_pouca_certeza_vai_para_o_claude(self) -> None:
+        r = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"}, 0.5)]))
+        self.assertIsNone(await r.decidir("acende aquela luz lá", FERR, "ctx"))
+
+
+class TestNoCerebro(Base):
+    async def test_comando_simples_nao_passa_pelo_claude_e_a_frase_fica_lembrada(self) -> None:
+        cer, claude = await self.cerebro([])
+        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"})])
+        cer.rapido = Rapido(modelo)
+        r = await cer.conversar("c1", "acende a luz do escritório", FERR, "Entidades: Escritório")
+        self.assertIsInstance(r, PedidoFerramentas)
+        self.assertEqual(r.chamadas[0]["nome"], "intent__HassTurnOn")
+        self.assertIn("Entidades: Escritório", modelo.pedidos[0][0])
+        fim = await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
+        self.assertIsInstance(fim, Resposta)
+        self.assertIn(fim.texto, ("Pronto.", "Feito.", "Luz acesa."))
+        self.assertEqual(claude.pedidos, [])
+        # a mesma frase de novo: nem o modelo rápido é chamado, e a confirmação não repete
+        r2 = await cer.conversar("c1", "Acende a luz do escritório.", FERR, "Entidades: Escritório")
+        fim2 = await cer.continuar(r2.rodada, [{"id": r2.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        self.assertEqual(len(modelo.pedidos), 1)
+        self.assertNotEqual(fim2.texto, fim.texto)
+
+    async def test_depois_do_atalho_o_claude_sabe_o_que_ja_foi_feito(self) -> None:
+        cer, claude = await self.cerebro([msg([texto("A do meio é a principal.")])])
+        cer.rapido = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"})]))
+        r = await cer.conversar("c1", "acende a luz do escritório", FERR, "ctx")
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        await cer.conversar("c1", "qual delas é a principal?", FERR, "ctx")
+        mensagens = claude.pedidos[0]["messages"]
+        self.assertIn("já foi executado", mensagens[0]["content"][0]["text"])
+        self.assertEqual(mensagens[1]["role"], "assistant")
+
+    async def test_erro_no_home_assistant_cai_no_claude_e_esquece_a_frase(self) -> None:
+        cer, claude = await self.cerebro([msg([texto("Não achei essa luz. Qual cômodo?")])])
+        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritorio errado"})])
+        cer.rapido = Rapido(modelo)
+        r = await cer.conversar("c1", "acende a luz do escritório", FERR, "ctx")
+        fim = await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"error": "x"}, "erro": True}])
+        self.assertEqual(fim, Resposta("Não achei essa luz. Qual cômodo?", True))
+        self.assertEqual(claude.pedidos[0]["messages"][0]["content"][1]["text"], "acende a luz do escritório")
+        self.assertEqual(cer.rapido.frases, {})
+        # resposta a uma pergunta do Walter não é comando novo: vai direto ao Claude
+        claude.roteiro.append(msg([texto("Beleza.")]))
+        await cer.conversar("c1", "o da frente", FERR, "ctx")
+        self.assertEqual(len(modelo.pedidos), 1)
+
+    async def test_portao_travado_pela_voz_nao_usa_o_atalho(self) -> None:
+        from agent.walter.voz import Voz
+
+        cer, claude = await self.cerebro([msg([texto("Pela voz não dá para abrir o portão.")])])
+        cer.ferramentas.voz = Voz(self.banco, None, False, "app", "Walter")
+        cer.rapido = Rapido(ModeloFalso([decisao("script__abrir_portao", {})]))
+        r = await cer.conversar("c1", "abre o portão", FERR, "ctx")
+        self.assertEqual(r, Resposta("Pela voz não dá para abrir o portão.", False))
+        self.assertEqual(len(claude.pedidos), 1)
+
+    async def test_sem_caminho_rapido_tudo_como_antes(self) -> None:
+        cer, claude = await self.cerebro([msg([texto("Qual luz?")])])
+        r = await cer.conversar("c1", "acende a luz do escritório", FERR, "ctx")
+        self.assertEqual(r, Resposta("Qual luz?", True))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
