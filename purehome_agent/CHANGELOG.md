@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.2
+
+- **"Põe X no YouTube" troca o vídeo de verdade.** Na Fire TV, a página de busca não trocava o vídeo que já estava
+  tocando nem dava play. Agora o add-on pega o primeiro vídeo da busca (lendo a página de resultados do YouTube, sem
+  chave e sem custo) e abre o link direto, que troca e começa a tocar. Se não conseguir, abre a busca como antes.
+- **O OK depois da busca é pulado** quando o vídeo já abriu direto (no vídeo, ele pausaria).
+- **"Continuou o vídeo antigo" agora conta como falha**, e não como "tocando". O Walter não diz mais que deu certo
+  quando a TV seguiu no vídeo de antes.
+
 ## 1.8.1
 
 Correções de segurança do reconhecimento de voz e do bloqueio de portão, porta, fechadura e alarme.

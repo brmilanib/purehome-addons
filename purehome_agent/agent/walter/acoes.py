@@ -24,6 +24,7 @@ from typing import Any
 
 from .ha import HAErro
 from .mapa import YOUTUBE_SEM_APP, MapaCasa, normalizar
+from .youtube import com_video, primeiro_video, termo_da_busca
 
 log = logging.getLogger("purehome.walter")
 
@@ -93,6 +94,28 @@ class Acoes:
         self.mapa = mapa
         self.ha = mapa.ha
         self._tarefas: set[asyncio.Task[Any]] = set()
+
+    async def _buscar_video(self, termo: str) -> str | None:
+        session = getattr(self.ha, "session", None)
+        return await primeiro_video(session, termo) if session is not None else None
+
+    async def _busca_para_video(self, p: Passo) -> bool:
+        """Busca do YouTube na TV -> link do primeiro vídeo (a Fire TV não troca o vídeo nem dá play pela busca)."""
+        cmd = str(p.dados.get("command", ""))
+        termo = termo_da_busca(cmd) if (p.dominio, p.servico) == ("androidtv", "adb_command") else None
+        if not termo:
+            return False
+        video = await self._buscar_video(termo)
+        if not video:
+            return False
+        p.dados["command"] = com_video(cmd, video)
+        log.info("Walter: busca '%s' no YouTube -> primeiro vídeo %s.", termo, video)
+        return True
+
+    @staticmethod
+    def _ok_na_tv(p: Passo) -> bool:
+        return (p.dominio, p.servico) == ("androidtv", "adb_command") and \
+            str(p.dados.get("command", "")).strip() == "input keyevent KEYCODE_DPAD_CENTER"
 
     # ───────────── montar e checar ─────────────
     def montar(self, brutos: list[dict[str, Any]]) -> tuple[list[Passo], list[str]]:
@@ -228,7 +251,7 @@ class Acoes:
                 if estado == 3 and titulo and titulo == antes and no_app(foco):
                     # ainda é o vídeo que já tocava: espera o novo (sem play, que pausaria o antigo)
                     if tentativa == TENTATIVAS_TOCAR - 1:
-                        return True, f"tocando no YouTube: {titulo} (o mesmo que já estava tocando)"
+                        return False, f"o YouTube continuou no vídeo que já estava tocando ({titulo}); o novo não abriu"
                     continue
                 if estado == 3 and titulo and titulo != antes:
                     return True, f"tocando no YouTube: {titulo}"
@@ -298,8 +321,16 @@ class Acoes:
         return False
 
     async def executar(self, ex: Execucao) -> Execucao:
+        abriu_video: set[str] = set()  # TVs em que a busca virou o link do vídeo
         try:
             for p in ex.passos:
+                if self._ok_na_tv(p) and set(p.entidades) & abriu_video:
+                    # o OK servia para escolher o primeiro resultado da busca; no vídeo, pausaria
+                    log.info("Walter: pulei o OK em %s (o vídeo já abriu direto).", ", ".join(p.entidades))
+                    ex.feitos += 1
+                    continue
+                if await self._busca_para_video(p):
+                    abriu_video.update(p.entidades)
                 if p.dominio == "esperar":
                     await asyncio.sleep(p.espera)
                     ex.feitos += 1

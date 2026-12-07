@@ -114,7 +114,7 @@ class HACasa(HAFalso):
                 self.tela, self.foco = "launcher", "android/com.android.internal.app.ResolverActivity"
             elif self.frio:
                 self.tela, self.foco = "perfil", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
-            elif not self.ignora_link:
+            elif not self.ignora_link and "search_query" not in cmd:  # a busca não troca o vídeo nem dá play
                 self.tela, self.foco = "video", "com.exemplo.youtube.tv/dev.cobalt.app.MainActivity"
                 self.midia = 2 if self.comeca_pausado else 3
                 self.titulo = "Vídeo de teste"
@@ -483,9 +483,52 @@ class TestAcoes(Base):
         quem = Quem()
         await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
         await self.esperar_fundo()
-        self.assertEqual(quem.ultima_sequencia.confirmados,
-                         ["tocando no YouTube: Show antigo (o mesmo que já estava tocando)"])
+        self.assertEqual(quem.ultima_sequencia.confirmados, [])
+        self.assertEqual(quem.ultima_sequencia.falhas,
+                         ["o YouTube continuou no vídeo que já estava tocando (Show antigo); o novo não abriu"])
         self.assertEqual(ha.teclas, [])
+
+    async def test_busca_vira_o_primeiro_video_e_pula_o_ok(self) -> None:
+        ha = self._tocando_outro()
+        termos: list[str] = []
+
+        async def buscar(termo: str) -> str:
+            termos.append(termo)
+            return "HJ_show_123"
+        self.ferr.acoes._buscar_video = buscar
+        busca = "am start -a android.intent.action.VIEW -d https://www.youtube.com/results?search_query=henrique+e+juliano"
+        passos = [{"atalho_id": "", "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+                   "dados_json": json.dumps({"command": busca})},
+                  {"atalho_id": "", "dominio": "esperar", "servico": "", "entity_id": "", "dados_json": '{"segundos": 0.01}'},
+                  {"atalho_id": "", "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+                   "dados_json": '{"command": "input keyevent KEYCODE_DPAD_CENTER"}'}]
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": passos, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(termos, ["henrique e juliano"])
+        abertos = [d["command"] for dm, s, d in ha.chamadas if (dm, s) == ("androidtv", "adb_command")
+                   and str(d.get("command", "")).startswith("am start")]
+        self.assertEqual(abertos, ["am start -a android.intent.action.VIEW -d https://www.youtube.com/watch?v=HJ_show_123 "
+                                   "com.exemplo.youtube.tv"])
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        self.assertEqual(ha.teclas, [])  # o OK do modelo foi pulado (pausaria o vídeo)
+
+    async def test_busca_sem_resultado_abre_a_busca_como_antes(self) -> None:
+        ha = self._tocando_outro()
+
+        async def nada(termo: str) -> None:
+            return None
+        self.ferr.acoes._buscar_video = nada
+        busca = "am start -a android.intent.action.VIEW -d https://www.youtube.com/results?search_query=x"
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": [
+            {"atalho_id": "", "dominio": "androidtv", "servico": "adb_command", "entity_id": TV,
+             "dados_json": json.dumps({"command": busca})}], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        abertos = [d["command"] for dm, s, d in ha.chamadas if (dm, s) == ("androidtv", "adb_command")
+                   and str(d.get("command", "")).startswith("am start")]
+        self.assertTrue(abertos and all("search_query=x" in c for c in abertos), abertos)
+        self.assertEqual(quem.ultima_sequencia.confirmados, [])
 
     async def test_botao_de_youtube_vai_pelo_executor(self) -> None:
         from agent.walter.mapa import Atalho
@@ -544,7 +587,7 @@ class TestOpcaoEPrompt(unittest.TestCase):
 
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
-        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "watch?v=", "luzes_comodo", "Nunca desligue um LED", "input_number", "qualquer coisa", "telão"):
+        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "troca a busca pelo primeiro vídeo", "não mande OK nem play", "luzes_comodo", "Nunca desligue um LED", "input_number", "qualquer coisa", "telão"):
             self.assertIn(trecho, s)
 
 
