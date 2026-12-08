@@ -102,6 +102,7 @@ class Entidade:
     extra: dict[str, Any] = field(default_factory=dict)  # faixa de input_number/number, volume do media_player
     vistas: list[str] = field(default_factory=list)       # vistas dos painéis onde aparece (ajuda quando não tem cômodo)
     comodo_pelo_painel: bool = False                       # cômodo deduzido da vista do painel, não do HA
+    mudou: str = ""                                        # última mudança de estado (ISO), para a manutenção pelo portal
 
     @property
     def led(self) -> bool:
@@ -648,6 +649,7 @@ def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registr
             eid, nome, area, str(d.get("name_by_user") or d.get("name") or ""),
             [str(x) for x in (completo.get("aliases") or []) if x], str((est.get(eid) or {}).get("state", "")),
             bool((expostas.get(eid) or {}).get("conversation")), str(at.get("device_class") or ""), _extra(eid, at))
+        m.entidades[eid].mudou = str((est.get(eid) or {}).get("last_changed") or "")
     for eid, e in est.items():  # entidades sem registro (YAML antigo): só pelo estado
         if eid not in vistos and eid.split(".")[0] in CONTROLAVEIS:
             at = e.get("attributes") or {}

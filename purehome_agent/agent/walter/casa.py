@@ -209,11 +209,19 @@ def para_o_portal(mapa: Any, maximo: int = 2000) -> list[dict[str, Any]]:
     for e in mapa.entidades.values():
         tipo = e.entity_id.split(".")[0]
         if tipo in CONTROLAVEIS and re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", e.entity_id) and e.nome.strip():
+            # cômodo só o do Home Assistant; o deduzido do painel vai como sugestão, para o técnico vincular (1.16.0)
+            do_painel = getattr(e, "comodo_pelo_painel", False)
             # estado só do que a tabela comanda: fechadura destrancada, alarme desarmado e portão aberto não saem da casa
-            saida.append({"entity_id": e.entity_id, "nome": e.nome.strip()[:200], "comodo": (e.area or "")[:120] or None,
-                          "tipo": tipo, "exposto": bool(e.exposta),
-                          "estado": ((e.estado or "")[:60] or None) if tipo in TIPOS else None,
-                          "apelidos": [a.strip()[:80] for a in e.apelidos if a.strip()][:20]})
+            item = {"entity_id": e.entity_id, "nome": e.nome.strip()[:200],
+                    "comodo": None if do_painel else ((e.area or "")[:120] or None),
+                    "tipo": tipo, "exposto": bool(e.exposta),
+                    "estado": ((e.estado or "")[:60] or None) if tipo in TIPOS else None,
+                    "apelidos": [a.strip()[:80] for a in e.apelidos if a.strip()][:20]}
+            if do_painel and e.area:
+                item["sugestao"] = e.area[:120]
+            if tipo in TIPOS and getattr(e, "mudou", ""):
+                item["mudou_em"] = e.mudou[:64]
+            saida.append(item)
     return sorted(saida, key=lambda a: a["entity_id"])[:maximo]
 
 

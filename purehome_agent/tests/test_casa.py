@@ -190,33 +190,99 @@ class TestPortal(Base):
         self.assertFalse(next(a for a in lista if a["entity_id"] == "switch.escondida")["exposto"])  # ...e o que é exposto
         self.assertEqual(lista, sorted(lista, key=lambda a: a["entity_id"]))
 
-    async def test_sincroniza_quando_muda_e_traz_os_apelidos(self) -> None:
+    async def test_formato_com_sugestao_do_painel_e_ultima_mudanca(self) -> None:
+        from agent.walter.casa import para_o_portal
+
+        m = mapa_loja()
+        e = m.entidades["light.sanca"]
+        e.comodo_pelo_painel, e.mudou = True, "2026-12-08T10:00:00+00:00"
+        sanca = next(a for a in para_o_portal(m) if a["entity_id"] == "light.sanca")
+        self.assertIsNone(sanca["comodo"])            # cômodo deduzido do painel não é cômodo do Home Assistant
+        self.assertEqual(sanca["sugestao"], "Loja")   # vai como sugestão, para o técnico vincular
+        self.assertEqual(sanca["mudou_em"], "2026-12-08T10:00:00+00:00")
+
+    async def rodar_sincronia(self, portal: Any, mapa: Any, voltas: int = 3) -> Any:
         import asyncio
         from unittest.mock import patch
 
         from agent.walter import modulo
 
         cer, _ = await self.cerebro([])
-        mapa = MapaFalso(HACasa())
+        passos = [0]
+
+        async def esperar(_s: float) -> None:
+            passos[0] += 1
+            if passos[0] >= voltas:
+                raise asyncio.CancelledError
+
+        async def dormir(_s: float) -> None:
+            return None
+
+        with patch.object(modulo, "_esperar_pedido", esperar), patch.object(modulo.asyncio, "sleep", dormir):
+            with self.assertRaises(asyncio.CancelledError):
+                await modulo._casa_no_portal(mapa, cer, lambda: portal)  # type: ignore[arg-type]
+        return cer
+
+    async def test_sincroniza_quando_muda_e_traz_os_apelidos(self) -> None:
         mandados: list[int] = []
 
         class Portal:
-            async def casa(self, aparelhos: list[dict[str, Any]]) -> dict[str, list[str]]:
+            async def casa(self, aparelhos: list[dict[str, Any]], comodos: Any = None, resultados: Any = None) -> dict[str, Any]:
                 mandados.append(len(aparelhos))
-                return {"light.sanca": ["painel de led"]}
+                return {"apelidos": {"light.sanca": ["painel de led"]}, "pedidos": []}
 
-        passos = [0]
-
-        async def dormir(_s: float) -> None:
-            passos[0] += 1
-            if passos[0] > 3:
-                raise asyncio.CancelledError
-
-        with patch.object(modulo.asyncio, "sleep", dormir):
-            with self.assertRaises(asyncio.CancelledError):
-                await modulo._casa_no_portal(mapa, cer, lambda: Portal())  # type: ignore[arg-type]
+        cer = await self.rodar_sincronia(Portal(), MapaFalso(HACasa()))
         self.assertEqual(len(mandados), 3)  # a cada volta: estados frescos lá, apelidos novos aqui
         self.assertEqual(cer.casa.apelidos_portal, {"light.sanca": ["painel de led"]})
+
+    async def test_pedido_do_portal_e_gravado_no_home_assistant(self) -> None:
+        chamadas: list[tuple[str, dict[str, Any]]] = []
+        recebidos: list[list[dict[str, Any]]] = []
+
+        class WS:
+            async def __aenter__(self) -> "WS":
+                return self
+
+            async def __aexit__(self, *a: Any) -> None:
+                return None
+
+            async def call(self, tipo: str, **dados: Any) -> Any:
+                chamadas.append((tipo, dados))
+                if tipo == "config/area_registry/list":
+                    return [{"area_id": "loja", "name": "Loja"}]
+                if tipo == "config/area_registry/create":
+                    return {"area_id": "copa_nova"}
+                if dados.get("entity_id") == "switch.escondida":
+                    raise RuntimeError("Entity not found")
+                return {}
+
+        pedidos = [
+            {"entity_id": "light.sanca", "comodo": "Copa nova", "nome": "Sanca da copa", "pedido_em": "t1"},
+            {"entity_id": "switch.led_bruno", "comodo": "", "nome": None, "pedido_em": "t2"},       # tirar do cômodo
+            {"entity_id": "lock.social", "comodo": "loja", "nome": "Luz", "pedido_em": "t3"},     # fechadura: nome não
+            {"entity_id": "switch.escondida", "comodo": "Loja", "nome": None, "pedido_em": "t4"},  # o HA recusa
+            {"entity_id": "light.sumiu", "comodo": "Loja", "nome": None, "pedido_em": "t5"},
+        ]
+
+        class Portal:
+            async def casa(self, aparelhos: list[dict[str, Any]], comodos: Any = None, resultados: Any = None) -> dict[str, Any]:
+                recebidos.append(list(resultados or []))
+                return {"apelidos": {}, "pedidos": pedidos if len(recebidos) == 1 else []}
+
+        mapa = MapaFalso(HACasa())
+        mapa.ws_factory = WS  # type: ignore[attr-defined]
+        await self.rodar_sincronia(Portal(), mapa, voltas=1)
+        gravadas = {d["entity_id"]: d for t, d in chamadas if t == "config/entity_registry/update"}
+        self.assertEqual(gravadas["light.sanca"], {"entity_id": "light.sanca", "area_id": "copa_nova", "name": "Sanca da copa"})
+        self.assertEqual(gravadas["switch.led_bruno"], {"entity_id": "switch.led_bruno", "area_id": None})
+        self.assertNotIn("lock.social", gravadas)  # nem o cômodo: o pedido inteiro volta com o erro
+        self.assertEqual(sum(1 for t, _ in chamadas if t == "config/area_registry/create"), 1)
+        erros = {r["entity_id"]: r["erro"] for r in recebidos[1]}  # a segunda chamada leva o resultado de cada pedido
+        self.assertEqual([r["pedido_em"] for r in recebidos[1]], ["t1", "t2", "t3", "t4", "t5"])
+        self.assertEqual((erros["light.sanca"], erros["switch.led_bruno"]), ("", ""))
+        self.assertIn("fechadura", erros["lock.social"])
+        self.assertIn("Entity not found", erros["switch.escondida"])
+        self.assertIn("não está mais", erros["light.sumiu"])
 
 
 class TestNoCerebro(Base):
