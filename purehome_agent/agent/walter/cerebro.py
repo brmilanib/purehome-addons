@@ -74,6 +74,10 @@ NAO_DISSE = ("Não executei: a pessoa não falou em \"{nome}\" nesta conversa, e
              "Se o pedido dela combina com algo que acabou de ser mexido (ex.: o portão que abriu agora há pouco), faça "
              "só isso. Senão pergunte em uma frase curta, por exemplo \"É para {nome}?\", e só execute depois do sim. Se ela disser que é só outro nome para o mesmo lugar "
              "ou aparelho, guarde isso com memoria_lembrar para não perguntar de novo.")
+AR_QUAL = ("Não executei: a casa tem mais de um ar-condicionado ({nomes}) e a pessoa não disse qual, nem está em um "
+           "cômodo que tenha um. Não escolha por ela: pergunte em uma frase curta qual é e só execute depois da resposta.")
+AR_FORA = ("Não executei: {nome} está fora do ar no Home Assistant (indisponível), o comando não chegaria. Avise a "
+           "pessoa em uma frase curta e não diga que fez.")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -343,6 +347,10 @@ class Cerebro:
             return None
         if self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
+        if await self._ar(s, d.ferramenta, d.args):
+            self.rapido.esquecer(comando, s.quem.area)
+            log.info("Rápido: ar sem cômodo dito ou fora do ar; segue pelo Claude")
+            return None
         tid, rodada = "rapido_" + uuid.uuid4().hex[:12], uuid.uuid4().hex
         s.rapido = {"decisao": d, "comando": comando, "prompt_ha": prompt_ha, "id": tid}
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = rodada, [tid], {}
@@ -351,6 +359,42 @@ class Cerebro:
         if d.origem == "memória":
             log.info("Rápido (frase conhecida): %s %s", d.ferramenta, _curto(d.args, 200))
         return PedidoFerramentas(rodada, [{"id": tid, "nome": d.ferramenta, "args": d.args}])
+
+    async def _ar(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
+        """Temperatura do ar (1.16.4). 08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja, que estava fora
+        do ar, e a resposta foi "Pronto". Devolve o aviso quando não é para executar; None = pode seguir.
+
+        Ar por infravermelho ligado no controle aparece desligado no Home Assistant: antes da temperatura o Walter
+        manda o modo frio, que leva o estado inteiro para o aparelho."""
+        mapa = self.ferramentas.mapa
+        if not nome.endswith("HassClimateSetTemperature") or mapa is None:
+            return None
+        ares = [e for e in mapa.mapa.entidades.values() if e.entity_id.startswith("climate.") and e.exposta]
+        area, dito_nome = normalizar(str(args.get("area") or "")), normalizar(str(args.get("name") or ""))
+        alvo = [e for e in ares if (not area or normalizar(e.area) == area)
+                and (not dito_nome or dito_nome in [normalizar(x) for x in (e.nome, *e.apelidos)])]
+        if not alvo:
+            return None  # o Home Assistant responde que não achou
+        falado, aqui = normalizar(self._falado(s)), normalizar(s.quem.area)
+
+        def pedido(e: Any) -> bool:  # a pessoa falou o cômodo ou o nome, ou está no cômodo dele
+            return bool(aqui and normalizar(e.area) == aqui) or any(
+                p and re.search(rf"\b{re.escape(p)}\b", falado) for p in map(normalizar, (e.area, e.nome, *e.apelidos)))
+
+        if len(ares) > 1 and not all(pedido(e) for e in alvo):
+            return AR_QUAL.format(nomes=", ".join(e.nome for e in ares))
+        estados = {e.entity_id: str((await mapa.ha.estado(e.entity_id) or {}).get("state") or "") for e in alvo}
+        fora = [e.nome for e in alvo if estados[e.entity_id] == "unavailable"]
+        if fora:
+            return AR_FORA.format(nome=", ".join(fora))
+        for e in alvo:
+            if estados[e.entity_id] == "off":
+                try:
+                    await mapa.ha.servico("climate", "set_hvac_mode", {"entity_id": [e.entity_id], "hvac_mode": "cool"})
+                    log.info("Ar: %s aparecia desligado; mandei o modo frio antes da temperatura.", e.entity_id)
+                except Exception as ex:  # noqa: BLE001 - a temperatura segue; se o ar não ligar, o HA avisa
+                    log.warning("Ar: não consegui ligar %s antes da temperatura: %s", e.entity_id, ex)
+        return None
 
     def _tem_combinado_pessoal(self, s: _Sessao) -> bool:
         """Quem fala tem preferências só dela ("comigo é só o abajur"): o atalho não as conhece, fica com o Claude."""
@@ -619,6 +663,11 @@ class Cerebro:
                         log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
                         aviso = NAO_DISSE_TUDO if desliga_tudo_sem_pedir(b.name, self._falado(s)) else NAO_DISSE
                         resultados[b.id] = _tool_result(b.id, aviso.format(nome=b.name[8:].replace("_", " ")), False)
+                        continue
+                    aviso_ar = await self._ar(s, b.name, args)
+                    if aviso_ar:
+                        log.info("Ferramenta do HA barrada (ar): %s %s", b.name, _curto(args, 300))
+                        resultados[b.id] = _tool_result(b.id, aviso_ar, False)
                         continue
                     log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
