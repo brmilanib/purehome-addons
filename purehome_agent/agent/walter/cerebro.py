@@ -40,7 +40,7 @@ from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, suge
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
-from .rapido import CONSULTA, Decisao, dominio_do_alvo
+from .rapido import CONSULTA, Decisao, dominio_do_alvo, script_citado
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -64,6 +64,11 @@ NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a 
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
+FALADO_MENSAGENS = 8     # mensagens de antes deste pedido que contam como "o que se falava"
+NAO_DISSE = ("Não executei: a pessoa não falou em \"{nome}\" nesta conversa, e isso mexe em mais do que ela pediu. "
+             "Se o pedido dela combina com algo que acabou de ser mexido (ex.: o portão que abriu agora há pouco), faça "
+             "só isso. Senão pergunte em uma frase curta, por exemplo \"É para {nome}?\", e só execute depois do sim. Se ela disser que é só outro nome para o mesmo lugar "
+             "ou aparelho, guarde isso com memoria_lembrar para não perguntar de novo.")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -600,6 +605,11 @@ class Cerebro:
                         log.info("Ferramenta do HA barrada (identidade): %s %s", b.name, _curto(args, 300))
                         resultados[b.id] = _tool_result(b.id, barrado, False)
                         continue
+                    if not script_citado(b.name, self._falado(s), self._ensinado()):
+                        # "pode fechar, já saí" não é "fechar a loja": na dúvida ele pergunta (1.16.2)
+                        log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
+                        resultados[b.id] = _tool_result(b.id, NAO_DISSE.format(nome=b.name[8:].replace("_", " ")), False)
+                        continue
                     log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
 
@@ -616,6 +626,21 @@ class Cerebro:
             s.mensagens.append({"role": "user", "content": [resultados[b.id] for b in usos]})
 
         return self._final(s, ENROLEI)
+
+    def _falado(self, s: _Sessao) -> str:
+        """O que foi dito nesta conversa há pouco: os pedidos da pessoa e as respostas do Walter (sem o contexto)."""
+        partes = [s.comando]
+        antes = s.mensagens[:_inicio_do_turno(s.mensagens)]  # o que o Claude disse neste pedido não libera a si mesmo
+        for m in antes[-FALADO_MENSAGENS:]:
+            textos = [str(b.get("text") if isinstance(b, dict) else getattr(b, "text", ""))
+                      for b in (m.get("content") or []) if _tipo(b) == "text"]
+            if textos:  # no pedido da pessoa o contexto vem antes: vale só o último bloco, sem a nota do atalho
+                partes += [textos[-1].split("<nota>")[0]] if m.get("role") == "user" else textos
+        return "\n".join(partes)
+
+    def _ensinado(self) -> str:
+        regras = self.rapido.regras_da_casa if self.rapido is not None else ""
+        return "\n".join(m.texto for m in self.banco.buscar(limite=40)) + "\n" + regras
 
     def _identidade_assist(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
         """Ferramenta do Assist em portão, porta, fechadura ou alarme: só com a identidade confirmada (1.8.0)."""

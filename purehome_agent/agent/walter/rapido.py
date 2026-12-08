@@ -58,6 +58,9 @@ contexto do Home Assistant.
 Quando houver um script feito para o pedido (ex.: "desligar luzes" de um cômodo), prefira o script. "A luz" ou "as \
 luzes" de um cômodo são todas as luzes dele: use o script do cômodo; se não houver script, responda "claude" (ele \
 sabe quais tomadas e fitas de LED também são luz). Nunca escolha uma luz só para esse pedido.
+Pedido que não diz o quê ("pode fechar", "fecha aí", "desliga", "pode apagar") é "claude": ele sabe do que se falava e \
+pergunta se precisar. Script que mexe no lugar inteiro (fechar a loja, desligar tudo, sair de casa) só quando a pessoa \
+disser isso com as palavras dela; "já saí", "tchau" ou "pode fechar" não são pedido para fechar a loja.
 
 Use "claude" (com certeza 0 e sem os outros campos) em todos os outros casos: perguntas, estado de aparelhos, câmera, \
 conversa, lembretes, memórias, dois pedidos na mesma frase, alvo ambíguo ou que não está no catálogo, ou qualquer dúvida.
@@ -159,7 +162,8 @@ class Rapido:
         if lembrada is not None:
             # a casa muda: a frase só vale se a ferramenta e o aparelho ainda existem; o tipo é o de agora (1.13.2)
             d = Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória")
-            if d.ferramenta in validas and conferir_alvo(d, prompt_ha, comando):
+            if (d.ferramenta in validas and conferir_alvo(d, prompt_ha, comando)
+                    and script_citado(d.ferramenta, comando, memorias + "\n" + self.regras_da_casa)):
                 self.frases.move_to_end(chave)
                 return d
             log.info("Rápido: a frase decorada não bate mais com a casa; decido de novo")
@@ -188,6 +192,9 @@ class Rapido:
         if d is None:
             log.info("Rápido (%d ms): não é comando simples; segue pelo Claude", ms)
             return None
+        if not script_citado(d.ferramenta, comando, memorias + "\n" + self.regras_da_casa):
+            log.info("Rápido (%d ms): a pessoa não disse o que %s mexe; segue pelo Claude", ms, d.ferramenta)
+            return None
         if not CERTEZA_MIN <= d.certeza <= 1:  # também barra NaN e números fora de 0 a 1
             log.info("Rápido (%d ms): pouca certeza (%.2f) em %s; segue pelo Claude", ms, d.certeza, d.ferramenta)
             return None
@@ -206,6 +213,8 @@ class Rapido:
         """O Claude resolveu com UMA ferramenta do Assist um comando simples que o atalho não pegou: guarda (1.13.0)."""
         if not self.candidato(comando) or CONSULTA.search(ferramenta) or _chave(comando, comodo) in self.recusadas:
             return  # depois de um "não era isso" a frase fica com o Claude: o HA aceitar não prova que ele acertou
+        if not script_citado(ferramenta, comando, "\n".join(self.ensinado or ()) + "\n" + self.regras_da_casa):
+            return  # "pode fechar" depende do que se falava antes: não dá para decorar
         curta = " ".join(resposta.split())
         falas = ([curta] if 0 < len(curta) <= 60 and not curta.endswith("?") else []) + ["Pronto.", "Feito."]
         self.lembrar(comando, comodo, Decisao(ferramenta, dict(args), falas, 1.0, "memória"))
@@ -240,6 +249,42 @@ acender apaga apagar abre abrir fecha fechar luz luzes uma umas uns com sem que 
 
 def _palavras(texto: str) -> set[str]:
     return {p for p in re.sub(r"[^\w\s]", " ", normalizar(texto)).split() if len(p) > 2 and p not in _COMUNS}
+
+
+# palavras do nome de um script que não dizem o que ele mexe: "fechar_loja" é "loja"; "diretoria_ligar_luzes", "diretoria"
+_GENERICAS = frozenset("""ligar liga ligue desligar desliga desligue acender acende apagar apaga abrir abre abra fechar
+fecha feche ativar ativa desativar desativa iniciar inicia parar para tocar toca rodar executar luz luzes modo cena
+script todo toda todos todas de da do das dos em no na nos nas para pra com""".split())
+
+
+def _singular(p: str) -> str:
+    if p.endswith("oes"):
+        return p[:-3] + "ao"  # portões -> portão
+    if p.endswith(("zes", "res")):
+        return p[:-2]  # luzes -> luz
+    return p[:-1] if p.endswith("s") and len(p) > 3 else p
+
+
+def _ditas(texto: str) -> set[str]:
+    return {_singular(p) for p in re.sub(r"[^a-z0-9\s]", " ", normalizar(texto)).split()}
+
+
+def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
+    """A pessoa disse o que o script mexe? (1.16.2) "Pode fechar, já saí" não cita "fechar_loja": falta "loja".
+
+    Em 08/12 essa frase fechou a loja inteira no meio do expediente. Vale também o que a casa ensinou: com
+    "escritório e diretoria são o mesmo lugar", "apaga o escritório" cita o script da diretoria."""
+    if not ferramenta.startswith("script__"):
+        return True
+    alvo = _ditas(ferramenta[len("script__"):]) - _GENERICAS
+    alvo = {p for p in alvo if len(p) > 1}
+    if not alvo:
+        return True  # nome sem nada próprio ("ligar_luzes"): não há o que conferir
+    ditas = _ditas(falado)
+    if alvo & ditas:
+        return True
+    proprias = ditas - _GENERICAS - _COMUNS
+    return any(alvo & linha and proprias & linha for linha in map(_ditas, ensinado.splitlines()))
 
 
 def _chave(comando: str, comodo: str) -> str:

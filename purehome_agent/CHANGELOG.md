@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.2
+
+- Na dúvida, o Walter pergunta. Em 08/12, "Pode fechar, já saí" (logo depois de abrir o portão) rodou o script de
+  fechar a loja. Agora um script só roda quando a pessoa disse o que ele mexe ("loja", "portão", "diretoria"), nesta
+  frase ou no que se falava há pouco; o que a casa ensinou vale ("escritório e diretoria são o mesmo lugar").
+- O caminho rápido não decide mais pedido que não diz o quê ("pode fechar", "fecha aí"): vai para o Claude, que sabe
+  o que acabou de ser mexido. Se o Claude escolher um script que ninguém citou, o comando não sai e ele pergunta.
+
 ## 1.16.1
 
 - Manutenção pelo portal: o Home Assistant não aceita cômodo na entidade principal de um aparelho ("set the area on
