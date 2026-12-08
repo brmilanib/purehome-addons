@@ -202,6 +202,33 @@ class TestAcoes(Base):
         nomes = {d["name"] for d in DEFINICOES}
         self.assertTrue({"acoes_executar", "cena_gravar"} <= nomes)
 
+    async def test_depois_executar_faz_so_depois_do_tempo(self) -> None:
+        """1.16.7: "apaga a luz em 1 segundo" fica marcado e só chega ao Home Assistant depois."""
+        passo = {"atalho_id": "", "dominio": "light", "servico": "turn_off", "entity_id": "light.teto_escritorio",
+                 "dados_json": "{}"}
+        r, erro = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [passo]}, Quem())
+        self.assertFalse(erro)
+        self.assertTrue(r.startswith("Marcado"), r)
+        self.assertEqual(self.servicos(), [])
+        await asyncio.gather(*self.ferr._depois)
+        self.assertEqual(self.servicos(), [("light", "turn_off")])
+
+    async def test_depois_executar_nao_abre_portao_nem_porta_mas_fecha(self) -> None:
+        def passo(dominio: str, servico: str, entidade: str) -> dict[str, str]:
+            return {"atalho_id": "", "dominio": dominio, "servico": servico, "entity_id": entidade, "dados_json": "{}"}
+        for p in (passo("cover", "open_cover", "cover.portao_garagem"), passo("lock", "unlock", "lock.porta_entrada"),
+                  passo("cover", "toggle", "cover.portao_garagem")):
+            r, _ = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [p]}, Quem())
+            self.assertTrue(r.startswith("Nada foi marcado"), r)
+        self.assertEqual(self.ferr._depois, set())
+        r, _ = await self.ferr.executar("depois_executar", {
+            "segundos": 1, "passos": [passo("cover", "close_cover", "cover.portao_garagem")]}, Quem())
+        self.assertTrue(r.startswith("Marcado"), r)
+        await asyncio.gather(*self.ferr._depois)
+        self.assertEqual(self.servicos(), [("cover", "close_cover")])
+        r, _ = await self.ferr.executar("depois_executar", {"segundos": 9999, "passos": []}, Quem())
+        self.assertTrue(r.startswith("Nada foi marcado"), r)
+
     async def test_mapa_sabe_leds_volume_e_comodo(self) -> None:
         await self.mapa.atualizar()
         achados = self.mapa.buscar("deixa só os leds do escritório")["entidades"]
