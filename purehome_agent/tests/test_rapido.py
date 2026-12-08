@@ -168,22 +168,31 @@ class TestNoCerebro(Base):
         self.assertEqual((d2.ferramenta, d2.args, d2.origem), ("intent__HassTurnOn", {"name": "Escritório"}, "memória"))
         novo.esquecer("acende a luz do escritório", "Loja")
         self.assertEqual(Rapido(ModeloFalso([]), arquivo=arq).frases, {})
+        self.assertIn('"frases"', arq.read_text())
         arq.write_text("lixo")
         self.assertEqual(Rapido(ModeloFalso([]), arquivo=arq).frases, {})  # arquivo estragado não derruba
 
-    async def test_o_que_a_casa_ensinou_vai_ao_modelo_e_memoria_nova_zera_as_frases(self) -> None:
+    async def test_licao_nova_so_mexe_nas_frases_do_mesmo_assunto(self) -> None:
+        arq = Path(self.tmp.name) / "walter_rapido.json"
         cer, _ = await self.cerebro([])
-        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"}),
-                              decisao("intent__HassTurnOn", {"name": "TV da recepção"})])
-        cer.rapido = Rapido(modelo)
+        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "TV da recepção"}),
+                              decisao("intent__HassTurnOn", {"name": "Escritório"}),
+                              decisao("intent__HassTurnOn", {"name": "Projetor"})])
+        cer.rapido = Rapido(modelo, arquivo=arq)
         self.banco.lembrar("Quando falarem telão é a TV da recepção", "fato")
-        r = await cer.conversar("c1", "liga o telão", FERR, "ctx")
-        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        for conversa, frase in (("c1", "liga o telão"), ("c2", "acende a luz do escritório")):
+            r = await cer.conversar(conversa, frase, FERR, "ctx")
+            await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
         self.assertIn("telão é a TV da recepção", modelo.pedidos[0][0])
-        self.assertEqual(len(cer.rapido.frases), 1)
+        self.assertEqual(len(cer.rapido.frases), 2)
         self.banco.lembrar("O telão agora é o projetor", "fato")
-        await cer.conversar("c2", "liga o telão", FERR, "ctx")
-        self.assertEqual(len(modelo.pedidos), 2)  # a frase aprendida antes foi esquecida: perguntou de novo
+        await cer.conversar("c3", "liga o telão", FERR, "ctx")   # mesmo assunto: pergunta de novo ao modelo
+        self.assertEqual(len(modelo.pedidos), 3)
+        self.assertEqual(list(cer.rapido.frases), ["|acende a luz do escritorio"])  # o resto do que aprendeu ficou
+        # reiniciou: o que já foi levado em conta não conta como lição nova
+        novo = Rapido(ModeloFalso([]), arquivo=arq)
+        novo.memorias_mudaram("\n".join(f"- {m.texto}" for m in self.banco.buscar(limite=40)))
+        self.assertEqual(len(novo.frases), 1)
 
     async def test_aprende_com_o_claude_o_comando_que_o_atalho_nao_pegou(self) -> None:
         from test_walter import uso

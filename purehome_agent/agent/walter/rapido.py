@@ -81,19 +81,24 @@ class Rapido:
     arquivo: Path | None = None  # frases aprendidas ficam em disco e sobrevivem ao reinício (1.13.0)
     frases: OrderedDict[str, Decisao] = field(default_factory=OrderedDict)
     ultima_fala: str = ""
-    _memorias: str | None = None
+    # Memória em módulos (1.13.0): "frases" (o que já deu certo) e "ensinado" (o que a casa ensinou e já foi levado em
+    # conta). Uma lição nova só mexe nas frases que falam do mesmo assunto; o resto do que ele aprendeu fica.
+    ensinado: set[str] | None = None
 
     def __post_init__(self) -> None:
         if self.arquivo is None:
             return
         try:
-            for chave, d in json.loads(self.arquivo.read_text(encoding="utf-8")).items():
+            dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
+            for chave, d in dados.get("frases", {}).items():
                 self.frases[chave] = Decisao(str(d["ferramenta"]), dict(d["args"]), list(d["falas"]),
                                              float(d.get("certeza", 1)), "memória")
+            if isinstance(dados.get("ensinado"), list):
+                self.ensinado = {str(x) for x in dados["ensinado"]}
             log.info("Caminho rápido: %d frases aprendidas carregadas.", len(self.frases))
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
             log.warning("Caminho rápido: não consegui ler as frases aprendidas (%s); começo do zero", e)
 
     def _salvar(self) -> None:
@@ -101,19 +106,30 @@ class Rapido:
             return
         try:
             tmp = self.arquivo.with_suffix(".tmp")
-            tmp.write_text(json.dumps({k: asdict(d) for k, d in self.frases.items()}, ensure_ascii=False),
-                           encoding="utf-8")
+            tmp.write_text(json.dumps({"frases": {k: asdict(d) for k, d in self.frases.items()},
+                                       "ensinado": sorted(self.ensinado or [])}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.arquivo)
         except OSError as e:
             log.warning("Caminho rápido: não consegui gravar as frases aprendidas: %s", e)
 
     def memorias_mudaram(self, memorias: str) -> None:
-        """A casa ensinou ou corrigiu algo: as frases aprendidas antes podem estar erradas, recomeça."""
-        if self._memorias is not None and memorias != self._memorias and self.frases:
-            log.info("Caminho rápido: a memória da casa mudou; esqueci %d frases aprendidas", len(self.frases))
-            self.frases.clear()
+        """A casa ensinou, corrigiu ou apagou algo: só as frases decoradas que falam do mesmo assunto são esquecidas."""
+        agora = {m.strip() for m in memorias.splitlines() if m.strip()}
+        if self.ensinado is None:  # primeira vez: nada a comparar
+            self.ensinado = agora
             self._salvar()
-        self._memorias = memorias
+            return
+        mudou = agora ^ self.ensinado
+        if not mudou:
+            return
+        assunto = {p for m in mudou for p in _palavras(m)}
+        fora = [k for k in self.frases if assunto & _palavras(k.split("|", 1)[-1])]
+        for k in fora:
+            del self.frases[k]
+        log.info("Caminho rápido: a casa ensinou algo novo; revi %d de %d frases aprendidas (%s)", len(fora),
+                 len(fora) + len(self.frases), ", ".join(sorted(assunto))[:120])
+        self.ensinado = agora
+        self._salvar()
 
     def candidato(self, comando: str) -> bool:
         t = normalizar(comando)
@@ -184,6 +200,16 @@ class Rapido:
         opcoes = [f for f in d.falas if f != self.ultima_fala] or d.falas or ["Pronto."]
         self.ultima_fala = random.choice(opcoes)
         return self.ultima_fala
+
+
+# palavras que não dizem de que aparelho ou lugar se fala
+_COMUNS = frozenset("""quando falar falarem disser pedir pedirem para pra pelo pela como esta estao esse essa isso aqui
+agora sempre nunca todo toda todos todas mesmo mesma lugar casa loja gosta quer liga ligar ligue desliga desligar acende
+acender apaga apagar abre abrir fecha fechar luz luzes uma umas uns com sem que dos das nos nas mais menos muito""".split())
+
+
+def _palavras(texto: str) -> set[str]:
+    return {p for p in re.sub(r"[^\w\s]", " ", normalizar(texto)).split() if len(p) > 2 and p not in _COMUNS}
 
 
 def _chave(comando: str, comodo: str) -> str:

@@ -5,7 +5,9 @@
 - **O caminho rápido aprende.**
   - As frases que deram certo ficam gravadas em disco e continuam valendo depois de reiniciar o add-on.
   - O modelo rápido recebe o que a casa já ensinou ao Walter (apelidos, correções, combinados): "quando eu falar
-    telão é a TV da recepção" passa a valer também nos comandos rápidos. Memória nova zera as frases decoradas.
+    telão é a TV da recepção" passa a valer também nos comandos rápidos.
+  - Memória em módulos: uma lição nova só faz o Walter rever as frases decoradas que falam do mesmo assunto (ensinou
+    algo sobre o telão, ele revê só as frases do telão); todo o resto do que aprendeu continua valendo.
   - Quando o Claude resolve, com uma única ação, um comando simples que o atalho não pegou, o Walter guarda a
     solução: da próxima vez a mesma frase vai direto. Pedidos relativos ("aumenta um pouco") nunca são decorados.
   - "Não era isso" faz o Walter esquecer a frase decorada do pedido anterior.
