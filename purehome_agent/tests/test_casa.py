@@ -255,6 +255,9 @@ class TestNoCerebro(Base):
         # para ligar de novo vale o que o HA diz agora (alguém pode ter desligado na parede): manda outra vez
         await cer.conversar("c3", "liga a sanca", FERR, "ctx")
         self.assertEqual(len(ha.chamadas), 2)
+        # e "desliga" logo depois de "liga" manda desligar, mesmo com o HA ainda dizendo "desligado"
+        r = await cer.conversar("c5", "desliga a sanca", FERR, "ctx")
+        self.assertEqual((ha.chamadas[-1][1], r.texto != "Já está desligado."), ("turn_off", True))
         cer.mandados["light.sanca"] = ("on", time.monotonic() - 60)  # passou o tempo: vale o que o HA diz
         self.assertEqual((await cer.conversar("c4", "a sanca está ligada?", FERR, "ctx")).texto, "Está desligado.")
 
