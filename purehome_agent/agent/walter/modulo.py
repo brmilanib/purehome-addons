@@ -68,20 +68,19 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     token = token_local()
     url = f"http://{socket.gethostname()}:{PORTA}"
 
-    async def transcrever(wav: bytes) -> str:
-        """Fala na nuvem: usa o mesmo token com que o agente fala com o portal (lido a cada pedido: pode ser trocado)."""
+    def portal() -> PortalClient:
+        """O mesmo token com que o agente fala com o portal (lido a cada pedido: pode ser trocado)."""
         estado = StateStore().load()
         if estado is None:
             raise PortalError("add-on ainda não está registrado no portal")
         o = load_options()
-        return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).transcrever(wav)
+        return PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass)
+
+    async def transcrever(wav: bytes) -> str:  # fala na nuvem
+        return await portal().transcrever(wav)
 
     async def perguntar_rapido(sistema: str, pedido: str) -> str:
-        estado = StateStore().load()
-        if estado is None:
-            raise PortalError("add-on ainda não está registrado no portal")
-        o = load_options()
-        return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).rapido(sistema, pedido)
+        return await portal().rapido(sistema, pedido)
 
     if opts.caminho_rapido:
         cerebro.rapido = Rapido(perguntar_rapido, regras_da_casa=opts.instrucoes_extras,

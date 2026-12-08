@@ -38,6 +38,7 @@ from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
+from .rapido import CONSULTA
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -198,7 +199,8 @@ class Cerebro:
 
     async def _tentar_rapido(self, conversa_id: str, s: _Sessao, comando: str, prompt_ha: str) -> PedidoFerramentas | None:
         """Comando simples: uma ferramenta do Assist decidida pelo caminho rápido, sem passar pelo Claude (1.12.0)."""
-        if self.rapido is None or s.perguntou or s.quem.modo_conhecer or e_correcao(comando):
+        if (self.rapido is None or s.perguntou or s.quem.modo_conhecer or e_correcao(comando)
+                or not self.rapido.candidato(comando) or self._tem_combinado_pessoal(s)):
             return None
         mapa = self.ferramentas.mapa
         if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume)
@@ -209,7 +211,13 @@ class Cerebro:
         # só o que vale para a casa toda: apelidos, correções e combinados que qualquer pessoa ensinou
         memorias = "\n".join(f"- {m.texto}" for m in self.banco.buscar(limite=40))
         d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area, memorias)
-        if d is None or self._identidade_assist(s, d.ferramenta, d.args):
+        if d is None:
+            return None
+        if not d.ferramenta.startswith("script__") and "name" not in d.args and LUZES_PEDIDO.search(normalizar(comando)):
+            # "a luz do cômodo" sem script: o Claude tem a ferramenta que pega também tomadas e fitas de LED
+            log.info("Rápido: luzes de um cômodo sem script; segue pelo Claude")
+            return None
+        if self._identidade_assist(s, d.ferramenta, {**d.args, "domain": [d.dominio]} if d.dominio else d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
         tid, rodada = "rapido_" + uuid.uuid4().hex[:12], uuid.uuid4().hex
         s.rapido = {"decisao": d, "comando": comando, "prompt_ha": prompt_ha}
@@ -219,6 +227,10 @@ class Cerebro:
         if d.origem == "memória":
             log.info("Rápido (frase conhecida): %s %s", d.ferramenta, _curto(d.args, 200))
         return PedidoFerramentas(rodada, [{"id": tid, "nome": d.ferramenta, "args": d.args}])
+
+    def _tem_combinado_pessoal(self, s: _Sessao) -> bool:
+        """Quem fala tem preferências só dela ("comigo é só o abajur"): o atalho não as conhece, fica com o Claude."""
+        return s.quem.pessoa_id is not None and any(m.pessoa_id for m in self.banco.combinados(s.quem.pessoa_id))
 
     def busca_liberada(self, agora: datetime | None = None) -> bool:
         """Busca ligada nesta casa e ainda abaixo do limite de hoje (dia local, desde a meia-noite)."""
@@ -318,8 +330,8 @@ class Cerebro:
         if e_correcao(comando):
             anterior = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
             if anterior and time.monotonic() - anterior[2] <= CORRECAO_JANELA_S:
-                if self.rapido is not None:  # "não era isso": a frase anterior sai das aprendidas
-                    self.rapido.esquecer(anterior[0], s.quem.area)
+                if self.rapido is not None:  # "não era isso": a frase anterior fica com o Claude daqui em diante
+                    self.rapido.recusar(anterior[0], s.quem.area)
                 self.banco.registrar_falha("corrigido", anterior[0], f"resposta: {anterior[1]} | correção: {comando}",
                                            pessoa_id=s.quem.pessoa_id)
                 ap.linhas.append(AVISO_CORRECAO.format(pedido=anterior[0][:120]))
@@ -394,10 +406,10 @@ class Cerebro:
         if not resultados or any(x.get("erro") for x in resultados):
             # o atalho errou o alvo: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
             self.rapido.esquecer(comando, s.quem.area)
-            s.acoes_turno = 0
             log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
-        self.rapido.lembrar(comando, s.quem.area, d)
+        if d.origem != "memória":  # frase já decorada não precisa regravar o arquivo
+            self.rapido.lembrar(comando, s.quem.area, d)
         fala = self.rapido.fala(d)
         # o Claude precisa saber o que já foi feito, para um "e a do meio?" logo depois
         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
@@ -565,7 +577,8 @@ class Cerebro:
         # um comando simples, primeiro da conversa, que o Claude resolveu com uma única ferramenta do Assist e nada
         # mais: da próxima vez a mesma frase vai direto (1.13.0)
         if (self.rapido is not None and s.turnos == 1 and len(s.ha_feitas) == 1 and not s.ha_feitas[0][2]
-                and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")):
+                and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")
+                and not self._tem_combinado_pessoal(s)):
             self.rapido.aprender_do_claude(s.comando, s.quem.area, s.ha_feitas[0][0], s.ha_feitas[0][1], texto)
         s.ha_feitas = []
         s.perguntou = texto.endswith("?")
@@ -605,10 +618,13 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
         return True
     # só olhar não é sensível (1.10.2): ferramentas de leitura e scripts de consulta (script__verificar_portao)
-    if re.match(r"(?:\w+__)?(?:Hass)?Get|script__(verificar|consultar|ver|estado|status)_", nome):
+    if CONSULTA.search(nome):
         return False
     dominios, classes = set(_lista(args.get("domain"))), set(_lista(args.get("device_class")))
     if dominios & SENSIVEIS_DOMINIOS or classes & SENSIVEIS_CLASSES:
+        return True
+    # "liga tudo na garagem": só o cômodo, sem aparelho nem tipo, pega portão e fechadura junto (1.13.1)
+    if re.search(r"Turn(On|Off)|Toggle|SetPosition", nome) and not args.get("name") and not dominios and not classes:
         return True
     # o nome da ferramenta entra: um script exposto (script__abrir_portao) chega sem argumentos
     alvos = " ".join([nome] + _lista(args.get("name")) + _lista(args.get("entity_id")))

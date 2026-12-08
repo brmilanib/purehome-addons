@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.13.1
+
+Correções da revisão do caminho rápido (07/12).
+
+- **Segurança**
+  - "Liga tudo na garagem" (só o cômodo, sem aparelho nem tipo) passa a contar como ação de portão, porta,
+    fechadura e alarme: antes passava pela trava e o Home Assistant mexia em tudo do cômodo.
+  - A trava decide pelo tipo de verdade do aparelho: uma fechadura chamada "Social" não passa mais como luz.
+  - Só script exposto ao Assist é disparado sem espera; os outros voltam a ser recusados pelo Home Assistant.
+- **Acerto**
+  - Consultas com qualquer nome (agenda, lista de tarefas) nunca são decoradas como comando.
+  - Pedidos relativos ou pessoais ("aumenta a luz", "desliga ela", "minha luz") vão sempre ao Claude.
+  - Nome repetido em cômodos diferentes exige o cômodo; "TV do quarto" não vira mais a TV da sala.
+  - "Apaga as luzes" sem aparelho nem cômodo vai ao Claude; luz de cômodo sem script também (ele sabe das tomadas).
+  - "Não era isso" tira a frase do caminho rápido de vez, até o Claude acertar.
+  - Quem tem combinados pessoais com o Walter não usa o atalho.
+  - Lição nova revê as frases pelo cômodo também, e mudar as Instruções extras revê as frases do assunto.
+  - Certeza fora de 0 a 1 não passa. Script que não consegue começar volta como erro, em vez de "Pronto".
+- **Velocidade e simplicidade**
+  - Portal lento ou fora: o atalho sai da frente por 1 minuto, em vez de custar 2 s por comando.
+  - Frase já decorada não regrava o arquivo; perguntas não consultam mais o banco antes da hora.
+  - "Liga a tomada do carro" não dispara mais a frase de câmera.
+  - Menos código repetido na conversa com o portal.
+- Reinicie o Home Assistant depois de atualizar o add-on.
+
 ## 1.13.0
 
 - **O caminho rápido aprende.**

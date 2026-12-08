@@ -189,6 +189,31 @@ async def test_script_de_acao_dispara_e_responde_sem_esperar(hass: HomeAssistant
     assert len(ligar) == 1  # e termina sozinho
 
 
+async def test_script_nao_exposto_nao_e_disparado(hass: HomeAssistant, aioclient_mock) -> None:
+    await _preparar(hass)
+    ligar = async_mock_service(hass, "light", "turn_on")
+    assert await async_setup_component(hass, "script", {"script": {
+        "secreto": {"alias": "Secreto", "sequence": [{"action": "light.turn_on"}]}}})
+    async_expose_entity(hass, conversation.DOMAIN, "script.secreto", False)
+    aioclient_mock.post(f"{URL}/v1/conversa", json={
+        "tipo": "ferramentas", "rodada": "r1", "chamadas": [{"id": "t1", "nome": "script__secreto", "args": {}}]})
+    aioclient_mock.post(f"{URL}/v1/continuar", json={"tipo": "resposta", "texto": "Não deu.", "continuar": False})
+    await conversation.async_converse(hass, "roda o secreto", None, Context(), language="pt-BR",
+                                      agent_id="conversation.walter")
+    await hass.async_block_till_done()
+    assert aioclient_mock.mock_calls[1][2]["resultados"][0]["erro"] is True
+    assert not ligar
+
+
+async def test_comando_com_carro_nao_fala_frase_de_camera(hass: HomeAssistant) -> None:
+    from custom_components.walter.conversation import _Espera
+
+    assert _Espera(None, None, "quantos carros tem na frente da loja").camera
+    assert _Espera(None, None, "Tem alguém no portão?").camera
+    assert not _Espera(None, None, "liga a tomada do carro").camera
+    assert not _Espera(None, None, "Walter, acende a luz para alguém").camera
+
+
 def test_so_script_de_acao_e_disparado() -> None:
     from custom_components.walter.conversation import _dispara
 

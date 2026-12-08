@@ -40,11 +40,11 @@ class PortalClient:
             h["x-vercel-protection-bypass"] = self.bypass
         return h
 
-    async def _request(self, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
+    async def _request(self, method: str, path: str, body: dict | None = None, timeout: float = 30) -> dict[str, Any]:
         url = f"{self.base}{path}"
         try:
             async with self.session.request(
-                method, url, json=body, headers=self._headers(), timeout=aiohttp.ClientTimeout(total=30)
+                method, url, json=body, headers=self._headers(), timeout=aiohttp.ClientTimeout(total=timeout)
             ) as resp:
                 try:
                     data = await resp.json(content_type=None)
@@ -86,22 +86,8 @@ class PortalClient:
 
     async def rapido(self, sistema: str, pedido: str) -> str:
         """Caminho rápido (1.12.0): regras + catálogo e o pedido -> JSON da decisão do modelo rápido."""
-        try:
-            async with self.session.post(
-                f"{self.base}/api/agent/rapido", json={"sistema": sistema, "pedido": pedido}, headers=self._headers(),
-                timeout=aiohttp.ClientTimeout(total=5),
-            ) as resp:
-                try:
-                    data = await resp.json(content_type=None)
-                except (ValueError, aiohttp.ContentTypeError):
-                    data = {}
-                if not isinstance(data, dict):
-                    data = {}
-                if resp.status >= 400:
-                    raise PortalError(str(data.get("error") or f"HTTP {resp.status}"), resp.status)
-                return str(data.get("text") or "")
-        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-            raise PortalError(f"Portal inacessível ({type(e).__name__})", retry=True) from e
+        data = await self._request("POST", "/api/agent/rapido", {"sistema": sistema, "pedido": pedido}, timeout=5)
+        return str(data.get("text") or "")
 
     async def transcrever(self, wav: bytes) -> str:
         """Fala na nuvem (1.9.0): WAV do pedido -> texto. O portal repassa à Groq; erro vira PortalError."""
