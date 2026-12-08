@@ -422,3 +422,47 @@ class TestNoCerebro(Base):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class TestAr(Base):
+    """08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja (fora do ar) e a resposta foi "Pronto". 1.16.4."""
+
+    TEMP = "climate__HassClimateSetTemperature"
+    montar = TestNoCerebro.montar
+
+    async def com_ares(self, args: dict[str, Any], depois: str) -> tuple[Any, Any, HACasa]:
+        from test_walter import uso
+
+        cer, claude, ha, _ = await self.montar([msg([uso("t1", self.TEMP, args)], "tool_use"), msg([texto(depois)])],
+                                               ['{"rota": "claude"}'] * 3)
+        for e in (ent("climate.ar_diretoria", "Ar diretoria", "Diretoria"), ent("climate.ar_loja", "Ar loja", "Loja")):
+            cer.ferramentas.mapa.mapa.entidades[e.entity_id] = e
+        return cer, claude, ha
+
+    async def test_sem_dizer_qual_ar_ele_pergunta(self) -> None:
+        cer, claude, ha = await self.com_ares({"temperature": 24, "area": "Loja"}, "O da diretoria ou o da loja?")
+        r = await cer.conversar("c1", "Coloca o ar em 24 graus.", FERR, "ctx")
+        self.assertEqual(r, Resposta("O da diretoria ou o da loja?", True))  # nada chegou ao Home Assistant
+        self.assertIn("mais de um ar-condicionado", str(claude.pedidos[1]["messages"][-1]["content"]))
+        self.assertEqual(ha.chamadas, [])
+
+    async def test_quem_esta_no_comodo_nao_precisa_dizer_e_o_ar_desligado_liga_antes(self) -> None:
+        cer, _, ha = await self.com_ares({"temperature": 24, "area": "Diretoria"}, "Pronto.")
+        r = await cer.conversar("c1", "Coloca o ar em 24 graus.", FERR, "ctx", dispositivo={"area": "Diretoria"})
+        self.assertEqual(r.chamadas[0]["nome"], self.TEMP)  # a temperatura segue para o Home Assistant
+        self.assertEqual(ha.chamadas, [("climate", "set_hvac_mode",
+                                        {"entity_id": ["climate.ar_diretoria"], "hvac_mode": "cool"})])
+
+    async def test_ar_ja_ligado_so_recebe_a_temperatura(self) -> None:
+        cer, _, ha = await self.com_ares({"temperature": 22, "name": "Ar diretoria"}, "Pronto.")
+        ha.estados_["climate.ar_diretoria"] = "cool"
+        r = await cer.conversar("c1", "ar da diretoria em 22 graus", FERR, "ctx")
+        self.assertEqual((r.chamadas[0]["nome"], ha.chamadas), (self.TEMP, []))
+
+    async def test_ar_fora_do_ar_nao_vira_pronto(self) -> None:
+        cer, claude, ha = await self.com_ares({"temperature": 24, "area": "Loja"}, "O ar da loja não está respondendo.")
+        ha.estados_["climate.ar_loja"] = "unavailable"
+        r = await cer.conversar("c1", "coloca o ar da loja em 24 graus", FERR, "ctx")
+        self.assertEqual(r.texto, "O ar da loja não está respondendo.")
+        self.assertIn("fora do ar", str(claude.pedidos[1]["messages"][-1]["content"]))
+        self.assertEqual(ha.chamadas, [])

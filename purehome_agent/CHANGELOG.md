@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.4
+
+- Temperatura do ar: com mais de um ar na casa, ele só manda para o que a pessoa disse ou para o do cômodo em que ela
+  está; senão pergunta qual. Em 08/12 "coloca o ar em 24 graus" foi para o ar da loja.
+- Ar fora do ar no Home Assistant não vira mais "Pronto": ele avisa que o aparelho não está respondendo.
+- Ar por infravermelho ligado no controle aparece desligado no Home Assistant. Antes da temperatura o Walter manda o
+  modo frio, então o pedido funciona com o ar ligado ou desligado.
+
 ## 1.16.3
 
 - Desligar um cômodo inteiro pede confirmação quando a pessoa não disse "tudo". Em 08/12 "desligar o ar da diretoria"
