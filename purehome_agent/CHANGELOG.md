@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.2
+
+- Tabela da casa: "desliga" logo depois de "liga" respondia "Já está desligado" e deixava o aparelho aceso, porque
+  o aparelho ainda não tinha avisado o Home Assistant. Por 8 segundos depois de um comando do Walter, o pedido
+  seguinte no mesmo aparelho é sempre enviado.
+
 ## 1.15.1
 
 - Tabela da casa: a proteção de "liga a TV" (não cair na tomada "LED TV") tirava da tabela qualquer pedido com uma
