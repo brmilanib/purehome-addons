@@ -124,21 +124,46 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         banco.fechar()
 
 
+async def _esperar_pedido(segundos: float) -> None:
+    """Dorme até a próxima volta; o heartbeat acorda antes se o portal tiver mudança esperando."""
+    from ..portal import casa_pendente
+    try:
+        await asyncio.wait_for(casa_pendente.wait(), segundos)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None:
-    """Mapa da casa no portal (1.15.0): a cada 10 min manda os aparelhos e traz os apelidos cadastrados lá."""
+    """Mapa da casa no portal (1.15.0): a cada 10 min manda os aparelhos e traz os apelidos cadastrados lá.
+
+    1.16.0: traz também as mudanças de cômodo e nome feitas no portal, grava no Home Assistant e devolve o resultado.
+    O heartbeat (a cada 60 s) avisa quando há mudança esperando, e a volta acontece na hora."""
     import json
+    from ..portal import casa_pendente
     from .casa import para_o_portal
+    from .registro import aplicar
     arquivo = data_dir() / "walter_apelidos.json"  # os apelidos do portal valem mesmo com o portal fora no reinício
     try:
         cerebro.casa.apelidos_portal = {str(k): [str(x) for x in v] for k, v in json.loads(arquivo.read_text("utf-8")).items()}
     except (OSError, ValueError, AttributeError):
         pass
     await asyncio.sleep(90)  # deixa o HA e o primeiro mapa subirem
+    resultados: list[dict[str, Any]] = []  # o que foi gravado e ainda não chegou ao portal (repete na próxima volta)
     while True:
+        casa_pendente.clear()
         try:
-            aparelhos = para_o_portal(await mapa.atualizar())
+            m = await mapa.atualizar()
+            aparelhos = para_o_portal(m)
             if aparelhos:  # a cada 10 min: os estados chegam frescos ao portal e os apelidos de lá chegam logo aqui
-                apelidos = await portal().casa(aparelhos)
+                resp = await portal().casa(aparelhos, list(m.areas), resultados)
+                resultados = []
+                ws = getattr(mapa, "ws_factory", None)
+                if resp["pedidos"] and ws is not None:
+                    resultados = await aplicar(ws, resp["pedidos"], m.entidades)
+                    m = await mapa.atualizar(forcar=True)  # o Walter e o portal já veem o cômodo e o nome novos
+                    resp = await portal().casa(para_o_portal(m), list(m.areas), resultados)
+                    resultados = []
+                apelidos = resp["apelidos"]
                 if apelidos != cerebro.casa.apelidos_portal:
                     cerebro.casa.apelidos_portal = apelidos  # objeto novo: a tabela é refeita no próximo pedido
                     arquivo.write_text(json.dumps(apelidos, ensure_ascii=False), encoding="utf-8")
@@ -147,7 +172,9 @@ async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None
             raise
         except Exception as e:  # noqa: BLE001 - portal fora ou ainda sem a rota: tenta de novo depois
             log.info("Mapa da casa: não consegui sincronizar com o portal (%s)", str(e)[:150])
-        await asyncio.sleep(600)
+            casa_pendente.clear()  # sem isso, um erro que se repete viraria uma volta por minuto sem pausa
+            await asyncio.sleep(60)
+        await _esperar_pedido(600)
 
 
 async def _vigia(ha: HACoreREST, opts: OpcoesWalter) -> None:

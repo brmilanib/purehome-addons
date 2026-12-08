@@ -11,6 +11,10 @@ import aiohttp
 log = logging.getLogger("purehome")
 
 
+# ligado pelo heartbeat quando o portal tem mudança de cômodo ou nome esperando; o Walter acorda e busca
+casa_pendente = asyncio.Event()
+
+
 class PortalError(Exception):
     """Erro do portal. `retry` indica se vale tentar de novo (rede, 5xx, 429)."""
 
@@ -72,7 +76,9 @@ class PortalClient:
         return await self._request("POST", "/api/agent/register", {"activation_code": code, **info})
 
     async def heartbeat(self, metrics: dict[str, Any]) -> None:
-        await self._request("POST", "/api/agent/heartbeat", metrics)
+        data = await self._request("POST", "/api/agent/heartbeat", metrics)
+        if isinstance(data, dict) and data.get("casa_pendente"):  # mudança feita no portal: o Walter busca já
+            casa_pendente.set()
 
     async def tasks(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/api/agent/tasks")
@@ -89,11 +95,16 @@ class PortalClient:
         data = await self._request("POST", "/api/agent/rapido", {"sistema": sistema, "pedido": pedido}, timeout=5)
         return str(data.get("text") or "")
 
-    async def casa(self, aparelhos: list[dict[str, Any]]) -> dict[str, list[str]]:
-        """Mapa da casa (1.15.0): manda os aparelhos e recebe os apelidos cadastrados no portal, por entity_id."""
-        data = await self._request("POST", "/api/agent/casa", {"aparelhos": aparelhos})
-        ap = data.get("apelidos")
-        return {str(k): [str(x) for x in v] for k, v in ap.items() if isinstance(v, list)} if isinstance(ap, dict) else {}
+    async def casa(self, aparelhos: list[dict[str, Any]], comodos: list[str] | None = None,
+                   resultados: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Mapa da casa: manda os aparelhos, os cômodos e o resultado das mudanças já aplicadas; recebe os apelidos
+        cadastrados no portal (por entity_id) e as mudanças de cômodo e nome pedidas lá (1.16.0)."""
+        data = await self._request("POST", "/api/agent/casa", {"aparelhos": aparelhos, "comodos": comodos or [],
+                                                               "resultados": resultados or []})
+        ap, pedidos = data.get("apelidos"), data.get("pedidos")
+        return {"apelidos": {str(k): [str(x) for x in v] for k, v in ap.items() if isinstance(v, list)}
+                if isinstance(ap, dict) else {},
+                "pedidos": [p for p in pedidos if isinstance(p, dict)] if isinstance(pedidos, list) else []}
 
     async def transcrever(self, wav: bytes) -> str:
         """Fala na nuvem (1.9.0): WAV do pedido -> texto. O portal repassa à Groq; erro vira PortalError."""

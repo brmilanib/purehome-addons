@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.0
+
+- Manutenção pelo portal: o cômodo e o nome de cada aparelho podem ser mudados na lista técnica do portal. O Walter
+  busca o pedido em até 1 minuto (o heartbeat avisa que há mudança esperando), grava no registro do Home Assistant,
+  cria o cômodo se ele ainda não existir e devolve ao portal o resultado de cada mudança.
+- Nome de portão, porta, fechadura e alarme não muda pelo portal.
+- O portal passa a receber só o cômodo que está no Home Assistant. O cômodo deduzido do painel vai como sugestão,
+  para o técnico aceitar. Vai também a hora da última mudança de estado de luzes, tomadas, ventiladores e chaves.
+
 ## 1.15.2
 
 - Tabela da casa: "desliga" logo depois de "liga" respondia "Já está desligado" e deixava o aparelho aceso, porque
