@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.16.1
+
+- Manutenção pelo portal: o Home Assistant não aceita cômodo na entidade principal de um aparelho ("set the area on
+  its device instead"). Nesse caso o Walter grava o cômodo no aparelho, e a entidade acompanha.
+
 ## 1.16.0
 
 - Manutenção pelo portal: o cômodo e o nome de cada aparelho podem ser mudados na lista técnica do portal. O Walter
