@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.6
+
+- Abrir portão, porta, fechadura ou desarmar alarme: se a frase chega sem o verbo claro, ou logo depois de outra
+  resposta no mesmo aparelho de voz (até 30 s, quando ele pode ter ouvido sem a palavra de ativação), o Walter pergunta
+  antes e só abre com o sim. Em 08/12 um som da sala virou "Ape a porta de rolo" e a porta de rolo abriu.
+  Fechar não muda, e o pedido claro com a palavra de ativação continua abrindo direto.
+
 ## 1.16.5
 
 - "Para", "parar", "chega", "cala a boca", "silêncio": o Walter não manda o pedido para modelo nenhum, não executa
