@@ -216,6 +216,9 @@ class Rapido:
         if self.frases.pop(_chave(comando, comodo), None) is not None:
             self._salvar()
 
+    def recusada(self, comando: str, comodo: str) -> bool:
+        return _chave(comando, comodo) in self.recusadas
+
     def recusar(self, comando: str, comodo: str) -> None:
         """"Não era isso": a frase sai das decoradas e não volta ao modelo rápido (ele decidiria igual)."""
         chave = _chave(comando, comodo)

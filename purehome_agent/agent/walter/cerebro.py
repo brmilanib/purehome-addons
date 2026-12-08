@@ -38,7 +38,9 @@ from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
-from .rapido import CONSULTA, dominio_do_alvo
+from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
+from .ha import HAErro
+from .rapido import CONSULTA, Decisao, dominio_do_alvo
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -119,6 +121,7 @@ class _Sessao:
     pendente_ordem: list[str] = field(default_factory=list)
     pendente_resultados: dict[str, dict[str, Any]] = field(default_factory=dict)
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
+    opcoes: dict[str, Any] | None = None  # "qual você quer?" esperando a resposta: ação e aparelhos oferecidos
     prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
@@ -147,6 +150,7 @@ class Cerebro:
         # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
         self.ultimos: dict[str, tuple[str, str, float]] = {}
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
+        self.casa = Casa()       # tabela da casa: acha o aparelho sem modelo e pergunta na dúvida (1.14.0)
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
@@ -185,10 +189,75 @@ class Cerebro:
         s.quem.pedido, s.conversa_id = comando, conversa_id
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
+        busca = self._buscar_na_casa(s, comando)
+        if busca is not None and (len(busca.achados) == 1 or (busca.escolhido and busca.achados)):
+            resposta = await self._agir(s, comando, busca.acao, busca.achados)
+            if resposta is not None:
+                return resposta
         pedido = await self._tentar_rapido(conversa_id, s, comando, prompt_ha)
         if pedido is not None:
             return pedido
+        if (busca is not None and busca.acao != "estado" and not busca.grupo and not busca.escolhido
+                and 2 <= len(busca.achados) <= MAX_OPCOES and not self._barrado(s, busca.achados)):
+            # como a Alexa: mais de um aparelho com esse nome, pergunta qual em vez de chutar
+            s.opcoes = {"acao": busca.acao, "itens": busca.achados}
+            fala = f"Tenho {len(busca.achados)} com esse nome: {listar(busca.achados)}. Qual você quer?"
+            s.mensagens.append({"role": "user", "content": [{"type": "text", "text": comando}]})
+            s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
+            log.info("Casa: %d aparelhos para %r; perguntei qual", len(busca.achados), comando[:80])
+            return self._final(s, fala)
         return await self._pelo_claude(conversa_id, s, comando, prompt_ha)
+
+    # ───────────── tabela da casa (1.14.0) ─────────────
+    def _buscar_na_casa(self, s: _Sessao, comando: str) -> Busca | None:
+        """O pedido na tabela da casa. Com uma pergunta "qual você quer?" pendente, a frase é a resposta dela."""
+        mapa = self.ferramentas.mapa
+        pendente, s.opcoes = s.opcoes, None
+        if (self.rapido is None or mapa is None or s.quem.modo_conhecer or e_correcao(comando)
+                or self._tem_combinado_pessoal(s)):
+            return None
+        if pendente is not None:
+            # não entendeu a resposta: o Claude segue a conversa, com a pergunta no histórico
+            return Busca(pendente["acao"], Casa.escolher(comando, pendente["itens"]), escolhido=True)
+        if s.perguntou or self.rapido.recusada(comando, s.quem.area):
+            return None
+        self.casa.atualizar(mapa.mapa)
+        return self.casa.buscar(comando, s.quem.area)
+
+    def _barrado(self, s: _Sessao, itens: list[Aparelho]) -> bool:
+        """Tomada chamada "Portão" continua sendo portão: mesma trava das ferramentas do Assist."""
+        return any(self._identidade_assist(s, "HassTurnOn", {"name": a.nome, "domain": [a.tipo]}) for a in itens)
+
+    async def _agir(self, s: _Sessao, comando: str, acao: str, itens: list[Aparelho]) -> Resposta | None:
+        """Liga, desliga ou diz o estado direto no Home Assistant, pelo id do aparelho. None = deixa com o Claude."""
+        if self._barrado(s, itens):
+            return None
+        ha, ids = self.ferramentas.mapa.ha, [a.entity_id for a in itens]
+        try:
+            estados = [str((await ha.estado(i) or {}).get("state") or "") for i in ids]
+            fora = [a.nome for a, e in zip(itens, estados) if e in ("unavailable", "unknown", "")]
+            ligar = acao == "ligar"
+            if fora:
+                fala = f"{listar([a for a in itens if a.nome in fora])} está fora do ar agora."
+            elif acao == "estado":
+                fala = "Está ligado." if estados[0] == "on" else "Está desligado."
+            elif all((e == "on") == ligar for e in estados):
+                fala = "Já está ligado." if ligar else "Já está desligado."
+            else:
+                await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
+                s.acoes_turno += 1
+                s.habito += [{"action": f"homeassistant.turn_{'on' if ligar else 'off'}", "target": {"entity_id": i}}
+                             for i in ids]
+                fala = self.rapido.fala(Decisao("", {}, ["Pronto.", "Feito.", "Ligado." if ligar else "Desligado."]))
+        except HAErro as e:
+            log.info("Casa: o Home Assistant recusou %s em %s (%s); segue pelo Claude", acao, ids, e)
+            return None
+        log.info("Casa: %s %s -> %s", acao, ", ".join(ids), fala)
+        s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
+            f"{comando}\n<nota>Já resolvido direto no Home Assistant ({acao}: {', '.join(ids)}). Não execute de novo."
+            "</nota>")}]})
+        s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
+        return self._final(s, fala)
 
     async def _pelo_claude(self, conversa_id: str, s: _Sessao, comando: str,
                            prompt_ha: str) -> Resposta | PedidoFerramentas:
