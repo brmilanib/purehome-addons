@@ -403,6 +403,71 @@ class TestNoCerebro(Base):
         self.assertEqual(r, Resposta("Qual luz?", True))
 
 
+FECHAR_LOJA = {"name": "script__fechar_loja", "description": "Fecha a loja", "input_schema": {"type": "object", "properties": {}}}
+FECHAR_PORTAO = {**FECHAR_LOJA, "name": "script__fechar_portao", "description": "Fecha o portão"}
+LOJA = FERR + [FECHAR_LOJA, FECHAR_PORTAO]
+
+
+class TestNaDuvidaPergunta(Base):
+    """08/12, 12:13: "Pode fechar, já saí" (depois de abrir o portão) fechou a loja inteira. 1.16.2."""
+
+    async def test_a_pessoa_precisa_dizer_o_que_o_script_mexe(self) -> None:
+        c = mod.script_citado
+        self.assertFalse(c("script__fechar_loja", "Pode fechar, já saí."))
+        self.assertTrue(c("script__fechar_loja", "pode fechar a loja"))
+        self.assertTrue(c("script__abrir_portao", "Abra o portão pra mim"))
+        self.assertTrue(c("script__fechar_portao", "fecha os portões"))
+        self.assertFalse(c("script__fechar_porta_rolo", "fecha o portão"))
+        self.assertTrue(c("script__diretoria_ligar_tudo", "Ligar diretoria."))
+        self.assertFalse(c("script__loja_desligar_luzes", "apaga as luzes"))
+        self.assertTrue(c("intent__HassTurnOn", "liga"))  # só scripts: aparelho tem a conferência de nome
+        # o que a casa ensinou vale: escritório é a diretoria
+        self.assertFalse(c("script__diretoria_desligar_luzes", "apaga as luzes do escritório"))
+        self.assertTrue(c("script__diretoria_desligar_luzes", "apaga as luzes do escritório",
+                          "- escritório e diretoria são o mesmo lugar"))
+        self.assertFalse(c("script__fechar_loja", "pode fechar, já saí", "- fechar a loja apaga tudo e baixa a porta"))
+
+    async def test_o_atalho_nao_fecha_a_loja_sem_a_pessoa_falar_loja(self) -> None:
+        r = Rapido(ModeloFalso([decisao("script__fechar_loja", {}, 1.0), decisao("script__fechar_loja", {}, 1.0)]))
+        self.assertIsNone(await r.decidir("Pode fechar, já saí.", LOJA, CTX))
+        self.assertEqual((await r.decidir("pode fechar a loja", LOJA, CTX)).ferramenta, "script__fechar_loja")
+        # frase decorada antes desta versão também não roda mais sozinha, e o Claude acertar não a devolve ao atalho
+        r.lembrar("pode fechar", "", mod.Decisao("script__fechar_loja", {}, ["Pronto."]))
+        r.respostas = []
+        self.assertIsNone(await Rapido(ModeloFalso(['{"rota": "claude"}']), frases=r.frases).decidir("pode fechar", LOJA, CTX))
+        r.aprender_do_claude("fecha aí", "", "script__fechar_portao", {}, "Pronto.")
+        self.assertNotIn("|fecha ai", r.frases)
+
+    async def test_o_claude_tambem_nao_fecha_a_loja_por_conta_propria(self) -> None:
+        from test_walter import uso
+
+        cer, claude = await self.cerebro([msg([uso("t1", "script__fechar_loja", {})], "tool_use"),
+                                          msg([texto("É para fechar o portão?")])])
+        r = await cer.conversar("c1", "Pode fechar, já saí.", LOJA, CTX)
+        self.assertEqual(r, Resposta("É para fechar o portão?", True))  # nada chegou ao Home Assistant
+        self.assertIn("Não executei", str(claude.pedidos[1]["messages"][-1]["content"]))
+
+    async def test_pode_fechar_depois_de_abrir_o_portao_fecha_o_portao(self) -> None:
+        from test_walter import uso
+
+        cer, claude = await self.cerebro([msg([uso("t1", "script__fechar_portao", {})], "tool_use")])
+        cer.rapido = Rapido(ModeloFalso([decisao("script__abrir_portao", {}), decisao("script__fechar_loja", {}, 1.0)]))
+        r = await cer.conversar("c1", "Abra o portão pra mim", LOJA, CTX)
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
+        r = await cer.conversar("c1", "Pode fechar, já saí.", LOJA, CTX)
+        self.assertIsInstance(r, PedidoFerramentas)
+        self.assertEqual([c["nome"] for c in r.chamadas], ["script__fechar_portao"])  # o portão de que se falava
+
+    async def test_depois_do_sim_a_rotina_roda(self) -> None:
+        from test_walter import uso
+
+        cer, claude = await self.cerebro([msg([texto("É para fechar a loja?")]),
+                                          msg([uso("t1", "script__fechar_loja", {})], "tool_use")])
+        await cer.conversar("c1", "estou indo embora", LOJA, CTX)
+        r = await cer.conversar("c1", "sim", LOJA, CTX)
+        self.assertEqual([c["nome"] for c in r.chamadas], ["script__fechar_loja"])
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

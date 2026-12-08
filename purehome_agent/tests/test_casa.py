@@ -402,6 +402,7 @@ class TestNoCerebro(Base):
     async def test_conjunto_segue_para_o_modelo_e_erro_do_ha_para_o_claude(self) -> None:
         cer, claude, ha, modelo = await self.montar([msg([texto("Não consegui agora.")])],
                                                     [decisao("script__diretoria_desligar_luzes", {})])
+        cer.rapido.regras_da_casa = "escritório e diretoria são o mesmo lugar"  # sem isso ele pergunta (1.16.2)
         r = await cer.conversar("c1", "apaga a luz do escritório", FERR, "ctx")
         self.assertEqual(r.chamadas[0]["nome"], "script__diretoria_desligar_luzes")  # script do cômodo, como antes
         ha.quebrado = True
