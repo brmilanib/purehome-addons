@@ -89,6 +89,12 @@ class PortalClient:
         data = await self._request("POST", "/api/agent/rapido", {"sistema": sistema, "pedido": pedido}, timeout=5)
         return str(data.get("text") or "")
 
+    async def casa(self, aparelhos: list[dict[str, Any]]) -> dict[str, list[str]]:
+        """Mapa da casa (1.15.0): manda os aparelhos e recebe os apelidos cadastrados no portal, por entity_id."""
+        data = await self._request("POST", "/api/agent/casa", {"aparelhos": aparelhos})
+        ap = data.get("apelidos")
+        return {str(k): [str(x) for x in v] for k, v in ap.items() if isinstance(v, list)} if isinstance(ap, dict) else {}
+
     async def transcrever(self, wav: bytes) -> str:
         """Fala na nuvem (1.9.0): WAV do pedido -> texto. O portal repassa à Groq; erro vira PortalError."""
         try:

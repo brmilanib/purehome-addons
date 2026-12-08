@@ -28,6 +28,7 @@ class OpcoesWalter:
     mapa_da_casa: bool = True
     cenas_pela_voz: bool = False
     caminho_rapido: bool = True
+    casa_no_portal: bool = True
     voz_reconhecer: bool = False      # 1.8.0: reconhecer quem fala pela voz
     acoes_sensiveis: str = "app"  # portão/porta/fechadura/alarme: "app" (só logado), "voz" ou "livre"
     vigia_camera: str = ""            # 1.10.0: câmera vigiada (vazio = desligado)
@@ -71,6 +72,7 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         mapa_da_casa=bool(raw.get("mapa_da_casa", True)),
         cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
         caminho_rapido=bool(raw.get("caminho_rapido", True)),
+        casa_no_portal=bool(raw.get("casa_no_portal", True)),
         voz_reconhecer=bool(raw.get("voz_reconhecer", False)),
         acoes_sensiveis=_modo_sensivel(raw.get("acoes_sensiveis")),
         vigia_camera=str(raw.get("vigia_camera") or "").strip(),
