@@ -156,10 +156,14 @@ class Rapido:
             log.info("Rápido: já disseram que não era isso nesta frase; segue pelo Claude")
             return None
         lembrada = self.frases.get(chave)
-        if lembrada is not None and lembrada.ferramenta in validas:
-            self.frases.move_to_end(chave)
-            return Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória",
-                           lembrada.dominio)
+        if lembrada is not None:
+            # a casa muda: a frase só vale se a ferramenta e o aparelho ainda existem; o tipo é o de agora (1.13.2)
+            d = Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória")
+            if d.ferramenta in validas and conferir_alvo(d, prompt_ha, comando):
+                self.frases.move_to_end(chave)
+                return d
+            log.info("Rápido: a frase decorada não bate mais com a casa; decido de novo")
+            self.esquecer(comando, comodo)
         inicio = time.monotonic()
         if inicio < self._pausa_ate:
             return None
@@ -168,7 +172,7 @@ class Rapido:
                 self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa, memorias),
                                (f"[o pedido veio do cômodo: {comodo}]\n" if comodo else "") + comando), TIMEOUT_S)
             d = interpretar(texto, validas)
-            if d is not None and not conferir_alvo(d, prompt_ha):
+            if d is not None and not conferir_alvo(d, prompt_ha, comando):
                 log.info("Rápido: não achei o aparelho de %s %s na casa; segue pelo Claude", d.ferramenta,
                          json.dumps(d.args, ensure_ascii=False)[:160])
                 return None
@@ -200,9 +204,8 @@ class Rapido:
 
     def aprender_do_claude(self, comando: str, comodo: str, ferramenta: str, args: dict[str, Any], resposta: str) -> None:
         """O Claude resolveu com UMA ferramenta do Assist um comando simples que o atalho não pegou: guarda (1.13.0)."""
-        if not self.candidato(comando) or CONSULTA.search(ferramenta):
-            return
-        self.recusadas.discard(_chave(comando, comodo))  # o Claude acertou depois do "não era isso"
+        if not self.candidato(comando) or CONSULTA.search(ferramenta) or _chave(comando, comodo) in self.recusadas:
+            return  # depois de um "não era isso" a frase fica com o Claude: o HA aceitar não prova que ele acertou
         curta = " ".join(resposta.split())
         falas = ([curta] if 0 < len(curta) <= 60 and not curta.endswith("?") else []) + ["Pronto.", "Feito."]
         self.lembrar(comando, comodo, Decisao(ferramenta, dict(args), falas, 1.0, "memória"))
@@ -279,14 +282,19 @@ def _areas(item: dict[str, str]) -> dict[str, str]:
     return {normalizar(a): a.strip() for a in item.get("areas", "").split(",") if a.strip()}
 
 
-def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
+def conferir_alvo(d: Decisao, prompt_ha: str, comando: str = "") -> bool:
     """Troca o nome que o modelo devolveu pelo nome exato do aparelho (1.12.3). False = não existe na casa."""
+    if d.ferramenta.startswith("script__"):
+        return True  # script não tem alvo: o HA decide
     itens = lista_aparelhos(prompt_ha)
-    if not itens or d.ferramenta.startswith("script__"):
-        return True  # sem lista para conferir (ou script, que não tem alvo): o HA decide
+    if not itens:
+        return False  # sem a lista de aparelhos não dá para conferir o alvo: o Claude resolve (1.13.2)
     todas_areas = {k: v for i in itens for k, v in _areas(i).items()}
     area = d.args.get("area")
     chave_area = _parecido(area, todas_areas) if isinstance(area, str) else None
+    if isinstance(area, str) and chave_area is None and normalizar(area) in normalizar(comando):
+        return False  # a pessoa falou um cômodo que a casa não tem: não escolhe outro por conta própria (1.13.2)
+    # (cômodo que só o modelo inventou, sem estar na frase, é ignorado: vale o nome do aparelho)
     if isinstance(d.args.get("name"), str):
         nomes: dict[str, list[tuple[str, dict[str, str]]]] = {}
         for i in itens:
@@ -297,7 +305,7 @@ def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
         if chave is None:
             return False
         candidatos = nomes[chave]
-        if isinstance(area, str) and chave_area is not None:
+        if chave_area is not None:
             # o cômodo que o modelo deu existe: o aparelho tem que ser de lá ("TV do quarto" não vira "TV Sala")
             candidatos = [c for c in candidatos if chave_area in _areas(c[1])]
         if len(candidatos) != 1:
@@ -311,15 +319,21 @@ def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
         if "domain" in d.args and d.dominio:
             d.args["domain"] = [d.dominio]
         return True
-    if isinstance(area, str):
-        if chave_area is None:
-            return False
+    if chave_area is not None:
         d.args["area"] = todas_areas[chave_area]
     elif "name" not in d.args:
         return False  # sem aparelho e sem cômodo ("apaga as luzes"): pegaria a casa inteira
     if isinstance(d.args.get("domain"), str):
         d.args["domain"] = [d.args["domain"]]
     return True
+
+
+def dominio_do_alvo(args: dict[str, Any], prompt_ha: str) -> str:
+    """O tipo de verdade (light, lock, cover...) do aparelho que um comando do Assist nomeia; "" se não der para saber."""
+    if not isinstance(args.get("name"), str):
+        return ""
+    d = Decisao("intent__alvo", {k: v for k, v in args.items() if k in ("name", "area")}, [])
+    return d.dominio if conferir_alvo(d, prompt_ha) else ""
 
 
 def montar_sistema(ferramentas: Any, prompt_ha: str, regras_da_casa: str = "", memorias: str = "") -> str:

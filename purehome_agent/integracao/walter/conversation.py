@@ -74,7 +74,7 @@ class _Espera:
         p = pedido.lower()
         self.camera = bool(re.search(PALAVRAS_CAMERA, p)) and not re.match(COMECA_COMANDO, p)
         self.prazo = time.monotonic() + (0 if self.camera else ESPERA_FALA_S)
-        self.falou = False
+        self.tentou = self.falou = False  # uma tentativa por pedido; "falou" só se a frase saiu de verdade
 
     @classmethod
     def sortear(cls, camera: bool) -> str:
@@ -100,14 +100,15 @@ class _Espera:
     async def __call__(self, aguardavel: Awaitable[T], camera: bool = False) -> T:
         tarefa = asyncio.ensure_future(aguardavel)
         try:
-            if not self.falou:
+            if not self.tentou:
                 if camera:  # o cérebro pediu a câmera: fala já
                     self.prazo, self.camera = 0.0, True
                 feito, _ = await asyncio.wait({tarefa}, timeout=max(self.prazo - time.monotonic(), 0))
                 if not feito:
-                    self.falou = True
+                    self.tentou = True
                     try:
                         await self.falar(self.sortear(self.camera), espera=True)
+                        self.falou = True  # só conta se saiu: a resposta final segue o mesmo caminho da frase
                     except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
                         _LOGGER.exception("Não consegui falar a frase de espera")
             return await tarefa
@@ -182,9 +183,14 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             texto = FALHA_CONEXAO
 
         texto = texto or "Não peguei essa, pode repetir?"
+        enviada = False
         if espera.falou:  # a fala já começou com a frase de espera: a resposta entra no mesmo fluxo
-            await espera.falar(texto)
-        else:
+            try:
+                await espera.falar(texto)
+                enviada = True
+            except Exception:  # noqa: BLE001 - a resposta não pode se perder por causa da fala em fluxo
+                _LOGGER.exception("Fala em fluxo falhou; mando a resposta do jeito normal")
+        if not enviada:
             chat_log.async_add_assistant_content_without_tools(
                 conversation.AssistantContent(agent_id=self.entity_id, content=texto))
         return conversation.async_get_result_from_chat_log(user_input, chat_log)

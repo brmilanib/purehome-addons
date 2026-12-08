@@ -38,7 +38,7 @@ from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
-from .rapido import CONSULTA
+from .rapido import CONSULTA, dominio_do_alvo
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -119,6 +119,7 @@ class _Sessao:
     pendente_ordem: list[str] = field(default_factory=list)
     pendente_resultados: dict[str, dict[str, Any]] = field(default_factory=dict)
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
+    prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
 
@@ -178,7 +179,7 @@ class Cerebro:
         if self.ferramentas.mapa is not None:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
-        s.ha_feitas = []
+        s.ha_feitas, s.prompt_ha = [], prompt_ha
         s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
         s.comando, s.habito, s.habito_cru, s.oferecer_cena = comando, [], [], False
         s.quem.pedido, s.conversa_id = comando, conversa_id
@@ -217,10 +218,10 @@ class Cerebro:
             # "a luz do cômodo" sem script: o Claude tem a ferramenta que pega também tomadas e fitas de LED
             log.info("Rápido: luzes de um cômodo sem script; segue pelo Claude")
             return None
-        if self._identidade_assist(s, d.ferramenta, {**d.args, "domain": [d.dominio]} if d.dominio else d.args):
+        if self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
         tid, rodada = "rapido_" + uuid.uuid4().hex[:12], uuid.uuid4().hex
-        s.rapido = {"decisao": d, "comando": comando, "prompt_ha": prompt_ha}
+        s.rapido = {"decisao": d, "comando": comando, "prompt_ha": prompt_ha, "id": tid}
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = rodada, [tid], {}
         s.pendente_nomes, s.pendente_args = {tid: d.ferramenta}, {tid: d.args}
         self.rodadas[rodada] = conversa_id
@@ -403,8 +404,14 @@ class Cerebro:
         s.ha_feitas = []  # o que o atalho fez (ou errou) não é lição do Claude
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = None, [], {}
         s.atualizada = time.monotonic()
-        if not resultados or any(x.get("erro") for x in resultados):
-            # o atalho errou o alvo: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
+        meu = [x for x in resultados if str(x.get("id")) == r["id"]]
+        if len(meu) != 1:
+            # sem resultado deste pedido não dá para saber se rodou: não repete (um script poderia rodar duas vezes)
+            log.warning("Rápido: o Home Assistant não devolveu o resultado de %s", d.ferramenta)
+            self.rapido.esquecer(comando, s.quem.area)
+            return self._final(s, "Mandei o comando, mas não recebi a confirmação. Confere para mim se deu certo?")
+        if meu[0].get("erro"):
+            # o HA recusou antes de executar: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
             self.rapido.esquecer(comando, s.quem.area)
             log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
@@ -503,7 +510,14 @@ class Cerebro:
     def _identidade_assist(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
         """Ferramenta do Assist em portão, porta, fechadura ou alarme: só com a identidade confirmada (1.8.0)."""
         voz = self.ferramentas.voz
-        if voz is None or not e_sensivel_assist(nome, args):
+        if voz is None:
+            return None
+        # o tipo de verdade do aparelho nomeado, pelo atalho ou pelo Claude: uma fechadura chamada "Social" não passa
+        # como luz (1.13.2)
+        tipo = dominio_do_alvo(args, s.prompt_ha)
+        if tipo:
+            args = {**args, "domain": [*_lista(args.get("domain")), tipo]}
+        if not e_sensivel_assist(nome, args):
             return None
         return voz.bloqueio(s.quem.voz, bool(s.quem.ha_user_id), "portão, porta, fechadura e alarme")
 

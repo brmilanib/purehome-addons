@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.13.2
+
+Correções da segunda opinião (revisão externa de 07/12).
+
+- **Segurança**
+  - A trava de portão, porta, fechadura e alarme passa a usar o tipo de verdade do aparelho também nos pedidos que
+    vão pelo Claude: uma fechadura chamada "Social" não passa mais como luz por nenhum caminho.
+  - Frase decorada é conferida de novo contra a casa a cada uso: se o aparelho saiu ou mudou, o Walter decide de novo.
+  - Sem a lista de aparelhos para conferir o alvo, o atalho não age: o pedido vai para o Claude.
+- **Acerto**
+  - Cômodo que a pessoa falou e a casa não tem ("TV do porão") não liga o aparelho de outro cômodo.
+  - Sem o resultado do Home Assistant, o Walter não repete a ação: avisa que não recebeu a confirmação.
+  - Depois de um "não era isso", a frase fica com o Claude de vez.
+  - Falha na frase de espera não cala mais a resposta.
+- Reinicie o Home Assistant depois de atualizar o add-on.
+
 ## 1.13.1
 
 Correções da revisão do caminho rápido (07/12).

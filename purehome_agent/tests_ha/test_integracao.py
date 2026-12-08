@@ -214,6 +214,25 @@ async def test_comando_com_carro_nao_fala_frase_de_camera(hass: HomeAssistant) -
     assert not _Espera(None, None, "Walter, acende a luz para alguém").camera
 
 
+async def test_falha_na_frase_de_espera_nao_cala_a_resposta(hass: HomeAssistant, aioclient_mock) -> None:
+    from custom_components.walter import conversation as conv
+
+    entry = await _preparar(hass)
+
+    async def devagar(*_a, **_k) -> dict:
+        await asyncio.sleep(0.05)
+        return {"tipo": "resposta", "texto": "Tem três carros.", "continuar": False}
+
+    async def quebrada(self, texto: str, espera: bool = False) -> None:
+        raise RuntimeError("fala em fluxo fora")
+
+    entry.runtime_data.cliente.conversar = devagar
+    with patch.object(conv, "ESPERA_FALA_S", 0.01), patch.object(conv._Espera, "falar", quebrada):
+        r = await conversation.async_converse(hass, "vai chover hoje", None, Context(), language="pt-BR",
+                                              agent_id="conversation.walter")
+    assert r.response.speech["plain"]["speech"] == "Tem três carros."
+
+
 def test_so_script_de_acao_e_disparado() -> None:
     from custom_components.walter.conversation import _dispara
 
