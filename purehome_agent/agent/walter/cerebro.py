@@ -274,8 +274,9 @@ class Cerebro:
             else:
                 # manda se o HA diz que falta, e também se o Walter acabou de comandar esse aparelho: o estado lido
                 # ainda pode ser o antigo ("liga" e logo "desliga" respondia "já está desligado" e deixava aceso) (1.15.2)
-                recentes = {i for i, (_, quando) in self.mandados.items() if agora - quando < MANDADO_VALE_S}
-                ids = [a.entity_id for a, e in vivos if (e == "on") != ligar or a.entity_id in recentes]
+                contrarios = {i for i, (estado, quando) in self.mandados.items()
+                              if agora - quando < MANDADO_VALE_S and (estado == "on") != ligar}
+                ids = [a.entity_id for a, e in vivos if (e == "on") != ligar or a.entity_id in contrarios]
                 if ids:
                     await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
                     for i in ids:
