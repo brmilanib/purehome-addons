@@ -5,6 +5,8 @@ import asyncio
 import logging
 import os
 import socket
+import time
+from typing import Any
 
 import aiohttp
 import anthropic
@@ -108,16 +110,42 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         except HAErro as e:
             log.warning("Não consegui criar o aviso no Home Assistant: %s", e)
     relatorio = asyncio.create_task(_relatorio_de_hora_em_hora(banco, ha))
+    casa = asyncio.create_task(_casa_no_portal(mapa, cerebro, portal)) if mapa is not None and opts.casa_no_portal else None
     vigia = asyncio.create_task(_vigia(ha, opts)) if opts.vigia_camera else None
     try:
         await asyncio.Event().wait()
     finally:
         relatorio.cancel()
+        if casa is not None:
+            casa.cancel()
         if vigia is not None:
             vigia.cancel()
         await runner.cleanup()
         await ha.fechar()
         banco.fechar()
+
+
+async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None:
+    """Mapa da casa no portal (1.15.0): manda quando muda (e de hora em hora) e traz os apelidos cadastrados lá."""
+    from .casa import para_o_portal
+    enviado, quando = None, 0.0
+    await asyncio.sleep(90)  # deixa o HA e o primeiro mapa subirem
+    while True:
+        try:
+            aparelhos = para_o_portal(await mapa.atualizar())
+            # o estado muda o tempo todo: só o cadastro decide se manda agora; os estados seguem de hora em hora
+            cadastro = [{k: v for k, v in a.items() if k != "estado"} for a in aparelhos]
+            if aparelhos and (cadastro != enviado or time.monotonic() - quando > 3600):
+                apelidos = await portal().casa(aparelhos)
+                enviado, quando = cadastro, time.monotonic()
+                if apelidos != cerebro.casa.apelidos_portal:
+                    cerebro.casa.apelidos_portal = apelidos  # objeto novo: a tabela é refeita no próximo pedido
+                    log.info("Mapa da casa: %d aparelhos no portal; %d com nomes cadastrados lá.", len(aparelhos), len(apelidos))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - portal fora ou ainda sem a rota: tenta de novo depois
+            log.info("Mapa da casa: não consegui sincronizar com o portal (%s)", str(e)[:150])
+        await asyncio.sleep(600)
 
 
 async def _vigia(ha: HACoreREST, opts: OpcoesWalter) -> None:

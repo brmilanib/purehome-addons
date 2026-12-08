@@ -63,18 +63,21 @@ class Casa:
         self.aparelhos: list[Aparelho] = []
         self.comodos: dict[str, str] = {}             # nome normalizado -> nome
         self.indice: dict[str, set[int]] = {}         # palavra -> posições em self.aparelhos
-        self._versao: float = -1.0
+        self._versao: Any = None
+        self.apelidos_portal: dict[str, list[str]] = {}  # entity_id -> nomes cadastrados no portal (1.15.0)
 
     def atualizar(self, mapa: Any) -> None:
-        if mapa is None or mapa.atualizado == self._versao:
+        versao = (getattr(mapa, "atualizado", None), self.apelidos_portal)
+        if mapa is None or versao == self._versao:
             return
-        self._versao = mapa.atualizado
+        self._versao = versao
         self.aparelhos, self.indice = [], {}
         self.comodos = {normalizar(a): a for a in mapa.areas if a}
         for e in mapa.entidades.values():
             if not e.exposta or e.entity_id.split(".")[0] not in TIPOS:
                 continue
-            nomes = [frozenset(palavras(n)) for n in (e.nome, *e.apelidos) if palavras(n)]
+            nomes = [frozenset(palavras(n)) for n in (e.nome, *e.apelidos, *self.apelidos_portal.get(e.entity_id, []))
+                     if palavras(n)]
             if not nomes:
                 continue
             self.aparelhos.append(Aparelho(e.entity_id, e.nome, e.area, e.entity_id.split(".")[0], nomes))
@@ -157,6 +160,19 @@ class Casa:
         batem = [a for a in opcoes
                  if uteis <= (set().union(*a.nomes) | set(palavras(a.comodo)))]
         return batem if len(batem) == 1 else []
+
+
+def para_o_portal(mapa: Any, maximo: int = 2000) -> list[dict[str, Any]]:
+    """Os aparelhos do mapa da casa no formato do portal (/api/agent/casa). Só o que se controla; sem atributos."""
+    from .mapa import CONTROLAVEIS
+    saida = []
+    for e in mapa.entidades.values():
+        tipo = e.entity_id.split(".")[0]
+        if tipo in CONTROLAVEIS and re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", e.entity_id) and e.nome.strip():
+            saida.append({"entity_id": e.entity_id, "nome": e.nome.strip()[:200], "comodo": (e.area or "")[:120] or None,
+                          "tipo": tipo, "exposto": bool(e.exposta), "estado": (e.estado or "")[:60] or None,
+                          "apelidos": [a.strip()[:80] for a in e.apelidos if a.strip()][:20]})
+    return sorted(saida, key=lambda a: a["entity_id"])[:maximo]
 
 
 def listar(opcoes: list[Aparelho]) -> str:

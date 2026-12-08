@@ -47,6 +47,9 @@ configuration:
   caminho_rapido:
     name: Caminho rápido (comandos simples)
     description: Comandos simples, como ligar uma luz ou rodar uma cena, são decididos por um modelo rápido na nuvem (pelo portal PureHome) e respondidos em cerca de 1 segundo. Perguntas, câmera e conversa seguem pelo Claude. O texto do pedido e a lista de aparelhos expostos passam pelo portal e não são guardados.
+  casa_no_portal:
+    name: Mapa da casa no portal
+    description: Manda ao portal PureHome a lista de aparelhos desta casa (nome, cômodo, tipo, estado e se está exposto ao assistente) para a equipe conferir e cadastrar outros nomes para cada aparelho, que o Walter passa a entender. Desligue para a lista não sair da casa.
   voz_reconhecer:
     name: Reconhecer quem fala pela voz
     description: O Walter aprende a voz de quem pedir ("Walter, aprende minha voz"), sempre com um sim explícito, e passa a reconhecer a pessoa pelos satélites. Só guarda uma assinatura da voz, nunca gravações, e tudo fica neste equipamento. "Walter, esquece minha voz" apaga na hora. Também é preciso escolher o STT nas opções da integração Walter e usar "Walter Voz" no assistente de voz.

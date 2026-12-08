@@ -126,6 +126,55 @@ class TestBusca(Base):
         self.assertIsNotNone(dupla)
 
 
+class TestPortal(Base):
+    async def test_apelido_cadastrado_no_portal_passa_a_valer(self) -> None:
+        c, m = Casa(), mapa_loja()
+        c.atualizar(m)
+        self.assertEqual(c.buscar("liga o painel de led").achados, [])
+        c.apelidos_portal = {"light.sanca": ["painel de led", "luz do teto"]}
+        c.atualizar(m)  # mesmo mapa, apelidos novos: a tabela é refeita
+        self.assertEqual([a.entity_id for a in c.buscar("liga o painel de led").achados], ["light.sanca"])
+
+    async def test_formato_mandado_ao_portal(self) -> None:
+        from agent.walter.casa import para_o_portal
+
+        lista = para_o_portal(mapa_loja())
+        sanca = next(a for a in lista if a["entity_id"] == "light.sanca")
+        self.assertEqual(sanca, {"entity_id": "light.sanca", "nome": "Sanca", "comodo": "Loja", "tipo": "light",
+                                 "exposto": True, "estado": "off", "apelidos": []})
+        self.assertIn("lock.social", [a["entity_id"] for a in lista])       # o portal vê a casa toda...
+        self.assertFalse(next(a for a in lista if a["entity_id"] == "switch.escondida")["exposto"])  # ...e o que é exposto
+        self.assertEqual(lista, sorted(lista, key=lambda a: a["entity_id"]))
+
+    async def test_sincroniza_quando_muda_e_traz_os_apelidos(self) -> None:
+        import asyncio
+        from unittest.mock import patch
+
+        from agent.walter import modulo
+
+        cer, _ = await self.cerebro([])
+        mapa = MapaFalso(HACasa())
+        mandados: list[int] = []
+
+        class Portal:
+            async def casa(self, aparelhos: list[dict[str, Any]]) -> dict[str, list[str]]:
+                mandados.append(len(aparelhos))
+                return {"light.sanca": ["painel de led"]}
+
+        passos = [0]
+
+        async def dormir(_s: float) -> None:
+            passos[0] += 1
+            if passos[0] > 3:
+                raise asyncio.CancelledError
+
+        with patch.object(modulo.asyncio, "sleep", dormir):
+            with self.assertRaises(asyncio.CancelledError):
+                await modulo._casa_no_portal(mapa, cer, lambda: Portal())  # type: ignore[arg-type]
+        self.assertEqual(len(mandados), 1)  # mandou uma vez; nas voltas seguintes nada mudou
+        self.assertEqual(cer.casa.apelidos_portal, {"light.sanca": ["painel de led"]})
+
+
 class TestNoCerebro(Base):
     async def montar(self, roteiro: list[Any], modelo: list[Any] | None = None) -> tuple[Any, Any, HACasa, ModeloFalso]:
         cer, claude = await self.cerebro(roteiro)

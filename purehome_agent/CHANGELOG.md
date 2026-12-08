@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.15.0
+
+- **Mapa da casa no portal.** Nova opção "Mapa da casa no portal" (ligada por padrão). O add-on manda ao portal
+  PureHome a lista de aparelhos da casa (nome, cômodo, tipo, estado e se está exposto ao assistente) quando o mapa
+  muda e de hora em hora. Na página da instalação a equipe vê a casa por cômodo e cadastra outros nomes para cada
+  aparelho ("telão", "tv grande"); o Walter busca esses nomes em até 10 minutos e passa a entender.
+- Para a lista não sair da casa, desligue a opção.
+
 ## 1.14.0
 
 - **Tabela da casa.** O Walter monta uma tabela dos aparelhos expostos (nome, apelidos, cômodo, tipo) com índice de
