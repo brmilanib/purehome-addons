@@ -18,7 +18,8 @@ import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .mapa import normalizar
@@ -33,6 +34,9 @@ MAX_FRASES = 300         # frases lembradas (camada 0)
 # só olhar ou perguntar não é comando: essas ferramentas devolvem dados que o Claude precisa transformar em resposta
 CONSULTA = re.compile(r"^(?:\w+__)?(?:Hass)?Get|^script__(?:verificar|consultar|ver|estado|status)_")
 # sinais de que não é um comando simples
+# pedido relativo ao estado de agora ("aumenta um pouco"): a ação certa muda a cada vez, não dá para decorar
+RELATIVO = re.compile(r"\b(?:aument\w*|diminu\w*|abaix\w*|sob[ea]\w*|desc[ea]\w*|mais|menos|pouco|pouquinho|troca\w*|"
+                      r"altern\w*|mud[ae]\w*|proxim\w*|anterior|volta\w*|el[ea]s?|iss[oa]|aquel[ea]s?|est[ea]s?)\b")
 NAO_SIMPLES = re.compile(r"\b(?:e depois|depois|tambem|quando|se|por ?que|porque|quanto|quantos|quantas|qual|quais|quem|"
                          r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez)\b|\?")
 
@@ -74,19 +78,70 @@ class Rapido:
     """`perguntar(sistema, pedido)` devolve o texto JSON do modelo rápido (falha = exceção)."""
     perguntar: Callable[[str, str], Awaitable[str]]
     regras_da_casa: str = ""   # instruções do dono ("escritório e diretoria são o mesmo lugar")
+    arquivo: Path | None = None  # frases aprendidas ficam em disco e sobrevivem ao reinício (1.13.0)
     frases: OrderedDict[str, Decisao] = field(default_factory=OrderedDict)
     ultima_fala: str = ""
+    # Memória em módulos (1.13.0): "frases" (o que já deu certo) e "ensinado" (o que a casa ensinou e já foi levado em
+    # conta). Uma lição nova só mexe nas frases que falam do mesmo assunto; o resto do que ele aprendeu fica.
+    ensinado: set[str] | None = None
+
+    def __post_init__(self) -> None:
+        if self.arquivo is None:
+            return
+        try:
+            dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
+            for chave, d in dados.get("frases", {}).items():
+                self.frases[chave] = Decisao(str(d["ferramenta"]), dict(d["args"]), list(d["falas"]),
+                                             float(d.get("certeza", 1)), "memória")
+            if isinstance(dados.get("ensinado"), list):
+                self.ensinado = {str(x) for x in dados["ensinado"]}
+            log.info("Caminho rápido: %d frases aprendidas carregadas.", len(self.frases))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            log.warning("Caminho rápido: não consegui ler as frases aprendidas (%s); começo do zero", e)
+
+    def _salvar(self) -> None:
+        if self.arquivo is None:
+            return
+        try:
+            tmp = self.arquivo.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"frases": {k: asdict(d) for k, d in self.frases.items()},
+                                       "ensinado": sorted(self.ensinado or [])}, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(self.arquivo)
+        except OSError as e:
+            log.warning("Caminho rápido: não consegui gravar as frases aprendidas: %s", e)
+
+    def memorias_mudaram(self, memorias: str) -> None:
+        """A casa ensinou, corrigiu ou apagou algo: só as frases decoradas que falam do mesmo assunto são esquecidas."""
+        agora = {m.strip() for m in memorias.splitlines() if m.strip()}
+        if self.ensinado is None:  # primeira vez: nada a comparar
+            self.ensinado = agora
+            self._salvar()
+            return
+        mudou = agora ^ self.ensinado
+        if not mudou:
+            return
+        assunto = {p for m in mudou for p in _palavras(m)}
+        fora = [k for k in self.frases if assunto & _palavras(k.split("|", 1)[-1])]
+        for k in fora:
+            del self.frases[k]
+        log.info("Caminho rápido: a casa ensinou algo novo; revi %d de %d frases aprendidas (%s)", len(fora),
+                 len(fora) + len(self.frases), ", ".join(sorted(assunto))[:120])
+        self.ensinado = agora
+        self._salvar()
 
     def candidato(self, comando: str) -> bool:
         t = normalizar(comando)
         return bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
 
     async def decidir(self, comando: str, ferramentas_ha: list[dict[str, Any]], prompt_ha: str,
-                      comodo: str = "") -> Decisao | None:
+                      comodo: str = "", memorias: str = "") -> Decisao | None:
         """A ação para este pedido, ou None para seguir pelo Claude. Nunca levanta erro."""
         if not self.candidato(comando):
             return None
         validas = {str(f.get("name")): f for f in ferramentas_ha if not CONSULTA.search(str(f.get("name")))}
+        self.memorias_mudaram(memorias)
         chave = _chave(comando, comodo)
         lembrada = self.frases.get(chave)
         if lembrada is not None and lembrada.ferramenta in validas:
@@ -95,7 +150,7 @@ class Rapido:
         inicio = time.monotonic()
         try:
             texto = await asyncio.wait_for(
-                self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa),
+                self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa, memorias),
                                (f"[o pedido veio do cômodo: {comodo}]\n" if comodo else "") + comando), TIMEOUT_S)
             d = interpretar(texto, validas)
             if d is not None and not conferir_alvo(d, prompt_ha):
@@ -125,14 +180,36 @@ class Rapido:
         self.frases[_chave(comando, comodo)] = d
         while len(self.frases) > MAX_FRASES:
             self.frases.popitem(last=False)
+        self._salvar()
+
+    def aprender_do_claude(self, comando: str, comodo: str, ferramenta: str, args: dict[str, Any], resposta: str) -> None:
+        """O Claude resolveu com UMA ferramenta do Assist um comando simples que o atalho não pegou: guarda (1.13.0)."""
+        if not self.candidato(comando) or CONSULTA.search(ferramenta) or RELATIVO.search(normalizar(comando)):
+            return
+        curta = " ".join(resposta.split())
+        falas = ([curta] if 0 < len(curta) <= 60 and not curta.endswith("?") else []) + ["Pronto.", "Feito."]
+        self.lembrar(comando, comodo, Decisao(ferramenta, dict(args), falas, 1.0, "memória"))
+        log.info("Rápido: aprendi com o Claude: %r -> %s %s", comando[:80], ferramenta,
+                 json.dumps(args, ensure_ascii=False)[:160])
 
     def esquecer(self, comando: str, comodo: str) -> None:
-        self.frases.pop(_chave(comando, comodo), None)
+        if self.frases.pop(_chave(comando, comodo), None) is not None:
+            self._salvar()
 
     def fala(self, d: Decisao) -> str:
         opcoes = [f for f in d.falas if f != self.ultima_fala] or d.falas or ["Pronto."]
         self.ultima_fala = random.choice(opcoes)
         return self.ultima_fala
+
+
+# palavras que não dizem de que aparelho ou lugar se fala
+_COMUNS = frozenset("""quando falar falarem disser pedir pedirem para pra pelo pela como esta estao esse essa isso aqui
+agora sempre nunca todo toda todos todas mesmo mesma lugar casa loja gosta quer liga ligar ligue desliga desligar acende
+acender apaga apagar abre abrir fecha fechar luz luzes uma umas uns com sem que dos das nos nas mais menos muito""".split())
+
+
+def _palavras(texto: str) -> set[str]:
+    return {p for p in re.sub(r"[^\w\s]", " ", normalizar(texto)).split() if len(p) > 2 and p not in _COMUNS}
 
 
 def _chave(comando: str, comodo: str) -> str:
@@ -200,13 +277,16 @@ def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
     return True
 
 
-def montar_sistema(ferramentas: Any, prompt_ha: str, regras_da_casa: str = "") -> str:
+def montar_sistema(ferramentas: Any, prompt_ha: str, regras_da_casa: str = "", memorias: str = "") -> str:
     linhas = []
     for f in ferramentas:
         campos = ", ".join((f.get("input_schema") or {}).get("properties") or {})
         desc = " ".join(str(f.get("description") or "").split())[:100]
         linhas.append(f"- {f.get('name')}({campos}){': ' + desc if desc else ''}")
     casa = f"\n\nREGRAS DESTA CASA (valem para escolher o alvo):\n{regras_da_casa.strip()[:2000]}" if regras_da_casa.strip() else ""
+    if memorias.strip():
+        casa += ("\n\nO QUE ESTA CASA JÁ ENSINOU (apelidos, correções e combinados; valem para escolher o alvo):\n"
+                 + memorias.strip()[:2500])
     return (f"{REGRAS}{casa}\n\nCATÁLOGO DE FERRAMENTAS:\n" + "\n".join(linhas) +
             "\n\nAPARELHOS (nome | tipo | cômodo):\n" + aparelhos(prompt_ha)[:MAX_CATALOGO])
 
