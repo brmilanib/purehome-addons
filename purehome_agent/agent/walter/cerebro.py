@@ -64,6 +64,7 @@ NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a 
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
+MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
 TIPOS_THINKING = ("thinking", "redacted_thinking")
 BUSCAS_POR_PERGUNTA = 2
@@ -151,6 +152,9 @@ class Cerebro:
         self.ultimos: dict[str, tuple[str, str, float]] = {}
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
         self.casa = Casa()       # tabela da casa: acha o aparelho sem modelo e pergunta na dúvida (1.14.0)
+        # o que o Walter acabou de mandar: o aparelho leva um instante para avisar o HA, e nesse meio tempo o estado
+        # lido ainda é o antigo ("liguei" seguido de "está ligado?" respondia "desligado") (1.15.0)
+        self.mandados: dict[str, tuple[str, float]] = {}
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
@@ -235,6 +239,11 @@ class Cerebro:
         ha, ids = self.ferramentas.mapa.ha, [a.entity_id for a in itens]
         try:
             estados = [str((await ha.estado(i) or {}).get("state") or "") for i in ids]
+            agora = time.monotonic()
+            for n, i in enumerate(ids):
+                mandado = self.mandados.get(i)
+                if mandado and agora - mandado[1] < MANDADO_VALE_S and estados[n] in ("on", "off"):
+                    estados[n] = mandado[0]
             fora = [a.nome for a, e in zip(itens, estados) if e in ("unavailable", "unknown", "")]
             ligar = acao == "ligar"
             if fora:
@@ -245,6 +254,8 @@ class Cerebro:
                 fala = "Já está ligado." if ligar else "Já está desligado."
             else:
                 await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
+                for i in ids:
+                    self.mandados[i] = ("on" if ligar else "off", agora)
                 s.acoes_turno += 1
                 s.habito += [{"action": f"homeassistant.turn_{'on' if ligar else 'off'}", "target": {"entity_id": i}}
                              for i in ids]

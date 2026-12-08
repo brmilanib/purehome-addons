@@ -7,6 +7,8 @@
   muda e de hora em hora. Na página da instalação a equipe vê a casa por cômodo e cadastra outros nomes para cada
   aparelho ("telão", "tv grande"); o Walter busca esses nomes em até 10 minutos e passa a entender.
 - Para a lista não sair da casa, desligue a opção.
+- Tabela da casa: por 8 segundos depois de um comando do Walter vale o que ele mandou, não o estado lido. Aparelho
+  que demora a avisar o Home Assistant não faz mais ele responder "está desligado" logo depois de ligar.
 
 ## 1.14.0
 

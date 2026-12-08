@@ -195,6 +195,20 @@ class TestNoCerebro(Base):
         self.assertEqual(r3.texto, "Está ligado.")
         self.assertEqual((claude.pedidos, modelo.pedidos), ([], []))
 
+    async def test_aparelho_que_demora_a_avisar_o_ha_nao_engana_o_estado(self) -> None:
+        cer, _, ha, _ = await self.montar([])
+
+        async def lento(dominio: str, servico: str, dados: dict[str, Any], resposta: bool = False) -> Any:
+            ha.chamadas.append((dominio, servico, dados))  # o HA aceitou, mas o estado ainda não mudou
+
+        ha.servico = lento  # type: ignore[method-assign]
+        await cer.conversar("c1", "liga a sanca", FERR, "ctx")
+        self.assertEqual((await cer.conversar("c2", "a sanca está ligada?", FERR, "ctx")).texto, "Está ligado.")
+        self.assertEqual((await cer.conversar("c3", "liga a sanca", FERR, "ctx")).texto, "Já está ligado.")
+        self.assertEqual(len(ha.chamadas), 1)
+        cer.mandados["light.sanca"] = ("on", time.monotonic() - 60)  # passou o tempo: vale o que o HA diz
+        self.assertEqual((await cer.conversar("c4", "a sanca está ligada?", FERR, "ctx")).texto, "Está desligado.")
+
     async def test_na_duvida_pergunta_qual_e_a_resposta_executa(self) -> None:
         cer, claude, ha, modelo = await self.montar([], ['{"rota": "claude"}'])
         r = await cer.conversar("c1", "liga o led", FERR, "ctx")
