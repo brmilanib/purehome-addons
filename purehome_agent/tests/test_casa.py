@@ -466,3 +466,43 @@ class TestAr(Base):
         self.assertEqual(r.texto, "O ar da loja não está respondendo.")
         self.assertIn("fora do ar", str(claude.pedidos[1]["messages"][-1]["content"]))
         self.assertEqual(ha.chamadas, [])
+
+
+class TestAbrir(Base):
+    """08/12, 19:01: um som da sala virou "Ape a porta de rolo" e a porta de rolo abriu. 1.16.6."""
+
+    ROLO = "script__abrir_porta_rolo"
+    montar = TestNoCerebro.montar
+
+    async def com(self, *respostas: Any) -> tuple[Any, HACasa]:
+        cer, _, ha, _ = await self.montar(list(respostas), ['{"rota": "claude"}'] * 6)
+        return cer, ha
+
+    def pede(self) -> Any:
+        from test_walter import uso
+        return msg([uso("t1", self.ROLO, {})], "tool_use")
+
+    async def test_frase_sem_verbo_claro_vira_pergunta_e_o_sim_abre(self) -> None:
+        cer, _ = await self.com(self.pede(), msg([texto("É para abrir a porta de rolo?")]), self.pede())
+        r = await cer.conversar("c1", "Ape a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir a porta de rolo?", True))
+        r = await cer.conversar("c1", "Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.ROLO)
+
+    async def test_pedido_claro_com_a_palavra_de_ativacao_abre_direto(self) -> None:
+        cer, _ = await self.com(self.pede())
+        r = await cer.conversar("c1", "Abre a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.ROLO)
+
+    async def test_abrir_logo_depois_de_outra_resposta_vira_pergunta(self) -> None:
+        cer, _ = await self.com(msg([texto("São oito horas.")]), self.pede(), msg([texto("É para abrir?")]))
+        await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Abre a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir?", True))
+
+    async def test_fechar_nao_pergunta(self) -> None:
+        from test_walter import uso
+        cer, _ = await self.com(msg([texto("São oito horas.")]), msg([uso("t1", "script__fechar_portao", {})], "tool_use"))
+        await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Pode fechar o portão.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], "script__fechar_portao")

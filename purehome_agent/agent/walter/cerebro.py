@@ -78,6 +78,11 @@ AR_QUAL = ("Não executei: a casa tem mais de um ar-condicionado ({nomes}) e a p
            "cômodo que tenha um. Não escolha por ela: pergunte em uma frase curta qual é e só execute depois da resposta.")
 AR_FORA = ("Não executei: {nome} está fora do ar no Home Assistant (indisponível), o comando não chegaria. Avise a "
            "pessoa em uma frase curta e não diga que fez.")
+ABRIR_CONFIRMA = ("Não executei: isso abre {nome} e {motivo}. Pode ter sido um som da sala e não um pedido. Pergunte em "
+                  "uma frase curta se é para abrir mesmo e só execute depois de a pessoa responder que sim.")
+ABRIR_SEGUIDO_S = 30.0  # abrir logo depois de outra resposta no mesmo aparelho de voz: pode ter vindo sem "Ei Walter"
+_ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
+_VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -144,6 +149,7 @@ class _Sessao:
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
     opcoes: dict[str, Any] | None = None  # "qual você quer?" esperando a resposta: ação e aparelhos oferecidos
     prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
+    abrir_perguntado: tuple[str, int] | None = None  # (ferramenta, turno) em que ele perguntou se era para abrir
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
@@ -287,6 +293,9 @@ class Cerebro:
         """Liga, desliga ou diz o estado direto no Home Assistant, pelo id do aparelho. None = deixa com o Claude."""
         if self._barrado(s, itens):
             return None
+        if acao == "ligar" and any(self._abrir(s, "HassTurnOn", {"name": a.nome, "domain": [a.tipo], "entity_id": [
+                a.entity_id, *(" ".join(sorted(n)) for n in a.nomes)]}) for a in itens):
+            return None  # tomada chamada "Portão": o Claude pergunta antes
         ha, agora = self.ferramentas.mapa.ha, time.monotonic()
         try:
             estados = [str((await ha.estado(a.entity_id) or {}).get("state") or "") for a in itens]
@@ -363,6 +372,9 @@ class Cerebro:
             return None
         if self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
+        if self._abrir(s, d.ferramenta, d.args):
+            log.info("Rápido: abrir sem verbo claro ou logo em seguida a outra resposta; segue pelo Claude")
+            return None
         if await self._ar(s, d.ferramenta, d.args):
             self.rapido.esquecer(comando, s.quem.area)
             log.info("Rápido: ar sem cômodo dito ou fora do ar; segue pelo Claude")
@@ -375,6 +387,28 @@ class Cerebro:
         if d.origem == "memória":
             log.info("Rápido (frase conhecida): %s %s", d.ferramenta, _curto(d.args, 200))
         return PedidoFerramentas(rodada, [{"id": tid, "nome": d.ferramenta, "args": d.args}])
+
+    def _abrir(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
+        """Abrir portão, porta, fechadura (1.16.6). 08/12, 19:01: nove segundos depois de uma resposta, na janela em
+        que o aparelho segue ouvindo sem "Ei Walter", um som da sala foi transcrito como "Ape a porta de rolo" e a
+        porta de rolo abriu. Sem o verbo claro, ou logo em seguida a outra resposta, ele pergunta antes; o sim no
+        pedido seguinte libera. Devolve o aviso quando não é para executar; None = pode seguir."""
+        tipo = dominio_do_alvo(args, s.prompt_ha)
+        alvo = {**args, "domain": [*_lista(args.get("domain")), tipo]} if tipo else args
+        if not _ABRE.search(nome) or not e_sensivel_assist(nome, alvo):
+            return None
+        if s.abrir_perguntado == (nome, s.turnos - 1):
+            return None  # ele perguntou no pedido anterior e a pessoa respondeu
+        anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
+        if not _VERBO_ABRIR.search(normalizar(s.comando)):
+            motivo = "a frase que chegou não tem o verbo claro"
+        elif anterior and time.monotonic() - anterior[2] < ABRIR_SEGUIDO_S:
+            motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
+        else:
+            return None
+        s.abrir_perguntado = (nome, s.turnos)
+        quem = " ".join(_lista(args.get("name"))) or nome.split("__")[-1].replace("_", " ")
+        return ABRIR_CONFIRMA.format(nome=quem, motivo=motivo)
 
     async def _ar(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
         """Temperatura do ar (1.16.4). 08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja, que estava fora
@@ -673,6 +707,11 @@ class Cerebro:
                     if barrado:
                         log.info("Ferramenta do HA barrada (identidade): %s %s", b.name, _curto(args, 300))
                         resultados[b.id] = _tool_result(b.id, barrado, False)
+                        continue
+                    aviso_abrir = self._abrir(s, b.name, args)
+                    if aviso_abrir:
+                        log.info("Ferramenta do HA barrada (abrir sem certeza): %s %s", b.name, _curto(args, 300))
+                        resultados[b.id] = _tool_result(b.id, aviso_abrir, False)
                         continue
                     if not script_citado(b.name, self._falado(s), self._ensinado()):
                         # "pode fechar, já saí" não é "fechar a loja": na dúvida ele pergunta (1.16.2)
