@@ -24,6 +24,22 @@ def protegida(e: Any) -> bool:
             or bool(SENSIVEIS_NOMES.search(normalizar(f"{e.nome} {e.entity_id} {' '.join(e.apelidos)}"))))
 
 
+async def _gravar_comodo(ws: Any, eid: str, area_id: str | None) -> None:
+    """Cômodo na entidade; na entidade principal de um aparelho (sem nome próprio) o Home Assistant só aceita o
+    cômodo no aparelho, e ela acompanha (1.16.1)."""
+    try:
+        await ws.call("config/entity_registry/update", entity_id=eid, area_id=area_id)
+        log.info("Portal: cômodo de %s gravado no Home Assistant.", eid)
+    except Exception as ex:  # noqa: BLE001
+        if "on its device" not in str(ex):
+            raise
+        aparelho = (await ws.call("config/entity_registry/get", entity_id=eid)).get("device_id")
+        if not aparelho:
+            raise
+        await ws.call("config/device_registry/update", device_id=aparelho, area_id=area_id)
+        log.info("Portal: cômodo de %s gravado no aparelho dela no Home Assistant.", eid)
+
+
 async def aplicar(ws_factory: Callable[[], Any], pedidos: list[dict[str, Any]],
                   entidades: dict[str, Any]) -> list[dict[str, Any]]:
     """Grava cada pedido e devolve o resultado de cada um ({entity_id, pedido_em, erro}); erro vazio = gravado."""
@@ -37,25 +53,22 @@ async def aplicar(ws_factory: Callable[[], Any], pedidos: list[dict[str, Any]],
                 e = entidades.get(eid)
                 if e is None:
                     raise ValueError("essa entidade não está mais no Home Assistant")
-                mudar: dict[str, Any] = {}
+                nome = " ".join(str(p.get("nome") or "").split())[:200]
+                if nome and protegida(e):  # antes de gravar qualquer coisa: o pedido não fica pela metade
+                    raise ValueError("nome de portão, porta, fechadura e alarme só muda no Home Assistant")
                 if p.get("comodo") is not None:
                     comodo = " ".join(str(p["comodo"]).split())[:120]
-                    if not comodo:
-                        mudar["area_id"] = None
-                    else:
+                    area_id = None
+                    if comodo:
                         chave = normalizar(comodo)
                         if chave not in areas:
                             areas[chave] = (await ws.call("config/area_registry/create", name=comodo))["area_id"]
                             log.info("Portal: cômodo %r criado no Home Assistant.", comodo)
-                        mudar["area_id"] = areas[chave]
-                nome = " ".join(str(p.get("nome") or "").split())[:200]
+                        area_id = areas[chave]
+                    await _gravar_comodo(ws, eid, area_id)
                 if nome:
-                    if protegida(e):
-                        raise ValueError("nome de portão, porta, fechadura e alarme só muda no Home Assistant")
-                    mudar["name"] = nome
-                if mudar:
-                    await ws.call("config/entity_registry/update", entity_id=eid, **mudar)
-                    log.info("Portal: %s atualizada no Home Assistant (%s).", eid, ", ".join(sorted(mudar)))
+                    await ws.call("config/entity_registry/update", entity_id=eid, name=nome)
+                    log.info("Portal: %s renomeada no Home Assistant.", eid)
             except Exception as ex:  # noqa: BLE001 - um pedido com erro não para os outros; o erro aparece no portal
                 erro = (str(ex) or type(ex).__name__)[:200]
                 log.warning("Portal: não consegui mudar %s: %s", eid, erro)

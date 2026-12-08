@@ -254,6 +254,11 @@ class TestPortal(Base):
                     return {"area_id": "copa_nova"}
                 if dados.get("entity_id") == "switch.escondida":
                     raise RuntimeError("Entity not found")
+                if tipo == "config/entity_registry/update" and dados.get("entity_id") == "light.frente" and "area_id" in dados:
+                    raise RuntimeError("An entity without a name of its own cannot have an area of its own, "
+                                       "set the area on its device instead")
+                if tipo == "config/entity_registry/get":
+                    return {"entity_id": dados["entity_id"], "device_id": "dev_frente"}
                 return {}
 
         pedidos = [
@@ -262,6 +267,7 @@ class TestPortal(Base):
             {"entity_id": "lock.social", "comodo": "loja", "nome": "Luz", "pedido_em": "t3"},     # fechadura: nome não
             {"entity_id": "switch.escondida", "comodo": "Loja", "nome": None, "pedido_em": "t4"},  # o HA recusa
             {"entity_id": "light.sumiu", "comodo": "Loja", "nome": None, "pedido_em": "t5"},
+            {"entity_id": "light.frente", "comodo": "Loja", "nome": None, "pedido_em": "t6"},     # principal do aparelho
         ]
 
         class Portal:
@@ -272,13 +278,19 @@ class TestPortal(Base):
         mapa = MapaFalso(HACasa())
         mapa.ws_factory = WS  # type: ignore[attr-defined]
         await self.rodar_sincronia(Portal(), mapa, voltas=1)
-        gravadas = {d["entity_id"]: d for t, d in chamadas if t == "config/entity_registry/update"}
+        gravadas: dict[str, dict[str, Any]] = {}
+        for t, d in chamadas:
+            if t == "config/entity_registry/update":
+                gravadas.setdefault(d["entity_id"], {}).update(d)
         self.assertEqual(gravadas["light.sanca"], {"entity_id": "light.sanca", "area_id": "copa_nova", "name": "Sanca da copa"})
+        # entidade principal: o Home Assistant recusa na entidade e o cômodo vai para o aparelho
+        self.assertIn(("config/device_registry/update", {"device_id": "dev_frente", "area_id": "loja"}), chamadas)
         self.assertEqual(gravadas["switch.led_bruno"], {"entity_id": "switch.led_bruno", "area_id": None})
         self.assertNotIn("lock.social", gravadas)  # nem o cômodo: o pedido inteiro volta com o erro
         self.assertEqual(sum(1 for t, _ in chamadas if t == "config/area_registry/create"), 1)
         erros = {r["entity_id"]: r["erro"] for r in recebidos[1]}  # a segunda chamada leva o resultado de cada pedido
-        self.assertEqual([r["pedido_em"] for r in recebidos[1]], ["t1", "t2", "t3", "t4", "t5"])
+        self.assertEqual([r["pedido_em"] for r in recebidos[1]], ["t1", "t2", "t3", "t4", "t5", "t6"])
+        self.assertEqual(erros["light.frente"], "")
         self.assertEqual((erros["light.sanca"], erros["switch.led_bruno"]), ("", ""))
         self.assertIn("fechadura", erros["lock.social"])
         self.assertIn("Entity not found", erros["switch.escondida"])
