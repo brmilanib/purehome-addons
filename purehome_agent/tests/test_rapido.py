@@ -158,6 +158,64 @@ class TestNoCerebro(Base):
         await cer.conversar("c1", "o da frente", FERR, "ctx")
         self.assertEqual(len(modelo.pedidos), 1)
 
+    async def test_frases_aprendidas_sobrevivem_ao_reinicio(self) -> None:
+        arq = Path(self.tmp.name) / "walter_rapido.json"
+        r = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"})]), arquivo=arq)
+        d = await r.decidir("acende a luz do escritório", FERR, "ctx", "Loja")
+        r.lembrar("acende a luz do escritório", "Loja", d)
+        novo = Rapido(ModeloFalso([]), arquivo=arq)  # reiniciou: nem chama o modelo
+        d2 = await novo.decidir("Acende a luz do escritório!", FERR, "ctx", "Loja")
+        self.assertEqual((d2.ferramenta, d2.args, d2.origem), ("intent__HassTurnOn", {"name": "Escritório"}, "memória"))
+        novo.esquecer("acende a luz do escritório", "Loja")
+        self.assertEqual(Rapido(ModeloFalso([]), arquivo=arq).frases, {})
+        arq.write_text("lixo")
+        self.assertEqual(Rapido(ModeloFalso([]), arquivo=arq).frases, {})  # arquivo estragado não derruba
+
+    async def test_o_que_a_casa_ensinou_vai_ao_modelo_e_memoria_nova_zera_as_frases(self) -> None:
+        cer, _ = await self.cerebro([])
+        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"}),
+                              decisao("intent__HassTurnOn", {"name": "TV da recepção"})])
+        cer.rapido = Rapido(modelo)
+        self.banco.lembrar("Quando falarem telão é a TV da recepção", "fato")
+        r = await cer.conversar("c1", "liga o telão", FERR, "ctx")
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        self.assertIn("telão é a TV da recepção", modelo.pedidos[0][0])
+        self.assertEqual(len(cer.rapido.frases), 1)
+        self.banco.lembrar("O telão agora é o projetor", "fato")
+        await cer.conversar("c2", "liga o telão", FERR, "ctx")
+        self.assertEqual(len(modelo.pedidos), 2)  # a frase aprendida antes foi esquecida: perguntou de novo
+
+    async def test_aprende_com_o_claude_o_comando_que_o_atalho_nao_pegou(self) -> None:
+        from test_walter import uso
+
+        cer, claude = await self.cerebro([
+            msg([uso("t1", "intent__HassTurnOn", {"name": "Sanca"})], "tool_use"), msg([texto("Sanca ligada.")]),
+            msg([uso("t2", "intent__HassTurnOn", {"name": "Sanca"})], "tool_use"), msg([texto("Subi um pouco.")]),
+        ])
+        modelo = ModeloFalso(['{"rota": "claude"}', '{"rota": "claude"}'])
+        cer.rapido = Rapido(modelo)
+        r = await cer.conversar("c1", "liga a sanca", FERR, "ctx")
+        fim = await cer.continuar(r.rodada, [{"id": "t1", "conteudo": {}, "erro": False}])
+        self.assertEqual(fim.texto, "Sanca ligada.")
+        r2 = await cer.conversar("c2", "liga a sanca", FERR, "ctx")   # agora vai direto, sem modelo nenhum
+        self.assertEqual(r2.chamadas[0]["args"], {"name": "Sanca"})
+        fim2 = await cer.continuar(r2.rodada, [{"id": r2.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        self.assertIn(fim2.texto, ("Sanca ligada.", "Pronto.", "Feito."))
+        self.assertEqual((len(modelo.pedidos), len(claude.pedidos)), (1, 2))
+        # pedido relativo ("aumenta um pouco") nunca é decorado
+        r3 = await cer.conversar("c3", "aumenta um pouco a sanca", FERR, "ctx")
+        await cer.continuar(r3.rodada, [{"id": "t2", "conteudo": {}, "erro": False}])
+        self.assertEqual(len(cer.rapido.frases), 1)
+
+    async def test_nao_era_isso_esquece_a_frase_aprendida(self) -> None:
+        cer, claude = await self.cerebro([msg([texto("Desculpa, qual era?")])])
+        cer.rapido = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"})]))
+        r = await cer.conversar("c1", "acende a luz do escritório", FERR, "ctx")
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
+        self.assertEqual(len(cer.rapido.frases), 1)
+        await cer.conversar("c1", "não era isso", FERR, "ctx")
+        self.assertEqual(cer.rapido.frases, {})
+
     async def test_portao_travado_pela_voz_nao_usa_o_atalho(self) -> None:
         from agent.walter.voz import Voz
 

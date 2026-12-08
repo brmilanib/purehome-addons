@@ -84,7 +84,8 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         return await PortalClient(session, o.portal_url, estado.agent_token, o.vercel_bypass).rapido(sistema, pedido)
 
     if opts.caminho_rapido:
-        cerebro.rapido = Rapido(perguntar_rapido, regras_da_casa=opts.instrucoes_extras)
+        cerebro.rapido = Rapido(perguntar_rapido, regras_da_casa=opts.instrucoes_extras,
+                                arquivo=data_dir() / "walter_rapido.json")
         log.info("Caminho rápido ligado: comando simples é decidido pelo modelo rápido, o resto segue pelo Claude.")
 
     runner = web.AppRunner(criar_app(cerebro, token, transcrever), access_log=None)

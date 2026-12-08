@@ -119,6 +119,7 @@ class _Sessao:
     pendente_resultados: dict[str, dict[str, Any]] = field(default_factory=dict)
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
+    ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
 
 
 class ErroCerebro(Exception):
@@ -176,6 +177,7 @@ class Cerebro:
         if self.ferramentas.mapa is not None:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
+        s.ha_feitas = []
         s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
         s.comando, s.habito, s.habito_cru, s.oferecer_cena = comando, [], [], False
         s.quem.pedido, s.conversa_id = comando, conversa_id
@@ -204,7 +206,9 @@ class Cerebro:
                 or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None):
             log.info("Rápido: YouTube ou volume, o código já escolhe o aparelho; segue pelo Claude")
             return None
-        d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area)
+        # só o que vale para a casa toda: apelidos, correções e combinados que qualquer pessoa ensinou
+        memorias = "\n".join(f"- {m.texto}" for m in self.banco.buscar(limite=40))
+        d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area, memorias)
         if d is None or self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
         tid, rodada = "rapido_" + uuid.uuid4().hex[:12], uuid.uuid4().hex
@@ -314,6 +318,8 @@ class Cerebro:
         if e_correcao(comando):
             anterior = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
             if anterior and time.monotonic() - anterior[2] <= CORRECAO_JANELA_S:
+                if self.rapido is not None:  # "não era isso": a frase anterior sai das aprendidas
+                    self.rapido.esquecer(anterior[0], s.quem.area)
                 self.banco.registrar_falha("corrigido", anterior[0], f"resposta: {anterior[1]} | correção: {comando}",
                                            pessoa_id=s.quem.pessoa_id)
                 ap.linhas.append(AVISO_CORRECAO.format(pedido=anterior[0][:120]))
@@ -357,6 +363,7 @@ class Cerebro:
                 nome = s.pendente_nomes.get(tid, "?")
                 log.info("Ferramenta do HA %s -> %s%s", nome, _curto(r.get("conteudo", ""), 200),
                          " (erro)" if erro else "")
+                s.ha_feitas.append((nome, s.pendente_args.get(tid, {}), erro))
                 if erro:
                     self.banco.registrar_falha("ferramenta_erro", s.comando, _curto(r.get("conteudo", ""), 300), nome,
                                                s.quem.pessoa_id)
@@ -381,6 +388,7 @@ class Cerebro:
                              resultados: list[dict[str, Any]]) -> Resposta | PedidoFerramentas:
         r, s.rapido = s.rapido or {}, None
         d, comando = r["decisao"], r["comando"]
+        s.ha_feitas = []  # o que o atalho fez (ou errou) não é lição do Claude
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = None, [], {}
         s.atualizada = time.monotonic()
         if not resultados or any(x.get("erro") for x in resultados):
@@ -554,6 +562,12 @@ class Cerebro:
             self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
         if s.comando and not e_correcao(s.comando):
             self.ultimos[s.quem.dispositivo or s.conversa_id] = (s.comando, texto, time.monotonic())
+        # um comando simples, primeiro da conversa, que o Claude resolveu com uma única ferramenta do Assist e nada
+        # mais: da próxima vez a mesma frase vai direto (1.13.0)
+        if (self.rapido is not None and s.turnos == 1 and len(s.ha_feitas) == 1 and not s.ha_feitas[0][2]
+                and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")):
+            self.rapido.aprender_do_claude(s.comando, s.quem.area, s.ha_feitas[0][0], s.ha_feitas[0][1], texto)
+        s.ha_feitas = []
         s.perguntou = texto.endswith("?")
         return Resposta(texto, s.perguntou)
 
