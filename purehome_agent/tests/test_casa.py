@@ -109,6 +109,19 @@ class TestBusca(Base):
         self.assertEqual(self.nomes("liga a social"), ["switch.portao"])  # a fechadura "Social" não entra na tabela
         self.assertIsNone(self.casa().buscar("quantos carros tem na frente da loja"))
         self.assertIsNone(self.casa().buscar("toca uma música"))
+        # pedido de outro tipo não vira a luz do cômodo, e "luz da X" não aceita tomada comum
+        self.assertEqual(self.nomes("desliga os ventiladores da sala"), [])
+        self.assertEqual(self.nomes("desliga tudo", "Sala"), [])
+        self.assertEqual(self.nomes("liga a luz do telão"), [])
+
+    async def test_nome_do_ha_vence_apelido_e_apelidos_iguais_viram_pergunta(self) -> None:
+        c, m = Casa(), mapa_loja()
+        c.apelidos_portal = {"switch.led_cozinha": ["Sanca"]}   # apelido no portal igual ao nome de outro aparelho
+        c.atualizar(m)
+        self.assertEqual([a.entity_id for a in c.buscar("liga a sanca", "Diretoria").achados], ["light.sanca"])
+        c.apelidos_portal = {"switch.led_cozinha": ["bancada"], "switch.led_bruno": ["bancada"]}
+        c.atualizar(m)
+        self.assertEqual(len(c.buscar("liga a bancada", "Diretoria").achados), 2)   # pergunta, sem desempate
 
     async def test_pergunta_de_estado_e_resposta_da_escolha(self) -> None:
         self.assertEqual(self.casa().buscar("a sanca está ligada?").acao, "estado")
@@ -121,6 +134,12 @@ class TestBusca(Base):
         self.assertEqual(len(Casa.escolher("todos", ops)), 3)
         self.assertEqual(Casa.escolher("sei lá", ops), [])
         self.assertEqual(Casa.escolher("o led", ops), [])  # continua ambíguo
+        self.assertEqual(Casa.escolher("os dois", ops), [])           # leu três: quais dois?
+        self.assertEqual(len(Casa.escolher("os três", ops)), 3)
+        self.assertEqual(Casa.escolher("não quero todos", ops), [])
+        luzes = [a for a in self.casa().aparelhos if a.nome == "Luz"]
+        self.assertEqual([a.comodo for a in Casa.escolher("a do quarto", luzes)], ["Quarto"])  # cômodo, não "a quarta"
+        self.assertEqual(len(Casa.escolher("as duas", luzes)), 2)
         dupla = self.casa().buscar("liga a luz do")  # nomes repetidos em cômodos diferentes
         self.assertEqual(listar([a for a in self.casa().aparelhos if a.nome == "Luz"]), "Luz (Sala) e Luz (Quarto)")
         self.assertIsNotNone(dupla)
@@ -171,7 +190,7 @@ class TestPortal(Base):
         with patch.object(modulo.asyncio, "sleep", dormir):
             with self.assertRaises(asyncio.CancelledError):
                 await modulo._casa_no_portal(mapa, cer, lambda: Portal())  # type: ignore[arg-type]
-        self.assertEqual(len(mandados), 1)  # mandou uma vez; nas voltas seguintes nada mudou
+        self.assertEqual(len(mandados), 3)  # a cada volta: estados frescos lá, apelidos novos aqui
         self.assertEqual(cer.casa.apelidos_portal, {"light.sanca": ["painel de led"]})
 
 
@@ -204,8 +223,9 @@ class TestNoCerebro(Base):
         ha.servico = lento  # type: ignore[method-assign]
         await cer.conversar("c1", "liga a sanca", FERR, "ctx")
         self.assertEqual((await cer.conversar("c2", "a sanca está ligada?", FERR, "ctx")).texto, "Está ligado.")
-        self.assertEqual((await cer.conversar("c3", "liga a sanca", FERR, "ctx")).texto, "Já está ligado.")
-        self.assertEqual(len(ha.chamadas), 1)
+        # para ligar de novo vale o que o HA diz agora (alguém pode ter desligado na parede): manda outra vez
+        await cer.conversar("c3", "liga a sanca", FERR, "ctx")
+        self.assertEqual(len(ha.chamadas), 2)
         cer.mandados["light.sanca"] = ("on", time.monotonic() - 60)  # passou o tempo: vale o que o HA diz
         self.assertEqual((await cer.conversar("c4", "a sanca está ligada?", FERR, "ctx")).texto, "Está desligado.")
 

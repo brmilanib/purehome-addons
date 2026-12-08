@@ -222,7 +222,12 @@ class Cerebro:
             return None
         if pendente is not None:
             # não entendeu a resposta: o Claude segue a conversa, com a pergunta no histórico
-            return Busca(pendente["acao"], Casa.escolher(comando, pendente["itens"]), escolhido=True)
+            self.casa.atualizar(mapa.mapa)
+            atuais = {a.entity_id: a for a in self.casa.aparelhos}  # a casa pode ter mudado desde a pergunta
+            escolhidos = Casa.escolher(comando, pendente["itens"])
+            if any(a.entity_id not in atuais for a in escolhidos):
+                escolhidos = []
+            return Busca(pendente["acao"], [atuais[a.entity_id] for a in escolhidos], escolhido=True)
         if s.perguntou or self.rapido.recusada(comando, s.quem.area):
             return None
         self.casa.atualizar(mapa.mapa)
@@ -240,10 +245,11 @@ class Cerebro:
         try:
             estados = [str((await ha.estado(i) or {}).get("state") or "") for i in ids]
             agora = time.monotonic()
-            for n, i in enumerate(ids):
-                mandado = self.mandados.get(i)
-                if mandado and agora - mandado[1] < MANDADO_VALE_S and estados[n] in ("on", "off"):
-                    estados[n] = mandado[0]
+            if acao == "estado":  # só para responder; para ligar/desligar vale sempre o que o HA diz agora
+                for n, i in enumerate(ids):
+                    mandado = self.mandados.get(i)
+                    if mandado and agora - mandado[1] < MANDADO_VALE_S and estados[n] in ("on", "off"):
+                        estados[n] = mandado[0]
             fora = [a.nome for a, e in zip(itens, estados) if e in ("unavailable", "unknown", "")]
             ligar = acao == "ligar"
             if fora:

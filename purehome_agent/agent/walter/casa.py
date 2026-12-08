@@ -31,8 +31,11 @@ desligados desligadas apagado apagada apagados apagadas agora walter""".split())
 GENERICAS = frozenset({"luz", "lampada", "iluminacao"})
 PLURAIS = frozenset({"luzes", "lampadas", "leds", "fitas", "tomadas", "tvs", "televisoes", "ventiladores", "todas",
                      "todos", "tudo"})
+DE_LUZ = GENERICAS | {"luzes", "lampadas"}  # o pedido é de luz: só luz (ou LED em tomada) serve de resposta
 ORDINAIS = (("primeir", 0), ("segund", 1), ("terceir", 2), ("quart", 3))
-TODOS = re.compile(r"\b(?:todos|todas|tudo|os dois|as duas|os tres|as tres|ambos|ambas)\b")
+TODOS = re.compile(r"\b(?:todos|todas|tudo|ambos|ambas)\b")
+CONTADOS = ((re.compile(r"\b(?:os dois|as duas)\b"), 2), (re.compile(r"\b(?:os tres|as tres)\b"), 3),
+            (re.compile(r"\b(?:os quatro|as quatro)\b"), 4))
 
 
 def palavras(texto: str) -> list[str]:
@@ -46,6 +49,11 @@ class Aparelho:
     comodo: str
     tipo: str
     nomes: list[frozenset[str]] = field(default_factory=list)  # palavras do nome e de cada apelido
+    oficial: frozenset[str] = frozenset()                      # palavras do nome no Home Assistant (vence apelido)
+
+    @property
+    def de_luz(self) -> bool:
+        return self.tipo == "light" or "led" in set().union(*self.nomes)
 
 
 @dataclass
@@ -80,7 +88,8 @@ class Casa:
                      if palavras(n)]
             if not nomes:
                 continue
-            self.aparelhos.append(Aparelho(e.entity_id, e.nome, e.area, e.entity_id.split(".")[0], nomes))
+            self.aparelhos.append(Aparelho(e.entity_id, e.nome, e.area, e.entity_id.split(".")[0], nomes,
+                                           frozenset(palavras(e.nome))))
             for p in set().union(*nomes):
                 self.indice.setdefault(p, set()).add(len(self.aparelhos) - 1)
 
@@ -114,12 +123,13 @@ class Casa:
             alvo = [p for p in alvo if p not in comodo.split()]
         nome = [p for p in alvo if p not in GENERICAS and p not in PLURAIS]
         generica = len(nome) < len(alvo)
+        de_luz = bool(DE_LUZ & set(alvo))
         if not nome:
             # "a luz do quarto": se o cômodo (o falado, senão o do satélite) só tem uma luz, é ela; se tem várias, é o
-            # conjunto do cômodo, e quem decide é a cena/script ou o Claude
+            # conjunto do cômodo, e quem decide é a cena/script ou o Claude. Outros conjuntos ("os ventiladores",
+            # "tudo") não são deste atalho.
             onde = comodo or normalizar(comodo_do_satelite)
-            luzes = [a for a in self.aparelhos if onde and normalizar(a.comodo) == onde
-                     and (a.tipo == "light" or "led" in set().union(*a.nomes))]
+            luzes = [a for a in self.aparelhos if de_luz and onde and normalizar(a.comodo) == onde and a.de_luz]
             return Busca(acao, luzes, grupo=grupo or len(luzes) != 1)
         ids: set[int] | None = None
         for p in nome:
@@ -128,11 +138,13 @@ class Casa:
         achados = [self.aparelhos[i] for i in sorted(ids or ())]
         if comodo:
             achados = [a for a in achados if normalizar(a.comodo) == comodo]
-        if generica:  # "a luz da bancada": só o que é luz (ou fita/LED em tomada)
-            achados = [a for a in achados if a.tipo == "light" or "led" in set().union(*a.nomes)] or achados
-        # o nome inteiro bate com um só: é esse, mesmo que outros contenham as mesmas palavras ("Mesa" x "Mesa Bruno")
-        exatos = [a for a in achados if frozenset(nome) in a.nomes]
-        if len(exatos) == 1:
+        if de_luz:  # "a luz da bancada": só o que é luz (ou fita/LED em tomada); tomada comum não serve
+            achados = [a for a in achados if a.de_luz]
+        # o nome inteiro bate: é esse, mesmo que outros contenham as mesmas palavras ("Mesa" x "Mesa Bruno"). O nome do
+        # Home Assistant vence apelido; dois aparelhos com o mesmo nome ou apelido viram pergunta, sem desempate
+        chave = frozenset(nome)
+        exatos = [a for a in achados if a.oficial == chave] or [a for a in achados if chave in a.nomes]
+        if exatos:
             achados = exatos
         elif len(achados) > 1 and comodo_do_satelite and not comodo:
             aqui = [a for a in achados if normalizar(a.comodo) == normalizar(comodo_do_satelite)]
@@ -144,22 +156,25 @@ class Casa:
     def escolher(resposta: str, opcoes: list[Aparelho]) -> list[Aparelho]:
         """A resposta ao "qual você quer?": pelo nome, pelo cômodo, pela ordem ("o segundo") ou "todos"."""
         t = " ".join(re.sub(r"[^\w\s]", " ", normalizar(resposta)).split())
-        if TODOS.search(t):
+        if re.search(r"\b(?:nao|nenhum|nenhuma|deixa|esquece|cancela)\b", t):
+            return []
+        # "todos" vale sempre; "os dois" só quando foram lidas duas opções (com quatro, não se sabe quais dois)
+        if TODOS.search(t) or any(r.search(t) and n == len(opcoes) for r, n in CONTADOS):
             return list(opcoes)
         ditas = set(palavras(t))
+        if not ditas or any(r.search(t) for r, _ in CONTADOS):
+            return []
+        # primeiro pelo nome ou pelo cômodo ("a do quarto" é o cômodo, não a quarta opção); tira o que todas as opções
+        # têm em comum ("led" em quatro LEDs)
+        comuns = frozenset.intersection(*(frozenset().union(*a.nomes) for a in opcoes))
+        uteis = (ditas - comuns) or ditas
+        batem = [a for a in opcoes if uteis <= (set().union(*a.nomes) | set(palavras(a.comodo)))]
+        if batem:
+            return batem if len(batem) == 1 else []
         for raiz, i in ORDINAIS:
             if i < len(opcoes) and any(p.startswith(raiz) for p in ditas):
                 return [opcoes[i]]
-        if any(p.startswith("ultim") for p in ditas):
-            return [opcoes[-1]]
-        if not ditas:
-            return []
-        # palavras que distinguem: tira o que todas as opções têm em comum ("led" em quatro LEDs)
-        comuns = frozenset.intersection(*(frozenset().union(*a.nomes) for a in opcoes))
-        uteis = (ditas - comuns) or ditas
-        batem = [a for a in opcoes
-                 if uteis <= (set().union(*a.nomes) | set(palavras(a.comodo)))]
-        return batem if len(batem) == 1 else []
+        return [opcoes[-1]] if any(p.startswith("ultim") for p in ditas) else []
 
 
 def para_o_portal(mapa: Any, maximo: int = 2000) -> list[dict[str, Any]]:
