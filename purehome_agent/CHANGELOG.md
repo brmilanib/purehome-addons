@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.1
+
+- Tabela da casa: a proteção de "liga a TV" (não cair na tomada "LED TV") tirava da tabela qualquer pedido com uma
+  palavra em comum com um aparelho de outro tipo. Agora só vale quando o pedido inteiro cabe no nome desse aparelho.
+
 ## 1.15.0
 
 - **Mapa da casa no portal.** Nova opção "Mapa da casa no portal" (ligada por padrão). O add-on manda ao portal

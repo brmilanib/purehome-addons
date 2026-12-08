@@ -74,7 +74,7 @@ class Casa:
         self.aparelhos: list[Aparelho] = []
         self.comodos: dict[str, str] = {}             # nome normalizado -> nome
         self.indice: dict[str, set[int]] = {}         # palavra -> posições em self.aparelhos
-        self.de_fora: set[str] = set()                # palavras dos nomes de aparelhos expostos que a tabela não comanda
+        self.de_fora: list[frozenset[str]] = []       # nomes (em palavras) dos aparelhos expostos que a tabela não comanda
         self._versao: Any = None
         self.apelidos_portal: dict[str, list[str]] = {}  # entity_id -> nomes cadastrados no portal (1.15.0)
 
@@ -83,12 +83,12 @@ class Casa:
         if mapa is None or versao == self._versao:
             return
         self._versao = versao
-        self.aparelhos, self.indice, self.de_fora = [], {}, set()
+        self.aparelhos, self.indice, self.de_fora = [], {}, []
         self.comodos = {normalizar(a): a for a in mapa.areas if a}
         for e in mapa.entidades.values():
             tipo = e.entity_id.split(".")[0]
             if e.exposta and tipo in FORA_DA_TABELA:
-                self.de_fora.update(p for n in (e.nome, *e.apelidos) for p in palavras(n))
+                self.de_fora += [frozenset(palavras(n)) for n in (e.nome, *e.apelidos) if palavras(n)]
             if not e.exposta or tipo not in TIPOS:
                 continue
             nomes = [frozenset(palavras(n)) for n in (e.nome, *e.apelidos, *self.apelidos_portal.get(e.entity_id, []))
@@ -164,8 +164,9 @@ class Casa:
         exatos = [a for a in achados if a.oficial == chave] or [a for a in achados if chave in a.nomes]
         if exatos:
             achados = exatos
-        elif self.de_fora & set(nome):
-            # a palavra é nome de um aparelho que a tabela não comanda ("tv"): não cai no que sobrou ("LED TV")
+        elif any(chave <= f for f in self.de_fora):
+            # o pedido inteiro cabe no nome de um aparelho que a tabela não comanda ("tv" em "TV Sala"): não cai no que
+            # sobrou ("LED TV"). Só uma palavra em comum não basta ("led mesa bruno" x "Mac mini de Bruno") (1.15.1)
             return Busca(acao, [], grupo)
         elif len(achados) > 1 and comodo_do_satelite and not comodo:
             aqui = [a for a in achados if normalizar(a.comodo) == normalizar(comodo_do_satelite)]
