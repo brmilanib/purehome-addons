@@ -2,8 +2,10 @@
 previsão do tempo e mapa da casa (botões dos painéis e chamada de serviço com lista branca)."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from .acoes import Acoes, Execucao, Passo
@@ -12,7 +14,7 @@ from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
-from .mapa import MapaCasa
+from .mapa import SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, normalizar
 from .persona import PERSONAS
 from .voz import Voz
 
@@ -209,9 +211,30 @@ DEFINICOES: list[dict[str, Any]] = [
                              ["id", "resposta"]),
         "strict": True,
     },
+    {
+        "name": "depois_executar",
+        "description": "Faz algo daqui a pouco, sozinho: 'fecha o portão em 20 segundos', 'desliga a TV daqui a 10 "
+                       "minutos'. segundos: de 1 a 3600. passos: como no acoes_executar (script: dominio='script', "
+                       "servico='turn_on', entity_id='script.nome'). O que é para agora você faz agora, com a ferramenta "
+                       "de sempre; aqui vai só a parte que fica para depois. Não serve para abrir portão, porta, "
+                       "fechadura nem desarmar alarme: abrir é só na hora, com a pessoa pedindo. Depois de agendar, "
+                       "diga em uma frase curta o que vai acontecer e em quanto tempo.",
+        "input_schema": _obj({
+            "segundos": {"type": "integer"},
+            "passos": {"type": "array", "items": _obj({
+                "atalho_id": {"type": "string"}, "dominio": {"type": "string"}, "servico": {"type": "string"},
+                "entity_id": {"type": "string"}, "dados_json": {"type": "string"},
+            }, ["atalho_id", "dominio", "servico", "entity_id", "dados_json"])},
+        }, ["segundos", "passos"]),
+        "strict": True,
+    },
 ]
 
 NOMES = {d["name"] for d in DEFINICOES}
+MAX_DEPOIS_S = 3600
+_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
+_ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
+_FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
 
 
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
@@ -234,6 +257,7 @@ class Ferramentas:
         self.acoes = Acoes(mapa) if mapa is not None else None
         self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
         self.voz: Voz | None = None  # reconhecimento de voz (1.8.0); None = desligado
+        self._depois: set[asyncio.Task[None]] = set()  # o que está marcado para daqui a pouco (1.16.7)
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -342,6 +366,8 @@ class Ferramentas:
             return await self._mapa(nome, a, quem)
         if nome == "acoes_executar":
             return await self._acoes_executar(a, quem)
+        if nome == "depois_executar":
+            return await self._depois_executar(a, quem)
         if nome == "cena_gravar":
             return await self._cena_gravar(a, quem)
         if nome == "automacao_responder":
@@ -452,6 +478,49 @@ class Ferramentas:
             return (f"{self.acoes.relatorio(ex)} Diga à pessoa o que não deu certo, sem termos técnicos; não diga que "
                     "está tudo pronto.")
         return f"Feito: {len(passos)} passos." + (f" Conferido: {'; '.join(ex.confirmados)}." if ex.confirmados else "")
+
+    async def _depois_executar(self, a: dict[str, Any], quem: Quem) -> str:
+        """1.16.7. Bruno (08/12): "abrir o portão e em 20 segundos fechar". Abrir portão/porta com atraso não entra:
+        nada abre sem a pessoa pedindo na hora.
+        shortcut: fica só na memória, some se o add-on reiniciar; passar para o banco se virar hora marcada."""
+        if self.mapa is None or self.acoes is None:
+            return "O mapa da casa está desligado nesta casa (opção do add-on); não dá para marcar para depois."
+        try:
+            seg = int(a.get("segundos") or 0)
+        except (TypeError, ValueError):
+            seg = 0
+        if not 1 <= seg <= MAX_DEPOIS_S:
+            return f"Nada foi marcado: o tempo precisa ser de 1 a {MAX_DEPOIS_S} segundos. Explique isso em uma frase."
+        await self.mapa.atualizar()
+        passos, confirmar = self.acoes.montar([p for p in a.get("passos") or [] if isinstance(p, dict)])
+        for p in passos:
+            entidades = [self.mapa.mapa.entidades.get(e) for e in p.entidades]
+            texto = normalizar(" ".join([p.servico, p.rotulo, *p.entidades, *(e.nome for e in entidades if e)]))
+            sensivel = (p.dominio in SENSIVEIS_DOMINIOS or bool(_SENSIVEL.search(texto))
+                        or any(e is not None and e.classe in ("garage", "gate", "door") for e in entidades))
+            if sensivel and (_ABRE.search(texto) or not _FECHA.search(texto)):
+                return ("Nada foi marcado: abrir portão, porta, fechadura ou desarmar alarme com atraso não é permitido; "
+                        "abrir é só na hora, com a pessoa pedindo. Explique isso em uma frase curta.")
+        if confirmar:
+            barrado = self._identidade(quem, confirmar[0])
+            if barrado:
+                return barrado
+        ex = Execucao(passos)
+        frase, pid = quem.pedido, quem.pessoa_id
+
+        async def rodar() -> None:
+            await asyncio.sleep(seg)
+            log.info("Depois: passaram %d s; executando %s", seg, ", ".join(p.rotulo for p in passos))
+            await self.acoes.executar(ex)
+            if ex.erro or ex.falhas:
+                log.warning("Depois: não deu certo: %s", Acoes.relatorio(ex))
+                self.banco.registrar_falha("acao_parou", frase, Acoes.relatorio(ex), "depois_executar", pid)
+        t = asyncio.create_task(rodar())
+        self._depois.add(t)
+        t.add_done_callback(self._depois.discard)
+        log.info("Depois: marcado para daqui a %d s: %s", seg, ", ".join(p.rotulo for p in passos))
+        return (f"Marcado: daqui a {seg} segundos o Walter executa sozinho ({len(passos)} passo(s)). Ainda NÃO foi feito: "
+                "diga em uma frase curta o que vai acontecer e em quanto tempo.")
 
     async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
         if self.acoes is None:

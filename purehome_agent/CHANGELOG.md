@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.7
+
+- "Abre o portão e fecha em 20 segundos", "desliga a TV daqui a 10 minutos": o Walter marca a parte que fica para
+  depois (de 1 segundo a 1 hora) e executa sozinho. O que está marcado some se o add-on reiniciar.
+- Abrir portão, porta, fechadura ou desarmar alarme com atraso não é permitido: abrir é só na hora, com a pessoa pedindo.
+- Pedido com "segundos" ou "minutos" não vai mais pelo caminho rápido nem é aprendido como frase simples (em 08/12
+  "pode abrir o portão, em 20 segundos pode fechar" tinha sido aprendido como "abrir o portão").
+
 ## 1.16.6
 
 - Abrir portão, porta, fechadura ou desarmar alarme: se a frase chega sem o verbo claro, ou logo depois de outra

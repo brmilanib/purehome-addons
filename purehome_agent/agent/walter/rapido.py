@@ -40,7 +40,7 @@ RELATIVO = re.compile(r"\b(?:aument\w*|diminu\w*|abaix\w*|sob[ea]\w*|desc[ea]\w*
                       r"altern\w*|mud[ae]\w*|proxim\w*|anterior|volta\w*|el[ea]s?|iss[oa]|aquel[ea]s?|est[ea]s?|"
                       r"meus?|minhas?|noss[oa]s?|seus?|suas?)\b")
 NAO_SIMPLES = re.compile(r"\b(?:e depois|depois|tambem|quando|se|por ?que|porque|quanto|quantos|quantas|qual|quais|quem|"
-                         r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez)\b|\?")
+                         r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez|segundos?|minutos?)\b|\?")
 
 REGRAS = """Você é o roteador rápido de um assistente de voz de casa inteligente no Brasil. Recebe UM pedido falado, já \
 transcrito (pode ter erro de transcrição), e decide se ele é um comando simples que dá para executar agora com UMA \
