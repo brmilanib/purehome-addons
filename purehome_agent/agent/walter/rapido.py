@@ -10,6 +10,7 @@ A confirmação já vem pronta: comando de aparelho não faz a segunda chamada a
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import logging
 import random
@@ -97,6 +98,10 @@ class Rapido:
                 self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa),
                                (f"[o pedido veio do cômodo: {comodo}]\n" if comodo else "") + comando), TIMEOUT_S)
             d = interpretar(texto, validas)
+            if d is not None and not conferir_alvo(d, prompt_ha):
+                log.info("Rápido: não achei o aparelho de %s %s na casa; segue pelo Claude", d.ferramenta,
+                         json.dumps(d.args, ensure_ascii=False)[:160])
+                return None
         except asyncio.TimeoutError:
             log.info("Rápido: o modelo demorou mais de %.1f s; segue pelo Claude", TIMEOUT_S)
             return None
@@ -134,24 +139,65 @@ def _chave(comando: str, comodo: str) -> str:
     return normalizar(comodo) + "|" + " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
 
 
-def aparelhos(prompt_ha: str) -> str:
-    """Lista de aparelhos expostos do prompt do Assist (YAML) -> uma linha curta por aparelho: nome | tipo | cômodo."""
-    linhas, atual = [], {}
-
-    def fechar() -> None:
-        if atual.get("names"):
-            linhas.append(" | ".join(x for x in (atual["names"], atual.get("domain", ""), atual.get("areas", "")) if x))
-
+def lista_aparelhos(prompt_ha: str) -> list[dict[str, str]]:
+    """Aparelhos expostos, do prompt do Assist (YAML): [{"names": ..., "domain": ..., "areas": ...}]."""
+    itens: list[dict[str, str]] = []
     for bruta in prompt_ha.splitlines():
         m = re.match(r"^(- |  )(names|domain|areas): *(.*)$", bruta)
         if not m:
             continue
         if m.group(1) == "- ":
-            fechar()
-            atual = {}
-        atual[m.group(2)] = m.group(3).strip().strip("'\"")
-    fechar()
-    return "\n".join(linhas) if linhas else prompt_ha.strip()
+            itens.append({})
+        if itens:
+            itens[-1][m.group(2)] = m.group(3).strip().strip("'\"")
+    return [i for i in itens if i.get("names")]
+
+
+def aparelhos(prompt_ha: str) -> str:
+    """Uma linha curta por aparelho: nome | tipo | cômodo. Formato desconhecido: vai como veio."""
+    itens = lista_aparelhos(prompt_ha)
+    if not itens:
+        return prompt_ha.strip()
+    return "\n".join(" | ".join(x for x in (i["names"], i.get("domain", ""), i.get("areas", "")) if x) for i in itens)
+
+
+def _parecido(alvo: str, opcoes: dict[str, Any]) -> Any:
+    """A opção cujo nome é igual, contém todas as palavras do alvo (se for uma só) ou é quase igual; senão None."""
+    alvo = normalizar(alvo)
+    if alvo in opcoes:
+        return opcoes[alvo]
+    palavras = set(alvo.split())
+    contem = [k for k in opcoes if palavras and palavras <= set(k.split())]
+    if len(contem) == 1:
+        return opcoes[contem[0]]
+    perto = difflib.get_close_matches(alvo, list(opcoes), n=2, cutoff=0.8)
+    return opcoes[perto[0]] if len(perto) == 1 else None
+
+
+def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
+    """Troca o nome que o modelo devolveu pelo nome exato do aparelho (1.12.3). False = não existe na casa."""
+    itens = lista_aparelhos(prompt_ha)
+    if not itens or d.ferramenta.startswith("script__"):
+        return True  # sem lista para conferir (ou script, que não tem alvo): o HA decide
+    if isinstance(d.args.get("name"), str):
+        nomes = {normalizar(n): (n.strip(), i) for i in itens for n in i["names"].split(",") if n.strip()}
+        achado = _parecido(d.args["name"], nomes)
+        if achado is None:
+            return False
+        d.args["name"] = achado[0]
+        d.args.pop("area", None)  # com o nome exato o cômodo só atrapalha (é onde o modelo mais inventa)
+        if "domain" in d.args and achado[1].get("domain"):
+            d.args["domain"] = [achado[1]["domain"]]
+        return True
+    if isinstance(d.args.get("area"), str):
+        areas = {normalizar(a): a.strip() for i in itens for a in i.get("areas", "").split(",") if a.strip()}
+        achada = _parecido(d.args["area"], areas)
+        if achada is None:
+            return False
+        d.args["area"] = achada
+    if isinstance(d.args.get("domain"), str):
+        d.args["domain"] = [d.args["domain"]]
+    return True
 
 
 def montar_sistema(ferramentas: Any, prompt_ha: str, regras_da_casa: str = "") -> str:

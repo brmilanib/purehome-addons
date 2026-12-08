@@ -91,6 +91,25 @@ class TestInterpretar(Base):
         self.assertIn("diretoria são o mesmo lugar", s)
         self.assertIn("sem lista", mod.aparelhos("sem lista"))  # formato desconhecido: vai como veio
 
+    async def test_nome_do_aparelho_e_trocado_pelo_exato_ou_vai_para_o_claude(self) -> None:
+        ctx = ("- names: Led mesas de trabalho escritório\n  domain: switch\n  areas: Administrativo\n"
+               "- names: Led mesa Bruno, Mesa do Bruno\n  domain: switch\n  areas: Administrativo\n"
+               "- names: Frente escritório\n  domain: light\n  areas: Administrativo\n")
+        d = mod.Decisao("intent__HassTurnOn", {"name": "Led mesas de trabalho", "area": "Diretoria", "domain": "switch"}, [])
+        self.assertTrue(mod.conferir_alvo(d, ctx))
+        self.assertEqual(d.args, {"name": "Led mesas de trabalho escritório", "domain": ["switch"]})
+        d = mod.Decisao("intent__HassTurnOn", {"name": "mesa do bruno"}, [])
+        self.assertTrue(mod.conferir_alvo(d, ctx))
+        self.assertEqual(d.args, {"name": "Mesa do Bruno"})
+        self.assertFalse(mod.conferir_alvo(mod.Decisao("intent__HassTurnOn", {"name": "Abajur da sala"}, []), ctx))
+        self.assertFalse(mod.conferir_alvo(mod.Decisao("intent__HassTurnOn", {"name": "Led"}, []), ctx))  # ambíguo
+        d = mod.Decisao("intent__HassTurnOff", {"area": "administrativo", "domain": "light"}, [])
+        self.assertTrue(mod.conferir_alvo(d, ctx))
+        self.assertEqual(d.args, {"area": "Administrativo", "domain": ["light"]})
+        self.assertFalse(mod.conferir_alvo(mod.Decisao("intent__HassTurnOff", {"area": "Diretoria"}, []), ctx))
+        self.assertTrue(mod.conferir_alvo(mod.Decisao("script__x", {}, []), ctx))
+        self.assertTrue(mod.conferir_alvo(mod.Decisao("intent__HassTurnOn", {"name": "x"}, []), "sem lista"))
+
     async def test_pouca_certeza_vai_para_o_claude(self) -> None:
         r = Rapido(ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"}, 0.5)]))
         self.assertIsNone(await r.decidir("acende aquela luz lá", FERR, "ctx"))
