@@ -7,8 +7,21 @@
   muda e de hora em hora. Na página da instalação a equipe vê a casa por cômodo e cadastra outros nomes para cada
   aparelho ("telão", "tv grande"); o Walter busca esses nomes em até 10 minutos e passa a entender.
 - Para a lista não sair da casa, desligue a opção.
-- Tabela da casa: por 8 segundos depois de um comando do Walter vale o que ele mandou, não o estado lido. Aparelho
-  que demora a avisar o Home Assistant não faz mais ele responder "está desligado" logo depois de ligar.
+- Tabela da casa, correções das revisões:
+  - a trava de portão, porta, fechadura e alarme vale também pelos apelidos do aparelho (do Home Assistant e do
+    portal), não só pelo nome;
+  - "liga a TV" não cai mais na tomada "LED TV": palavra que é nome de um aparelho que a tabela não comanda não é
+    resolvida por ela;
+  - palavra só parecida ("sacada" x "escada") não age sozinha: o Walter confirma ("Você quis dizer X?");
+  - a resposta ao "qual você quer?" vale 1 minuto, e frase que começa com verbo é pedido novo; "os dois" só vale
+    quando foram lidas duas opções; "a do quarto" é o cômodo, não a quarta opção;
+  - "apaga a sanca e a luz" (dois pedidos) e "as luzes" (plural) seguem para a cena/script ou o Claude; lustre e spot
+    em tomada contam como luz, como no resto do Walter;
+  - frase que a casa combinou como gatilho segue o combinado; nome do Home Assistant vence apelido igual;
+  - um aparelho fora do ar não impede os outros ("Pronto. X está fora do ar agora.");
+  - para responder "está ligado?", por 8 segundos vale o comando que o Walter acabou de mandar.
+- Portal: o estado só sai da casa para luzes, tomadas, ventiladores e chaves; fechadura, alarme e portão vão sem
+  estado. Os apelidos do portal ficam gravados na central e valem mesmo com o portal fora no reinício.
 
 ## 1.14.0
 

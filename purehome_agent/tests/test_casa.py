@@ -91,7 +91,9 @@ class TestBusca(Base):
         self.assertEqual(self.nomes("desliga o led das mesas de trabalho"), ["switch.led_mesas"])
         self.assertEqual(self.nomes("liga o led da mesa do Bruno"), ["switch.led_bruno"])
         self.assertEqual(self.nomes("liga o telão"), ["switch.telao"])
-        self.assertEqual(self.nomes("apaga a mesa do brunu"), ["switch.led_bruno"])  # erro de transcrição
+        b = self.casa().buscar("apaga a mesa do brunu")  # erro de transcrição: acha, mas marca para confirmar
+        self.assertEqual(([a.entity_id for a in b.achados], b.aproximado), (["switch.led_bruno"], True))
+        self.assertFalse(self.casa().buscar("apaga a mesa do bruno").aproximado)
 
     async def test_duvida_devolve_as_opcoes_e_o_comodo_desempata(self) -> None:
         self.assertEqual(len(self.nomes("liga o led")), 3)
@@ -106,13 +108,32 @@ class TestBusca(Base):
         self.assertTrue(b.grupo and len(b.achados) > 1)     # várias luzes: cena/script do cômodo decide
         self.assertTrue(self.casa().buscar("apaga as luzes").grupo)
         self.assertEqual(self.nomes("liga a bomba"), [])    # não exposta ao Assist: o Walter não toca
-        self.assertEqual(self.nomes("liga a social"), ["switch.portao"])  # a fechadura "Social" não entra na tabela
+        self.assertEqual(self.nomes("liga a social"), [])  # "social" é nome da fechadura, que a tabela não comanda
         self.assertIsNone(self.casa().buscar("quantos carros tem na frente da loja"))
         self.assertIsNone(self.casa().buscar("toca uma música"))
         # pedido de outro tipo não vira a luz do cômodo, e "luz da X" não aceita tomada comum
         self.assertEqual(self.nomes("desliga os ventiladores da sala"), [])
         self.assertEqual(self.nomes("desliga tudo", "Sala"), [])
         self.assertEqual(self.nomes("liga a luz do telão"), [])
+        # dois pedidos na mesma frase não são deste atalho; o cômodo de nome mais longo vence
+        self.assertIsNone(self.casa().buscar("apaga a sanca e o telão"))
+        # palavra parecida com outra ("sancas" x "sanca") acha, mas não age sozinha
+        self.assertTrue(self.casa().buscar("liga a sancas").aproximado)
+
+    async def test_aparelho_de_outro_tipo_nao_cai_no_que_sobrou(self) -> None:
+        m = mapa_loja()
+        m.entidades["media_player.tv_sala"] = ent("media_player.tv_sala", "TV Sala", "Sala")
+        m.entidades["switch.led_tv"] = ent("switch.led_tv", "LED TV", "Sala")
+        m.entidades["switch.lustre"] = ent("switch.lustre", "Lustre", "Hall")
+        m.entidades["light.teto_hall"] = ent("light.teto_hall", "Teto", "Hall")
+        m.atualizado += 1
+        c = Casa()
+        c.atualizar(m)
+        self.assertEqual(c.buscar("liga a tv").achados, [])                  # é a TV, não a tomada "LED TV"
+        self.assertEqual([a.entity_id for a in c.buscar("liga o led tv").achados], ["switch.led_tv"])  # nome inteiro
+        self.assertEqual(c.buscar("apaga as luzes", "Hall").achados, [])     # plural: cena/script do cômodo
+        luzes_hall = [a.entity_id for a in c.aparelhos if a.comodo == "Hall" and a.de_luz]
+        self.assertEqual(sorted(luzes_hall), ["light.teto_hall", "switch.lustre"])  # lustre em tomada também é luz
 
     async def test_nome_do_ha_vence_apelido_e_apelidos_iguais_viram_pergunta(self) -> None:
         c, m = Casa(), mapa_loja()
@@ -128,18 +149,18 @@ class TestBusca(Base):
         self.assertEqual(self.nomes("a sanca tá acesa"), ["light.sanca"])
         ops = self.casa().buscar("liga o led").achados
         self.assertEqual(listar(ops), "Led mesas de trabalho escritório, Led mesa Bruno e Led cozinha diretoria")
-        self.assertEqual([a.entity_id for a in Casa.escolher("o da cozinha", ops)], ["switch.led_cozinha"])
-        self.assertEqual([a.entity_id for a in Casa.escolher("o segundo", ops)], ["switch.led_bruno"])
-        self.assertEqual([a.entity_id for a in Casa.escolher("o último", ops)], ["switch.led_cozinha"])
-        self.assertEqual(len(Casa.escolher("todos", ops)), 3)
-        self.assertEqual(Casa.escolher("sei lá", ops), [])
-        self.assertEqual(Casa.escolher("o led", ops), [])  # continua ambíguo
-        self.assertEqual(Casa.escolher("os dois", ops), [])           # leu três: quais dois?
-        self.assertEqual(len(Casa.escolher("os três", ops)), 3)
-        self.assertEqual(Casa.escolher("não quero todos", ops), [])
+        self.assertEqual([a.entity_id for a in self.casa().escolher("o da cozinha", ops)], ["switch.led_cozinha"])
+        self.assertEqual([a.entity_id for a in self.casa().escolher("o segundo", ops)], ["switch.led_bruno"])
+        self.assertEqual([a.entity_id for a in self.casa().escolher("o último", ops)], ["switch.led_cozinha"])
+        self.assertEqual(len(self.casa().escolher("todos", ops)), 3)
+        self.assertEqual(self.casa().escolher("sei lá", ops), [])
+        self.assertEqual(self.casa().escolher("o led", ops), [])  # continua ambíguo
+        self.assertEqual(self.casa().escolher("os dois", ops), [])           # leu três: quais dois?
+        self.assertEqual(len(self.casa().escolher("os três", ops)), 3)
+        self.assertEqual(self.casa().escolher("não quero todos", ops), [])
         luzes = [a for a in self.casa().aparelhos if a.nome == "Luz"]
-        self.assertEqual([a.comodo for a in Casa.escolher("a do quarto", luzes)], ["Quarto"])  # cômodo, não "a quarta"
-        self.assertEqual(len(Casa.escolher("as duas", luzes)), 2)
+        self.assertEqual([a.comodo for a in self.casa().escolher("a do quarto", luzes)], ["Quarto"])  # cômodo, não "a quarta"
+        self.assertEqual(len(self.casa().escolher("as duas", luzes)), 2)
         dupla = self.casa().buscar("liga a luz do")  # nomes repetidos em cômodos diferentes
         self.assertEqual(listar([a for a in self.casa().aparelhos if a.nome == "Luz"]), "Luz (Sala) e Luz (Quarto)")
         self.assertIsNotNone(dupla)
@@ -195,6 +216,10 @@ class TestPortal(Base):
 
 
 class TestNoCerebro(Base):
+    @staticmethod
+    def nomes_do_portao(cer: Any) -> list[str]:
+        return [a.entity_id for a in cer.casa.buscar("liga o portão social").achados]
+
     async def montar(self, roteiro: list[Any], modelo: list[Any] | None = None) -> tuple[Any, Any, HACasa, ModeloFalso]:
         cer, claude = await self.cerebro(roteiro)
         ha = HACasa()
@@ -228,6 +253,46 @@ class TestNoCerebro(Base):
         self.assertEqual(len(ha.chamadas), 2)
         cer.mandados["light.sanca"] = ("on", time.monotonic() - 60)  # passou o tempo: vale o que o HA diz
         self.assertEqual((await cer.conversar("c4", "a sanca está ligada?", FERR, "ctx")).texto, "Está desligado.")
+
+    async def test_apelido_sensivel_passa_pela_trava(self) -> None:
+        from agent.walter.voz import Voz
+
+        cer, claude, ha, _ = await self.montar([msg([texto("Pela voz não dá.")])], ['{"rota": "claude"}'])
+        cer.ferramentas.voz = Voz(self.banco, None, False, "app", "Walter")
+        cer.casa.apelidos_portal = {"light.sanca": ["portão"]}   # nome inocente, apelido de portão
+        r = await cer.conversar("c1", "liga o portão", FERR, "ctx")
+        self.assertEqual((r.texto, ha.chamadas), ("Pela voz não dá.", []))
+
+    async def test_pergunta_vence_e_verbo_e_pedido_novo(self) -> None:
+        cer, claude, ha, _ = await self.montar([], ['{"rota": "claude"}', '{"rota": "claude"}'])
+        await cer.conversar("c1", "liga o led", FERR, "ctx")
+        r = await cer.conversar("c1", "apaga a sanca", FERR, "ctx")   # começou com verbo: pedido novo
+        self.assertEqual(r.texto, "Já está desligado.")
+        self.assertEqual(ha.chamadas, [])
+        await cer.conversar("c2", "liga o led", FERR, "ctx")
+        cer.sessoes["c2"].opcoes["quando"] -= 120                      # passou do prazo
+        cer.rapido._pausa_ate = 1e18                                   # sem modelo rápido nesta volta
+        claude.roteiro.append(msg([texto("Todos o quê?")]))
+        r2 = await cer.conversar("c2", "todos", FERR, "ctx")
+        self.assertEqual((r2.texto, ha.chamadas), ("Todos o quê?", []))
+
+    async def test_palavra_parecida_confirma_antes_de_agir(self) -> None:
+        cer, claude, ha, _ = await self.montar([], ['{"rota": "claude"}'])
+        r = await cer.conversar("c1", "liga a sancas", FERR, "ctx")
+        self.assertEqual(r, Resposta("Você quis dizer Sanca?", True))
+        r2 = await cer.conversar("c1", "isso", FERR, "ctx")
+        self.assertEqual(ha.chamadas, [("homeassistant", "turn_on", {"entity_id": ["light.sanca"]})])
+
+    async def test_um_fora_do_ar_nao_impede_os_outros_e_gatilho_da_casa_vai_ao_claude(self) -> None:
+        cer, claude, ha, _ = await self.montar([msg([texto("A sanca e o telão, certo?")])], ['{"rota": "claude"}', '{"rota": "claude"}'])
+        ha.estados_["switch.led_bruno"] = "unavailable"
+        await cer.conversar("c1", "liga o led", FERR, "ctx")
+        r = await cer.conversar("c1", "todos", FERR, "ctx")
+        self.assertEqual(sorted(ha.chamadas[0][2]["entity_id"]), ["switch.led_cozinha", "switch.led_mesas"])
+        self.assertIn("Led mesa Bruno está fora do ar agora.", r.texto)
+        self.banco.lembrar("Quando eu disser apaga a sanca, apaga a sanca e o telão", "gatilho")
+        r2 = await cer.conversar("c2", "apaga a sanca", FERR, "ctx")
+        self.assertEqual((r2.texto, len(ha.chamadas)), ("A sanca e o telão, certo?", 1))  # a tabela não agiu sozinha
 
     async def test_na_duvida_pergunta_qual_e_a_resposta_executa(self) -> None:
         cer, claude, ha, modelo = await self.montar([], ['{"rota": "claude"}'])
@@ -264,6 +329,7 @@ class TestNoCerebro(Base):
         cer, claude, ha, _ = await self.montar([msg([texto("Pela voz não dá.")])], ['{"rota": "claude"}'])
         cer.ferramentas.voz = Voz(self.banco, None, False, "app", "Walter")
         r = await cer.conversar("c1", "liga o portão social", FERR, "ctx")
+        self.assertEqual(self.nomes_do_portao(cer), ["switch.portao"])
         self.assertEqual((r.texto, ha.chamadas), ("Pela voz não dá.", []))
 
 

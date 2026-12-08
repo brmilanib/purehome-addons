@@ -64,6 +64,7 @@ NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a 
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
+PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
 TIPOS_THINKING = ("thinking", "redacted_thinking")
@@ -194,21 +195,25 @@ class Cerebro:
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
         busca = self._buscar_na_casa(s, comando)
-        if busca is not None and (len(busca.achados) == 1 or (busca.escolhido and busca.achados)):
+        if busca is not None and busca.achados and (
+                busca.escolhido or (len(busca.achados) == 1 and not busca.aproximado)):
             resposta = await self._agir(s, comando, busca.acao, busca.achados)
             if resposta is not None:
                 return resposta
         pedido = await self._tentar_rapido(conversa_id, s, comando, prompt_ha)
         if pedido is not None:
             return pedido
+        n = len(busca.achados) if busca is not None else 0
         if (busca is not None and busca.acao != "estado" and not busca.grupo and not busca.escolhido
-                and 2 <= len(busca.achados) <= MAX_OPCOES and not self._barrado(s, busca.achados)):
-            # como a Alexa: mais de um aparelho com esse nome, pergunta qual em vez de chutar
-            s.opcoes = {"acao": busca.acao, "itens": busca.achados}
-            fala = f"Tenho {len(busca.achados)} com esse nome: {listar(busca.achados)}. Qual você quer?"
+                and (2 <= n <= MAX_OPCOES or (n == 1 and busca.aproximado)) and not self._barrado(s, busca.achados)):
+            # como a Alexa, mas lendo as opções: mais de um aparelho com esse nome (ou um só, achado por palavra
+            # parecida) vira pergunta em vez de chute
+            s.opcoes = {"acao": busca.acao, "itens": busca.achados, "quando": time.monotonic()}
+            fala = (f"Você quis dizer {busca.achados[0].nome}?" if n == 1
+                    else f"Tenho {n} com esse nome: {listar(busca.achados)}. Qual você quer?")
             s.mensagens.append({"role": "user", "content": [{"type": "text", "text": comando}]})
             s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
-            log.info("Casa: %d aparelhos para %r; perguntei qual", len(busca.achados), comando[:80])
+            log.info("Casa: %d aparelhos para %r; perguntei qual", n, comando[:80])
             return self._final(s, fala)
         return await self._pelo_claude(conversa_id, s, comando, prompt_ha)
 
@@ -220,58 +225,73 @@ class Cerebro:
         if (self.rapido is None or mapa is None or s.quem.modo_conhecer or e_correcao(comando)
                 or self._tem_combinado_pessoal(s)):
             return None
+        self.casa.atualizar(mapa.mapa)
         if pendente is not None:
-            # não entendeu a resposta: o Claude segue a conversa, com a pergunta no histórico
-            self.casa.atualizar(mapa.mapa)
-            atuais = {a.entity_id: a for a in self.casa.aparelhos}  # a casa pode ter mudado desde a pergunta
-            escolhidos = Casa.escolher(comando, pendente["itens"])
-            if any(a.entity_id not in atuais for a in escolhidos):
-                escolhidos = []
-            return Busca(pendente["acao"], [atuais[a.entity_id] for a in escolhidos], escolhido=True)
+            # a pergunta vale 1 minuto, e frase que começa com verbo é pedido novo ("apaga tudo"), não resposta
+            if time.monotonic() - pendente["quando"] <= PERGUNTA_VALE_S and not Casa.e_comando(comando):
+                atuais = {a.entity_id: a for a in self.casa.aparelhos}  # a casa pode ter mudado desde a pergunta
+                escolhidos = self.casa.escolher(comando, pendente["itens"])
+                if any(a.entity_id not in atuais for a in escolhidos):
+                    escolhidos = []
+                # não entendeu a resposta: o Claude segue a conversa, com a pergunta no histórico
+                return Busca(pendente["acao"], [atuais[a.entity_id] for a in escolhidos], escolhido=True)
+            s.perguntou = False
         if s.perguntou or self.rapido.recusada(comando, s.quem.area):
             return None
-        self.casa.atualizar(mapa.mapa)
+        frase = " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
+        if frase and any(m.categoria == "gatilho" and frase in normalizar(m.texto) for m in self.banco.combinados(None)):
+            return None  # a casa combinou outra coisa para esta frase ("quando eu disser X, faça X e Y"): Claude
         return self.casa.buscar(comando, s.quem.area)
 
     def _barrado(self, s: _Sessao, itens: list[Aparelho]) -> bool:
-        """Tomada chamada "Portão" continua sendo portão: mesma trava das ferramentas do Assist."""
-        return any(self._identidade_assist(s, "HassTurnOn", {"name": a.nome, "domain": [a.tipo]}) for a in itens)
+        """Tomada chamada "Portão" continua sendo portão, pelo nome ou por qualquer apelido (do HA ou do portal): mesma
+        trava das ferramentas do Assist."""
+        return any(self._identidade_assist(s, "HassTurnOn", {
+            "name": a.nome, "domain": [a.tipo], "entity_id": [a.entity_id, *(" ".join(sorted(n)) for n in a.nomes)],
+        }) for a in itens)
 
     async def _agir(self, s: _Sessao, comando: str, acao: str, itens: list[Aparelho]) -> Resposta | None:
         """Liga, desliga ou diz o estado direto no Home Assistant, pelo id do aparelho. None = deixa com o Claude."""
         if self._barrado(s, itens):
             return None
-        ha, ids = self.ferramentas.mapa.ha, [a.entity_id for a in itens]
+        ha, agora = self.ferramentas.mapa.ha, time.monotonic()
         try:
-            estados = [str((await ha.estado(i) or {}).get("state") or "") for i in ids]
-            agora = time.monotonic()
+            estados = [str((await ha.estado(a.entity_id) or {}).get("state") or "") for a in itens]
             if acao == "estado":  # só para responder; para ligar/desligar vale sempre o que o HA diz agora
-                for n, i in enumerate(ids):
-                    mandado = self.mandados.get(i)
+                for n, a in enumerate(itens):
+                    mandado = self.mandados.get(a.entity_id)
                     if mandado and agora - mandado[1] < MANDADO_VALE_S and estados[n] in ("on", "off"):
                         estados[n] = mandado[0]
-            fora = [a.nome for a, e in zip(itens, estados) if e in ("unavailable", "unknown", "")]
+            # por posição (dois aparelhos podem ter o mesmo nome): o que está fora do ar não impede os outros
+            fora = [a for a, e in zip(itens, estados) if e in ("unavailable", "unknown", "")]
+            vivos = [(a, e) for a, e in zip(itens, estados) if e not in ("unavailable", "unknown", "")]
             ligar = acao == "ligar"
-            if fora:
-                fala = f"{listar([a for a in itens if a.nome in fora])} está fora do ar agora."
+            aviso = f"{listar(fora)} {'estão' if len(fora) > 1 else 'está'} fora do ar agora." if fora else ""
+            if not vivos:
+                fala = aviso
             elif acao == "estado":
-                fala = "Está ligado." if estados[0] == "on" else "Está desligado."
-            elif all((e == "on") == ligar for e in estados):
-                fala = "Já está ligado." if ligar else "Já está desligado."
+                fala = "Está ligado." if vivos[0][1] == "on" else "Está desligado."
             else:
-                await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
-                for i in ids:
-                    self.mandados[i] = ("on" if ligar else "off", agora)
-                s.acoes_turno += 1
-                s.habito += [{"action": f"homeassistant.turn_{'on' if ligar else 'off'}", "target": {"entity_id": i}}
-                             for i in ids]
-                fala = self.rapido.fala(Decisao("", {}, ["Pronto.", "Feito.", "Ligado." if ligar else "Desligado."]))
+                ids = [a.entity_id for a, e in vivos if (e == "on") != ligar]
+                if ids:
+                    await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
+                    for i in ids:
+                        self.mandados[i] = ("on" if ligar else "off", agora)
+                    s.acoes_turno += 1
+                    s.habito += [{"action": f"homeassistant.turn_{'on' if ligar else 'off'}",
+                                  "target": {"entity_id": i}} for i in ids]
+                    fala = self.rapido.fala(Decisao("", {}, ["Pronto.", "Feito.", "Ligado." if ligar else "Desligado."]))
+                else:
+                    fala = "Já está ligado." if ligar else "Já está desligado."
+                fala = f"{fala} {aviso}".strip()
         except HAErro as e:
-            log.info("Casa: o Home Assistant recusou %s em %s (%s); segue pelo Claude", acao, ids, e)
+            log.info("Casa: o Home Assistant recusou %s em %s (%s); segue pelo Claude", acao,
+                     [a.entity_id for a in itens], e)
             return None
-        log.info("Casa: %s %s -> %s", acao, ", ".join(ids), fala)
+        ids_todos = ", ".join(a.entity_id for a in itens)
+        log.info("Casa: %s %s -> %s", acao, ids_todos, fala)
         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
-            f"{comando}\n<nota>Já resolvido direto no Home Assistant ({acao}: {', '.join(ids)}). Não execute de novo."
+            f"{comando}\n<nota>Já resolvido direto no Home Assistant ({acao}: {ids_todos}). Não execute de novo."
             "</nota>")}]})
         s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
         return self._final(s, fala)

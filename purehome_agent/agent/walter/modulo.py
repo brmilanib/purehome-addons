@@ -126,7 +126,13 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
 
 async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None:
     """Mapa da casa no portal (1.15.0): a cada 10 min manda os aparelhos e traz os apelidos cadastrados lá."""
+    import json
     from .casa import para_o_portal
+    arquivo = data_dir() / "walter_apelidos.json"  # os apelidos do portal valem mesmo com o portal fora no reinício
+    try:
+        cerebro.casa.apelidos_portal = {str(k): [str(x) for x in v] for k, v in json.loads(arquivo.read_text("utf-8")).items()}
+    except (OSError, ValueError, AttributeError):
+        pass
     await asyncio.sleep(90)  # deixa o HA e o primeiro mapa subirem
     while True:
         try:
@@ -135,6 +141,7 @@ async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None
                 apelidos = await portal().casa(aparelhos)
                 if apelidos != cerebro.casa.apelidos_portal:
                     cerebro.casa.apelidos_portal = apelidos  # objeto novo: a tabela é refeita no próximo pedido
+                    arquivo.write_text(json.dumps(apelidos, ensure_ascii=False), encoding="utf-8")
                     log.info("Mapa da casa: %d aparelhos no portal; %d com nomes cadastrados lá.", len(aparelhos), len(apelidos))
         except asyncio.CancelledError:
             raise
