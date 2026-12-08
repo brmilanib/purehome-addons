@@ -32,11 +32,13 @@ MAX_PALAVRAS = 14        # frase comprida é conversa ou pedido composto: Claude
 MAX_CATALOGO = 12_000    # letras da lista de aparelhos mandada ao modelo rápido (a conta da Groq limita por minuto)
 MAX_FRASES = 300         # frases lembradas (camada 0)
 # só olhar ou perguntar não é comando: essas ferramentas devolvem dados que o Claude precisa transformar em resposta
-CONSULTA = re.compile(r"^(?:\w+__)?(?:Hass)?Get|^script__(?:verificar|consultar|ver|estado|status)_")
-# sinais de que não é um comando simples
+# (HassGetState, GetLiveContext, calendar__get_events, todo__get_items, script__verificar_portao...)
+CONSULTA = re.compile(r"^(?:\w+__)?(?:hass)?get|^script__(?:verificar|consultar|ver|estado|status)_", re.IGNORECASE)
+PAUSA_APOS_FALHA_S = 60  # portal lento ou fora: o atalho sai da frente por um minuto, em vez de custar 2 s por comando
 # pedido relativo ao estado de agora ("aumenta um pouco"): a ação certa muda a cada vez, não dá para decorar
 RELATIVO = re.compile(r"\b(?:aument\w*|diminu\w*|abaix\w*|sob[ea]\w*|desc[ea]\w*|mais|menos|pouco|pouquinho|troca\w*|"
-                      r"altern\w*|mud[ae]\w*|proxim\w*|anterior|volta\w*|el[ea]s?|iss[oa]|aquel[ea]s?|est[ea]s?)\b")
+                      r"altern\w*|mud[ae]\w*|proxim\w*|anterior|volta\w*|el[ea]s?|iss[oa]|aquel[ea]s?|est[ea]s?|"
+                      r"meus?|minhas?|noss[oa]s?|seus?|suas?)\b")
 NAO_SIMPLES = re.compile(r"\b(?:e depois|depois|tambem|quando|se|por ?que|porque|quanto|quantos|quantas|qual|quais|quem|"
                          r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez)\b|\?")
 
@@ -54,7 +56,8 @@ Use "rapida" só quando TUDO isto for verdade:
 - os argumentos usam só campos que a ferramenta aceita, com nomes de aparelho e cômodo exatamente como aparecem no \
 contexto do Home Assistant.
 Quando houver um script feito para o pedido (ex.: "desligar luzes" de um cômodo), prefira o script. "A luz" ou "as \
-luzes" de um cômodo são todas as luzes dele (use o script do cômodo ou a área com domain light), nunca uma só.
+luzes" de um cômodo são todas as luzes dele: use o script do cômodo; se não houver script, responda "claude" (ele \
+sabe quais tomadas e fitas de LED também são luz). Nunca escolha uma luz só para esse pedido.
 
 Use "claude" (com certeza 0 e sem os outros campos) em todos os outros casos: perguntas, estado de aparelhos, câmera, \
 conversa, lembretes, memórias, dois pedidos na mesma frase, alvo ambíguo ou que não está no catálogo, ou qualquer dúvida.
@@ -71,6 +74,7 @@ class Decisao:
     falas: list[str]
     certeza: float = 1.0
     origem: str = "modelo"   # "modelo" ou "memória"
+    dominio: str = ""        # tipo de verdade do aparelho achado (light, cover, lock...): a trava de segurança usa
 
 
 @dataclass
@@ -84,6 +88,8 @@ class Rapido:
     # Memória em módulos (1.13.0): "frases" (o que já deu certo) e "ensinado" (o que a casa ensinou e já foi levado em
     # conta). Uma lição nova só mexe nas frases que falam do mesmo assunto; o resto do que ele aprendeu fica.
     ensinado: set[str] | None = None
+    recusadas: set[str] = field(default_factory=set)  # frases em que disseram "não era isso": ficam com o Claude
+    _pausa_ate: float = 0.0
 
     def __post_init__(self) -> None:
         if self.arquivo is None:
@@ -92,9 +98,10 @@ class Rapido:
             dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
             for chave, d in dados.get("frases", {}).items():
                 self.frases[chave] = Decisao(str(d["ferramenta"]), dict(d["args"]), list(d["falas"]),
-                                             float(d.get("certeza", 1)), "memória")
+                                             float(d.get("certeza", 1)), "memória", str(d.get("dominio") or ""))
             if isinstance(dados.get("ensinado"), list):
                 self.ensinado = {str(x) for x in dados["ensinado"]}
+            self.recusadas = {str(x) for x in dados.get("recusadas") or []}
             log.info("Caminho rápido: %d frases aprendidas carregadas.", len(self.frases))
         except FileNotFoundError:
             pass
@@ -107,14 +114,15 @@ class Rapido:
         try:
             tmp = self.arquivo.with_suffix(".tmp")
             tmp.write_text(json.dumps({"frases": {k: asdict(d) for k, d in self.frases.items()},
-                                       "ensinado": sorted(self.ensinado or [])}, ensure_ascii=False), encoding="utf-8")
+                                       "ensinado": sorted(self.ensinado or []),
+                                       "recusadas": sorted(self.recusadas)}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.arquivo)
         except OSError as e:
             log.warning("Caminho rápido: não consegui gravar as frases aprendidas: %s", e)
 
     def memorias_mudaram(self, memorias: str) -> None:
         """A casa ensinou, corrigiu ou apagou algo: só as frases decoradas que falam do mesmo assunto são esquecidas."""
-        agora = {m.strip() for m in memorias.splitlines() if m.strip()}
+        agora = {m.strip() for m in (memorias + "\n" + self.regras_da_casa).splitlines() if m.strip()}
         if self.ensinado is None:  # primeira vez: nada a comparar
             self.ensinado = agora
             self._salvar()
@@ -123,7 +131,7 @@ class Rapido:
         if not mudou:
             return
         assunto = {p for m in mudou for p in _palavras(m)}
-        fora = [k for k in self.frases if assunto & _palavras(k.split("|", 1)[-1])]
+        fora = [k for k in self.frases if assunto & _palavras(k)]  # a chave inteira: cômodo e frase
         for k in fora:
             del self.frases[k]
         log.info("Caminho rápido: a casa ensinou algo novo; revi %d de %d frases aprendidas (%s)", len(fora),
@@ -133,7 +141,8 @@ class Rapido:
 
     def candidato(self, comando: str) -> bool:
         t = normalizar(comando)
-        return bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
+        return (bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
+                and not RELATIVO.search(t))  # "aumenta um pouco", "desliga ela", "minha luz": dependem do momento
 
     async def decidir(self, comando: str, ferramentas_ha: list[dict[str, Any]], prompt_ha: str,
                       comodo: str = "", memorias: str = "") -> Decisao | None:
@@ -143,11 +152,17 @@ class Rapido:
         validas = {str(f.get("name")): f for f in ferramentas_ha if not CONSULTA.search(str(f.get("name")))}
         self.memorias_mudaram(memorias)
         chave = _chave(comando, comodo)
+        if chave in self.recusadas:
+            log.info("Rápido: já disseram que não era isso nesta frase; segue pelo Claude")
+            return None
         lembrada = self.frases.get(chave)
         if lembrada is not None and lembrada.ferramenta in validas:
             self.frases.move_to_end(chave)
-            return Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória")
+            return Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória",
+                           lembrada.dominio)
         inicio = time.monotonic()
+        if inicio < self._pausa_ate:
+            return None
         try:
             texto = await asyncio.wait_for(
                 self.perguntar(montar_sistema(validas.values(), prompt_ha, self.regras_da_casa, memorias),
@@ -158,17 +173,18 @@ class Rapido:
                          json.dumps(d.args, ensure_ascii=False)[:160])
                 return None
         except asyncio.TimeoutError:
-            log.info("Rápido: o modelo demorou mais de %.1f s; segue pelo Claude", TIMEOUT_S)
+            self._pausa_ate = time.monotonic() + PAUSA_APOS_FALHA_S
+            log.info("Rápido: o modelo demorou mais de %.1f s; segue pelo Claude por %d s", TIMEOUT_S, PAUSA_APOS_FALHA_S)
             return None
         except Exception as e:  # noqa: BLE001 - qualquer falha do atalho cai no caminho normal
-            log.info("Rápido: indisponível (%s); segue pelo Claude", str(e)[:120])
+            self._pausa_ate = time.monotonic() + PAUSA_APOS_FALHA_S
+            log.info("Rápido: indisponível (%s); segue pelo Claude por %d s", str(e)[:120], PAUSA_APOS_FALHA_S)
             return None
         ms = int((time.monotonic() - inicio) * 1000)
-        log.debug("Rápido: contexto de %d letras", len(prompt_ha))
         if d is None:
             log.info("Rápido (%d ms): não é comando simples; segue pelo Claude", ms)
             return None
-        if d.certeza < CERTEZA_MIN:
+        if not CERTEZA_MIN <= d.certeza <= 1:  # também barra NaN e números fora de 0 a 1
             log.info("Rápido (%d ms): pouca certeza (%.2f) em %s; segue pelo Claude", ms, d.certeza, d.ferramenta)
             return None
         log.info("Rápido (%d ms): %s %s (certeza %.2f)", ms, d.ferramenta, json.dumps(d.args, ensure_ascii=False)[:200],
@@ -184,8 +200,9 @@ class Rapido:
 
     def aprender_do_claude(self, comando: str, comodo: str, ferramenta: str, args: dict[str, Any], resposta: str) -> None:
         """O Claude resolveu com UMA ferramenta do Assist um comando simples que o atalho não pegou: guarda (1.13.0)."""
-        if not self.candidato(comando) or CONSULTA.search(ferramenta) or RELATIVO.search(normalizar(comando)):
+        if not self.candidato(comando) or CONSULTA.search(ferramenta):
             return
+        self.recusadas.discard(_chave(comando, comodo))  # o Claude acertou depois do "não era isso"
         curta = " ".join(resposta.split())
         falas = ([curta] if 0 < len(curta) <= 60 and not curta.endswith("?") else []) + ["Pronto.", "Feito."]
         self.lembrar(comando, comodo, Decisao(ferramenta, dict(args), falas, 1.0, "memória"))
@@ -195,6 +212,13 @@ class Rapido:
     def esquecer(self, comando: str, comodo: str) -> None:
         if self.frases.pop(_chave(comando, comodo), None) is not None:
             self._salvar()
+
+    def recusar(self, comando: str, comodo: str) -> None:
+        """"Não era isso": a frase sai das decoradas e não volta ao modelo rápido (ele decidiria igual)."""
+        chave = _chave(comando, comodo)
+        self.frases.pop(chave, None)
+        self.recusadas.add(chave)
+        self._salvar()
 
     def fala(self, d: Decisao) -> str:
         opcoes = [f for f in d.falas if f != self.ultima_fala] or d.falas or ["Pronto."]
@@ -238,17 +262,21 @@ def aparelhos(prompt_ha: str) -> str:
     return "\n".join(" | ".join(x for x in (i["names"], i.get("domain", ""), i.get("areas", "")) if x) for i in itens)
 
 
-def _parecido(alvo: str, opcoes: dict[str, Any]) -> Any:
-    """A opção cujo nome é igual, contém todas as palavras do alvo (se for uma só) ou é quase igual; senão None."""
+def _parecido(alvo: str, opcoes: Any) -> str | None:
+    """A opção igual, a única que contém todas as palavras do alvo, ou a única quase igual; senão None."""
     alvo = normalizar(alvo)
     if alvo in opcoes:
-        return opcoes[alvo]
+        return alvo
     palavras = set(alvo.split())
     contem = [k for k in opcoes if palavras and palavras <= set(k.split())]
     if len(contem) == 1:
-        return opcoes[contem[0]]
+        return contem[0]
     perto = difflib.get_close_matches(alvo, list(opcoes), n=2, cutoff=0.8)
-    return opcoes[perto[0]] if len(perto) == 1 else None
+    return perto[0] if len(perto) == 1 else None
+
+
+def _areas(item: dict[str, str]) -> dict[str, str]:
+    return {normalizar(a): a.strip() for a in item.get("areas", "").split(",") if a.strip()}
 
 
 def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
@@ -256,22 +284,39 @@ def conferir_alvo(d: Decisao, prompt_ha: str) -> bool:
     itens = lista_aparelhos(prompt_ha)
     if not itens or d.ferramenta.startswith("script__"):
         return True  # sem lista para conferir (ou script, que não tem alvo): o HA decide
+    todas_areas = {k: v for i in itens for k, v in _areas(i).items()}
+    area = d.args.get("area")
+    chave_area = _parecido(area, todas_areas) if isinstance(area, str) else None
     if isinstance(d.args.get("name"), str):
-        nomes = {normalizar(n): (n.strip(), i) for i in itens for n in i["names"].split(",") if n.strip()}
-        achado = _parecido(d.args["name"], nomes)
-        if achado is None:
+        nomes: dict[str, list[tuple[str, dict[str, str]]]] = {}
+        for i in itens:
+            for n in i["names"].split(","):
+                if n.strip():
+                    nomes.setdefault(normalizar(n), []).append((n.strip(), i))
+        chave = _parecido(d.args["name"], nomes)
+        if chave is None:
             return False
-        d.args["name"] = achado[0]
-        d.args.pop("area", None)  # com o nome exato o cômodo só atrapalha (é onde o modelo mais inventa)
-        if "domain" in d.args and achado[1].get("domain"):
-            d.args["domain"] = [achado[1]["domain"]]
+        candidatos = nomes[chave]
+        if isinstance(area, str) and chave_area is not None:
+            # o cômodo que o modelo deu existe: o aparelho tem que ser de lá ("TV do quarto" não vira "TV Sala")
+            candidatos = [c for c in candidatos if chave_area in _areas(c[1])]
+        if len(candidatos) != 1:
+            return False  # nenhum nesse cômodo, ou o mesmo nome em mais de um: o Claude pergunta
+        nome, item = candidatos[0]
+        d.args["name"] = nome
+        d.args.pop("area", None)
+        if len(nomes[chave]) > 1:  # nome repetido na casa: o cômodo desempata no Home Assistant
+            d.args["area"] = todas_areas[chave_area]
+        d.dominio = item.get("domain", "")  # a trava de portão e fechadura decide pelo tipo de verdade
+        if "domain" in d.args and d.dominio:
+            d.args["domain"] = [d.dominio]
         return True
-    if isinstance(d.args.get("area"), str):
-        areas = {normalizar(a): a.strip() for i in itens for a in i.get("areas", "").split(",") if a.strip()}
-        achada = _parecido(d.args["area"], areas)
-        if achada is None:
+    if isinstance(area, str):
+        if chave_area is None:
             return False
-        d.args["area"] = achada
+        d.args["area"] = todas_areas[chave_area]
+    elif "name" not in d.args:
+        return False  # sem aparelho e sem cômodo ("apaga as luzes"): pegaria a casa inteira
     if isinstance(d.args.get("domain"), str):
         d.args["domain"] = [d.args["domain"]]
     return True
@@ -310,9 +355,8 @@ def interpretar(texto: str, validas: dict[str, dict[str, Any]]) -> Decisao | Non
         return None
     if not args and not nome.startswith("script__"):  # ligar/desligar sem alvo pegaria a casa inteira
         return None
-    try:
-        certeza = float(d.get("certeza") or 0)
-    except (TypeError, ValueError):
+    certeza = d.get("certeza")
+    if isinstance(certeza, bool) or not isinstance(certeza, (int, float)):
         return None
     falas = [" ".join(str(x).split())[:80] for x in (d.get("falas") or []) if isinstance(x, str) and x.strip()][:3]
-    return Decisao(nome, args, falas or ["Pronto."], certeza)
+    return Decisao(nome, args, falas or ["Pronto."], float(certeza))

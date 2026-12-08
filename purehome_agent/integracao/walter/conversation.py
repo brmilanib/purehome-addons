@@ -20,8 +20,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
-from .const import (DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA, PALAVRAS_CAMERA,
-                    SCRIPT_CONSULTA, VOZ_VALIDADE_S)
+from .const import (COMECA_COMANDO, DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA,
+                    PALAVRAS_CAMERA, SCRIPT_CONSULTA, VOZ_VALIDADE_S)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -71,7 +71,8 @@ class _Espera:
 
     def __init__(self, entidade: "WalterConversationEntity", chat_log: conversation.ChatLog, pedido: str = "") -> None:
         self.entidade, self.chat_log = entidade, chat_log
-        self.camera = bool(re.search(PALAVRAS_CAMERA, pedido.lower()))
+        p = pedido.lower()
+        self.camera = bool(re.search(PALAVRAS_CAMERA, p)) and not re.match(COMECA_COMANDO, p)
         self.prazo = time.monotonic() + (0 if self.camera else ESPERA_FALA_S)
         self.falou = False
 
@@ -82,27 +83,37 @@ class _Espera:
         return frase
 
     async def falar(self, texto: str, espera: bool = False) -> None:
+        aguardar = llm.ToolInput(tool_name="aguardar", tool_args={}, external=True)
+
         async def fluxo() -> AsyncGenerator[dict[str, Any]]:
             yield {"role": "assistant", "content": texto}
             if espera:  # texto seguido de chamada de ferramenta: o HA liga a fala em fluxo na hora, mesmo frase curta
-                yield {"tool_calls": [llm.ToolInput(tool_name="aguardar", tool_args={}, external=True)]}
+                yield {"tool_calls": [aguardar]}
 
         async for _ in self.chat_log.async_add_delta_content_stream(self.entidade.entity_id, fluxo()):
             pass
+        if espera:  # toda chamada com o seu resultado: o histórico fica coerente para quem ler depois
+            self.chat_log.async_add_assistant_content_without_tools(conversation.ToolResultContent(
+                agent_id=self.entidade.entity_id, tool_call_id=aguardar.id, tool_name=aguardar.tool_name,
+                result=llm.ToolResult(data={"ok": True})))
 
     async def __call__(self, aguardavel: Awaitable[T], camera: bool = False) -> T:
         tarefa = asyncio.ensure_future(aguardavel)
-        if not self.falou:
-            if camera:  # o cérebro pediu a câmera: fala já
-                self.prazo, self.camera = 0.0, True
-            feito, _ = await asyncio.wait({tarefa}, timeout=max(self.prazo - time.monotonic(), 0))
-            if not feito:
-                self.falou = True
-                try:
-                    await self.falar(self.sortear(self.camera), espera=True)
-                except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
-                    _LOGGER.exception("Não consegui falar a frase de espera")
-        return await tarefa
+        try:
+            if not self.falou:
+                if camera:  # o cérebro pediu a câmera: fala já
+                    self.prazo, self.camera = 0.0, True
+                feito, _ = await asyncio.wait({tarefa}, timeout=max(self.prazo - time.monotonic(), 0))
+                if not feito:
+                    self.falou = True
+                    try:
+                        await self.falar(self.sortear(self.camera), espera=True)
+                    except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
+                        _LOGGER.exception("Não consegui falar a frase de espera")
+            return await tarefa
+        except asyncio.CancelledError:  # pedido cancelado: o trabalho não fica rodando solto
+            tarefa.cancel()
+            raise
 
 
 def _dados_resultado(tr: Any) -> tuple[Any, bool]:
@@ -209,8 +220,10 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
                         contexto: Any = None) -> list[dict[str, Any]]:
         if not chamadas:
             return []
+        # só script que o dono expôs ao Assist é disparado por aqui; o resto segue pelo HA, que recusa o que não existe
+        expostas = {t.name for t in chat_log.llm_api.tools} if chat_log.llm_api else set()
         tool_calls = [llm.ToolInput(tool_name=str(c.get("nome")), tool_args=dict(c.get("args") or {}), id=str(c.get("id")),
-                                    external=_dispara(str(c.get("nome"))))
+                                    external=_dispara(str(c.get("nome"))) and str(c.get("nome")) in expostas)
                       for c in chamadas]
         resultados = []
         async for tr in chat_log.async_add_assistant_content(
@@ -220,22 +233,23 @@ class WalterConversationEntity(conversation.ConversationEntity, conversation.Abs
             resultados.append({"id": tr.tool_call_id, "conteudo": dados, "erro": erro})
         for t in tool_calls:
             if t.external:
-                dados, erro = self._disparar(t, contexto)
+                dados, erro = await self._disparar(t, contexto)
                 chat_log.async_add_assistant_content_without_tools(conversation.ToolResultContent(
                     agent_id=self.entity_id, tool_call_id=t.id, tool_name=t.tool_name,
                     result=llm.ToolResult(data=dados, error=erro)))
                 resultados.append({"id": t.id, "conteudo": dados, "erro": erro})
         return resultados
 
-    def _disparar(self, t: llm.ToolInput, contexto: Any) -> tuple[dict[str, Any], bool]:
-        """script.turn_on sem esperar: o script segue rodando e o Walter já responde (1.11.2)."""
-        entidade = "script." + t.tool_name.removeprefix("script__")
-        if self.hass.states.get(entidade) is None:
-            return {"error": "ScriptNaoEncontrado", "error_text": f"{entidade} não existe"}, True
-        dados: dict[str, Any] = {"entity_id": entidade}
+    async def _disparar(self, t: llm.ToolInput, contexto: Any) -> tuple[dict[str, Any], bool]:
+        """script.turn_on: volta assim que o script começa (não espera terminar) e o Walter já responde (1.11.2).
+
+        Erro ao começar (script inexistente, sem permissão, variável inválida) volta como erro ao cérebro (1.13.1).
+        """
+        dados: dict[str, Any] = {"entity_id": "script." + t.tool_name.removeprefix("script__")}
         if t.tool_args:
             dados["variables"] = t.tool_args
-        self.hass.async_create_task(
-            self.hass.services.async_call("script", "turn_on", dados, blocking=True, context=contexto),
-            name=f"walter_{entidade}")
+        try:
+            await self.hass.services.async_call("script", "turn_on", dados, blocking=True, context=contexto)
+        except Exception as e:  # noqa: BLE001 - qualquer recusa do HA vira resultado de erro, não derruba a conversa
+            return {"error": type(e).__name__, "error_text": str(e)[:200]}, True
         return {"success": True, "status": "iniciado; o script segue rodando"}, False

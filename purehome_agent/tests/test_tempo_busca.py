@@ -154,8 +154,9 @@ class TestFerramentaTempo(Base):
         self.assertEqual(d["input_schema"]["properties"]["quando"]["enum"], ["agora", "hoje", "amanha", "proximos_dias"])
         conteudo, erro = await self.ferr.executar("tempo_previsao", {"quando": "proximos_dias"})
         self.assertFalse(erro)
-        # a previsão de mentira tem datas fixas (5 a 9/12/2026) e a ferramenta usa o relógio de verdade: só a forma
+        # a previsão de mentira tem datas fixas (5 a 9/12/2026): a contagem é conferida com o relógio do teste
         self.assertIsInstance(json.loads(conteudo)["dias"], list)
+        self.assertEqual(len((await self.ferr.clima.prever("proximos_dias", AGORA))["dias"]), 5)
 
     async def test_sem_entidade_manda_instalar_o_met_no(self) -> None:
         self.ferr = Ferramentas(self.banco, ListaCompras(HAClima([])))

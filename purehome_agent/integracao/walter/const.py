@@ -24,5 +24,8 @@ FRASES_CAMERA = (
 )
 # pergunta que com certeza vai olhar a câmera: a frase sai na hora, sem esperar o cérebro decidir
 PALAVRAS_CAMERA = r"c[aâ]mera|carros?\b|algu[eé]m|pessoas?\b|\bgente\b|quem (est[aá]|t[aá])|ve[ií]culos?"
+# ...mas não quando a frase é um comando ("liga a tomada do carro"): aí ninguém vai olhar câmera nenhuma (1.13.1)
+COMECA_COMANDO = (r"\s*(?:(?:ei|oi|o)\s+)?(?:walter[\s,]+)?(?:lig|deslig|acend|apag|abr|fech|aument|diminu|abaix|sob|toc|"
+                  r"p[oõ]e|coloc|ativ|rod|tranc|destranc)")
 # 1.11.2: script de ação (não de consulta) é disparado e o Walter responde na hora, como a Alexa
 SCRIPT_CONSULTA = r"script__(verificar|consultar|ver|estado|status)_"
