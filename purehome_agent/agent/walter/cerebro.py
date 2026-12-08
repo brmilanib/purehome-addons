@@ -40,7 +40,7 @@ from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, suge
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
-from .rapido import CONSULTA, Decisao, dominio_do_alvo, script_citado
+from .rapido import CONSULTA, Decisao, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -64,6 +64,11 @@ NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a 
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
+NAO_DISSE_TUDO = ("Não executei: \"{nome}\" desliga o lugar inteiro e a pessoa não disse \"tudo\". A transcrição da fala "
+                  "pode ter perdido uma palavra (\"desligar o ar da diretoria\" já chegou como \"desligar a diretoria\"). "
+                  "Não desligue o lugar por outro caminho. Pergunte em uma frase curta, por exemplo \"Desligo tudo aí, "
+                  "ou só uma coisa?\", e só execute depois da resposta.")
+MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
 FALADO_MENSAGENS = 8     # mensagens de antes deste pedido que contam como "o que se falava"
 NAO_DISSE = ("Não executei: a pessoa não falou em \"{nome}\" nesta conversa, e isso mexe em mais do que ela pediu. "
              "Se o pedido dela combina com algo que acabou de ser mexido (ex.: o portão que abriu agora há pouco), faça "
@@ -132,6 +137,7 @@ class _Sessao:
     prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
+    pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
 
 
 class ErroCerebro(Exception):
@@ -157,6 +163,8 @@ class Cerebro:
         # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
         self.ultimos: dict[str, tuple[str, str, float]] = {}
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
+        # cada pedido respondido, à espera de ir para o portal (1.16.3): é com esse histórico que o agente é calibrado
+        self.diario: list[dict[str, Any]] = []
         self.casa = Casa()       # tabela da casa: acha o aparelho sem modelo e pergunta na dúvida (1.14.0)
         # o que o Walter acabou de mandar: o aparelho leva um instante para avisar o HA, e nesse meio tempo o estado
         # lido ainda é o antigo ("liguei" seguido de "está ligado?" respondia "desligado") (1.15.0)
@@ -517,6 +525,7 @@ class Cerebro:
         r, s.rapido = s.rapido or {}, None
         d, comando = r["decisao"], r["comando"]
         s.ha_feitas = []  # o que o atalho fez (ou errou) não é lição do Claude
+        s.pelo_rapido = (d.origem, f"{d.ferramenta} {json.dumps(d.args, ensure_ascii=False)}"[:400])
         s.pendente_id, s.pendente_ordem, s.pendente_resultados = None, [], {}
         s.atualizada = time.monotonic()
         meu = [x for x in resultados if str(x.get("id")) == r["id"]]
@@ -608,7 +617,8 @@ class Cerebro:
                     if not script_citado(b.name, self._falado(s), self._ensinado()):
                         # "pode fechar, já saí" não é "fechar a loja": na dúvida ele pergunta (1.16.2)
                         log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
-                        resultados[b.id] = _tool_result(b.id, NAO_DISSE.format(nome=b.name[8:].replace("_", " ")), False)
+                        aviso = NAO_DISSE_TUDO if desliga_tudo_sem_pedir(b.name, self._falado(s)) else NAO_DISSE
+                        resultados[b.id] = _tool_result(b.id, aviso.format(nome=b.name[8:].replace("_", " ")), False)
                         continue
                     log.info("Ferramenta do HA pedida: %s %s", b.name, _curto(args, 300))
                     para_ha.append({"id": b.id, "nome": b.name, "args": args})
@@ -729,6 +739,16 @@ class Cerebro:
                 and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")
                 and not self._tem_combinado_pessoal(s)):
             self.rapido.aprender_do_claude(s.comando, s.quem.area, s.ha_feitas[0][0], s.ha_feitas[0][1], texto)
+        if s.comando:
+            origem, feito = s.pelo_rapido or ("", "")
+            self.diario.append({
+                "quando": datetime.now(timezone.utc).isoformat(), "pedido": s.comando[:600], "resposta": texto[:600],
+                "rota": {"modelo": "rapido", "memória": "memoria"}.get(origem, "claude"),
+                "ferramentas": ([feito] if feito else []) + [
+                    f"{n} {json.dumps(a, ensure_ascii=False)}{' (erro)' if e else ''}"[:400] for n, a, e in s.ha_feitas][:19],
+                "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": e_correcao(s.comando)})
+            del self.diario[:-MAX_DIARIO]  # portal fora por muito tempo: ficam os mais novos
+        s.pelo_rapido = None
         s.ha_feitas = []
         s.perguntou = texto.endswith("?")
         return Resposta(texto, s.perguntou)

@@ -111,10 +111,12 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
     relatorio = asyncio.create_task(_relatorio_de_hora_em_hora(banco, ha))
     casa = asyncio.create_task(_casa_no_portal(mapa, cerebro, portal)) if mapa is not None and opts.casa_no_portal else None
     vigia = asyncio.create_task(_vigia(ha, opts)) if opts.vigia_camera else None
+    diario = asyncio.create_task(_diario_no_portal(cerebro, portal))
     try:
         await asyncio.Event().wait()
     finally:
         relatorio.cancel()
+        diario.cancel()
         if casa is not None:
             casa.cancel()
         if vigia is not None:
@@ -175,6 +177,22 @@ async def _casa_no_portal(mapa: MapaCasa, cerebro: Cerebro, portal: Any) -> None
             casa_pendente.clear()  # sem isso, um erro que se repete viraria uma volta por minuto sem pausa
             await asyncio.sleep(60)
         await _esperar_pedido(600)
+
+
+async def _diario_no_portal(cerebro: Cerebro, portal: Any) -> None:
+    """A cada minuto manda ao portal os pedidos respondidos (1.16.3). Portal fora: ficam para a próxima volta."""
+    while True:
+        await asyncio.sleep(60)
+        lote = cerebro.diario[:100]
+        if not lote:
+            continue
+        try:
+            await portal().conversas(lote)
+            del cerebro.diario[:len(lote)]
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001 - histórico é extra: tenta de novo no próximo minuto
+            log.info("Histórico de pedidos: não consegui mandar ao portal (%s)", str(e)[:150])
 
 
 async def _vigia(ha: HACoreREST, opts: OpcoesWalter) -> None:

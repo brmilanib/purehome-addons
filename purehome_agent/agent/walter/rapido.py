@@ -269,6 +269,21 @@ def _ditas(texto: str) -> set[str]:
     return {_singular(p) for p in re.sub(r"[^a-z0-9\s]", " ", normalizar(texto)).split()}
 
 
+_DESLIGAM = frozenset("desligar apagar fechar encerrar".split())
+_DISSE_TUDO = re.compile(r"\b(?:tudo|tod[oa]s?|inteir[oa]|geral)\b")
+
+
+def desliga_tudo_sem_pedir(ferramenta: str, falado: str) -> bool:
+    """Script que desliga um lugar inteiro ("diretoria_desligar_tudo") sem a pessoa ter dito "tudo" (1.16.3).
+
+    Em 08/12 "desligar o ar da diretoria" chegou transcrito como "Desligar a diretoria" e a sala inteira foi
+    desligada: uma palavra perdida na transcrição não pode apagar o cômodo. Sem "tudo", ele confirma antes."""
+    if not ferramenta.startswith("script__"):
+        return False
+    nome = set(ferramenta[len("script__"):].split("_"))
+    return "tudo" in nome and bool(nome & _DESLIGAM) and not _DISSE_TUDO.search(normalizar(falado))
+
+
 def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     """A pessoa disse o que o script mexe? (1.16.2) "Pode fechar, já saí" não cita "fechar_loja": falta "loja".
 
@@ -276,6 +291,8 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     "escritório e diretoria são o mesmo lugar", "apaga o escritório" cita o script da diretoria."""
     if not ferramenta.startswith("script__"):
         return True
+    if desliga_tudo_sem_pedir(ferramenta, falado):
+        return False
     alvo = _ditas(ferramenta[len("script__"):]) - _GENERICAS
     alvo = {p for p in alvo if len(p) > 1}
     if not alvo:
