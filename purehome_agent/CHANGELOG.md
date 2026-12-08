@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.14.0
+
+- **Tabela da casa.** O Walter monta uma tabela dos aparelhos expostos (nome, apelidos, cômodo, tipo) com índice de
+  busca por palavra, a partir do mapa da casa. Ligar, desligar e "está ligado?" são resolvidos nela, sem modelo:
+  - um aparelho só: age na hora, direto no Home Assistant, e confere o estado antes ("Já está ligado.");
+  - dois a quatro: pergunta como a Alexa, lendo as opções ("Tenho 3 com esse nome: A, B e C. Qual você quer?"), e
+    entende "o da cozinha", "o segundo", "o último" e "todos";
+  - "a luz" de um cômodo com uma luz só é essa luz; com várias, segue para a cena/script do cômodo, como antes.
+- Ordem de busca: cômodo falado na frase, depois o cômodo do satélite, depois a casa inteira. Tolera erro de
+  transcrição em palavras de cinco letras ou mais.
+- Aparelho fora do ar: "X está fora do ar agora." em vez de dizer "Pronto".
+- Só entram luzes, tomadas, ventiladores e chaves expostas ao Assist. Portão, fechadura e o que o dono não expôs
+  continuam fora; tomada chamada "Portão" passa pela mesma trava.
+- O resto continua igual: frases decoradas, modelo rápido e Claude.
+
 ## 1.13.2
 
 Correções da segunda opinião (revisão externa de 07/12).
