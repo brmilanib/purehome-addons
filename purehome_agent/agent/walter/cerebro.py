@@ -88,6 +88,11 @@ BUSCA_WEB = {
     "user_location": {"type": "approximate", "country": "BR", "timezone": "America/Sao_Paulo"},
 }
 # "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
+PAREI = "Tá."
+# o pedido inteiro é só mandar calar ("para a música" não entra aqui: esse é um pedido normal)
+_PARAR = re.compile(
+    r"(?:pode )?(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
+    r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)(?: (?:jarvis|walter|luna))?(?: por favor)?")
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
@@ -183,6 +188,17 @@ class Cerebro:
         comando = sem_palavra_de_ativacao(texto)
         if not comando:  # só "Ei, Jarvis": não vai para o Claude nem entra no histórico; volta a ouvir
             return Resposta("Pois não?" if self.persona == "walter" else "Oi, pode falar?", True)
+        if mandou_parar(comando):
+            # 1.16.5: "para", "chega", "cala a boca": não vai para modelo nenhum, não executa nada e a pergunta
+            # que estava no ar morre junto. O aparelho de voz corta o som; aqui a resposta é só um "Tá."
+            self.sessoes.pop(conversa_id, None)
+            log.info("Parar (%s): %s", conversa_id[:8], comando[:80])
+            self.diario.append({
+                "quando": datetime.now(timezone.utc).isoformat(), "pedido": comando[:600], "resposta": PAREI,
+                "rota": "memoria", "ferramentas": [], "comodo": str((dispositivo or {}).get("area") or "")[:120],
+                "perguntou": False, "correcao": False})
+            del self.diario[:-MAX_DIARIO]
+            return Resposta(PAREI, False)
         s = self.sessoes.get(conversa_id)
         if s is None or s.pendente_id or len(s.mensagens) > MAX_MENSAGENS:
             s = self.sessoes[conversa_id] = _Sessao()
@@ -913,6 +929,10 @@ def mensagens_para_envio(mensagens: list[dict[str, Any]]) -> list[dict[str, Any]
 def _normalizar(texto: str) -> str:
     t = unicodedata.normalize("NFKD", texto.lower())
     return "".join(c for c in t if not unicodedata.combining(c)).strip()
+
+
+def mandou_parar(comando: str) -> bool:
+    return bool(_PARAR.fullmatch(" ".join(re.sub(r"[^a-z0-9 ]", " ", _normalizar(comando)).split())))
 
 
 def sem_palavra_de_ativacao(texto: str) -> str:

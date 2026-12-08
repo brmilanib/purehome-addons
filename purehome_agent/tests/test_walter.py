@@ -402,6 +402,23 @@ class TestCerebro(Base):
         await cer.conversar("c1", "Ei Jarvis, liga a luz", [])
         self.assertEqual(falso.pedidos[0]["messages"][0]["content"][1]["text"], "liga a luz")
 
+    async def test_parar_nao_vai_para_o_modelo_nem_deixa_pergunta_no_ar(self) -> None:
+        cer, falso = await self.cerebro([msg([texto("Qual luz?")]), msg([texto("Certo.")])])
+        await cer.conversar("c1", "apaga a luz", [])
+        for frase in ("Para.", "Ei Walter, para", "Parar!", "Chega", "Cala a boca", "Pode parar, por favor",
+                      "Para de falar", "Silêncio"):
+            self.assertEqual(await cer.conversar("c1", frase, []), Resposta("Tá.", False), frase)
+        self.assertEqual(len(falso.pedidos), 1)
+        self.assertNotIn("c1", cer.sessoes)
+        self.assertEqual(cer.diario[-1]["pedido"], "Silêncio")
+        await cer.conversar("c2", "Para a música", [])  # pedido normal: segue para o modelo
+        self.assertEqual(len(falso.pedidos), 2)
+
+    def test_frases_que_nao_sao_parar(self) -> None:
+        from agent.walter.cerebro import mandou_parar
+        for frase in ("Para a música", "Parabéns", "Chega mais perto", "Liga o ar para 24", "Para de tocar"):
+            self.assertFalse(mandou_parar(frase), frase)
+
     def test_sem_palavra_de_ativacao(self) -> None:
         from agent.walter.cerebro import sem_palavra_de_ativacao as f
         self.assertEqual(f("Ei, Jarvis... que horas são?"), "que horas são?")

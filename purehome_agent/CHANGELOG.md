@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.5
+
+- "Para", "parar", "chega", "cala a boca", "silêncio": o Walter não manda o pedido para modelo nenhum, não executa
+  nada, esquece a pergunta que estava no ar e responde só "Tá.". "Para a música" continua sendo um pedido normal.
+  O corte do som no meio da fala é feito pelo aparelho de voz ("Ei Walter" durante a resposta).
+
 ## 1.16.4
 
 - Temperatura do ar: com mais de um ar na casa, ele só manda para o que a pessoa disse ou para o do cômodo em que ela
