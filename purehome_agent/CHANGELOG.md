@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.3
+
+- Caminho rápido: o Walter confere o aparelho antes de mandar o comando. Nome quase igual é trocado pelo nome exato
+  do Home Assistant ("Led mesas de trabalho" vira "Led mesas de trabalho escritório") e o cômodo deixa de ir junto;
+  aparelho que não existe ou nome ambíguo vai direto ao Claude, sem a recusa do Home Assistant no meio.
+
 ## 1.12.2
 
 - Caminho rápido mais certeiro: o modelo rápido agora recebe as "Instruções extras" da casa (ex.: "escritório e
