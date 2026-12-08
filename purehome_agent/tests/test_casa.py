@@ -130,6 +130,10 @@ class TestBusca(Base):
         c = Casa()
         c.atualizar(m)
         self.assertEqual(c.buscar("liga a tv").achados, [])                  # é a TV, não a tomada "LED TV"
+        m.entidades["media_player.mac"] = ent("media_player.mac", "Mac mini de Bruno", "Diretoria")
+        m.atualizado += 1
+        c.atualizar(m)   # uma palavra em comum com um aparelho de fora não tira o pedido da tabela
+        self.assertEqual([a.entity_id for a in c.buscar("liga o led da mesa do bruno").achados], ["switch.led_bruno"])
         self.assertEqual([a.entity_id for a in c.buscar("liga o led tv").achados], ["switch.led_tv"])  # nome inteiro
         self.assertEqual(c.buscar("apaga as luzes", "Hall").achados, [])     # plural: cena/script do cômodo
         luzes_hall = [a.entity_id for a in c.aparelhos if a.comodo == "Hall" and a.de_luz]
