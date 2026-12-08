@@ -458,6 +458,37 @@ class TestNaDuvidaPergunta(Base):
         self.assertIsInstance(r, PedidoFerramentas)
         self.assertEqual([c["nome"] for c in r.chamadas], ["script__fechar_portao"])  # o portão de que se falava
 
+    async def test_desligar_o_comodo_inteiro_so_com_tudo(self) -> None:
+        """08/12, 13:03: "desligar o ar da diretoria" chegou como "Desligar a diretoria." e apagou a sala. 1.16.3."""
+        from test_walter import uso
+
+        tudo = {**FECHAR_LOJA, "name": "script__diretoria_desligar_tudo"}
+        c = mod.script_citado
+        self.assertFalse(c("script__diretoria_desligar_tudo", "Desligar a diretoria."))
+        self.assertTrue(c("script__diretoria_desligar_tudo", "desliga tudo na diretoria"))
+        self.assertTrue(c("script__diretoria_desligar_tudo", "apaga a diretoria inteira"))
+        self.assertTrue(c("script__diretoria_ligar_tudo", "Ligar diretoria."))  # ligar não assusta ninguém
+        self.assertTrue(c("script__diretoria_desligar_luzes", "desliga as luzes da diretoria"))
+        cer, claude = await self.cerebro([msg([uso("t1", "script__diretoria_desligar_tudo", {})], "tool_use"),
+                                          msg([texto("Desligo tudo na diretoria, ou só uma coisa?")]),
+                                          msg([uso("t2", "script__diretoria_desligar_tudo", {})], "tool_use")])
+        cer.rapido = Rapido(ModeloFalso([decisao("script__diretoria_desligar_tudo", {})]))
+        r = await cer.conversar("c1", "Desligar a diretoria.", LOJA + [tudo], CTX)
+        self.assertEqual(r, Resposta("Desligo tudo na diretoria, ou só uma coisa?", True))
+        self.assertIn("lugar inteiro", str(claude.pedidos[1]["messages"][-1]["content"]))
+        r = await cer.conversar("c1", "tudo", LOJA + [tudo], CTX)
+        self.assertEqual([x["nome"] for x in r.chamadas], ["script__diretoria_desligar_tudo"])
+
+    async def test_cada_pedido_respondido_fica_no_diario(self) -> None:
+        cer, claude = await self.cerebro([msg([texto("São dez horas.")])])
+        cer.rapido = Rapido(ModeloFalso([decisao("script__abrir_portao", {}), '{"rota": "claude"}']))
+        r = await cer.conversar("c1", "Abra o portão pra mim", LOJA, CTX)
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
+        await cer.conversar("c1", "diz a hora", LOJA, CTX)
+        a, b = cer.diario
+        self.assertEqual((a["pedido"], a["rota"], a["ferramentas"]), ("Abra o portão pra mim", "rapido", ["script__abrir_portao {}"]))
+        self.assertEqual((b["pedido"], b["rota"], b["ferramentas"], b["resposta"]), ("diz a hora", "claude", [], "São dez horas."))
+
     async def test_depois_do_sim_a_rotina_roda(self) -> None:
         from test_walter import uso
 

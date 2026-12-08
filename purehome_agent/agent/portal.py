@@ -95,6 +95,10 @@ class PortalClient:
         data = await self._request("POST", "/api/agent/rapido", {"sistema": sistema, "pedido": pedido}, timeout=5)
         return str(data.get("text") or "")
 
+    async def conversas(self, itens: list[dict[str, Any]]) -> None:
+        """Histórico dos pedidos ao Walter (1.16.3): o que ele ouviu, o que fez e o que respondeu."""
+        await self._request("POST", "/api/agent/conversas", {"itens": itens})
+
     async def casa(self, aparelhos: list[dict[str, Any]], comodos: list[str] | None = None,
                    resultados: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Mapa da casa: manda os aparelhos, os cômodos e o resultado das mudanças já aplicadas; recebe os apelidos

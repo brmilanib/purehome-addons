@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.3
+
+- Desligar um cômodo inteiro pede confirmação quando a pessoa não disse "tudo". Em 08/12 "desligar o ar da diretoria"
+  chegou transcrito como "Desligar a diretoria" e a sala inteira foi desligada. Agora ele pergunta "Desligo tudo aí,
+  ou só uma coisa?".
+- Histórico dos pedidos: cada pedido respondido (o que ele ouviu, por onde decidiu, o que executou e o que respondeu)
+  vai para o portal a cada minuto, para calibrar o agente. O áudio não é enviado.
+
 ## 1.16.2
 
 - Na dúvida, o Walter pergunta. Em 08/12, "Pode fechar, já saí" (logo depois de abrir o portão) rodou o script de
