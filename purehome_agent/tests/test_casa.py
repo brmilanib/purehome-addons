@@ -462,6 +462,13 @@ class TestAr(Base):
         r = await cer.conversar("c1", "ar da diretoria em 22 graus", FERR, "ctx")
         self.assertEqual((r.chamadas[0]["nome"], ha.chamadas), (self.TEMP, []))
 
+    async def test_sem_comodo_no_pedido_vai_para_o_ar_do_comodo_da_pessoa(self) -> None:
+        """1.16.9: o modelo mandou só a temperatura; com a pessoa na diretoria ele perguntava "qual ar?"."""
+        cer, _, ha = await self.com_ares({"temperature": 24}, "Pronto.")
+        ha.estados_["climate.ar_diretoria"] = "cool"
+        r = await cer.conversar("c1", "Coloca o ar em 24 graus.", FERR, "ctx", dispositivo={"area": "Diretoria"})
+        self.assertEqual((r.chamadas[0]["nome"], r.chamadas[0]["args"]), (self.TEMP, {"temperature": 24, "area": "Diretoria"}))
+
     async def test_ar_fora_do_ar_nao_vira_pronto(self) -> None:
         cer, claude, ha = await self.com_ares({"temperature": 24, "area": "Loja"}, "O ar da loja não está respondendo.")
         ha.estados_["climate.ar_loja"] = "unavailable"
@@ -509,3 +516,48 @@ class TestAbrir(Base):
         await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
         r = await cer.conversar("c1", "Pode fechar o portão.", FERR, "ctx", dispositivo={"nome": "Mac"})
         self.assertEqual(r.chamadas[0]["nome"], "script__fechar_portao")
+
+    async def test_script_de_porta_sem_abrir_no_nome_tambem_pergunta(self) -> None:
+        """1.16.9: a trava só olhava ferramenta com "abr/open" no nome; "script__porta_rolo" ou
+        "script__subir_porta_rolo" abriam com a frase sem verbo."""
+        from test_walter import uso
+        for script in ("script__porta_rolo", "script__subir_porta_rolo", "script__liberar_portao"):
+            cer, claude, ha, _ = await self.montar(
+                [msg([uso("t1", script, {})], "tool_use"), msg([texto("É para abrir?")])], ['{"rota": "claude"}'] * 2)
+            r = await cer.conversar("c1", "Ape a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+            self.assertEqual(r, Resposta("É para abrir?", True), script)
+            self.assertIn("Não executei: isso abre", str(claude.pedidos[1]["messages"][-1]["content"]), script)
+
+    async def test_subir_a_porta_e_verbo_claro(self) -> None:
+        cer, _ = await self.com(self.pede())
+        r = await cer.conversar("c1", "Pode subir a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.ROLO)
+
+    def test_abrir_as_coberturas_do_comodo_inteiro_e_sensivel(self) -> None:
+        from agent.walter.cerebro import e_sensivel_assist
+        self.assertTrue(e_sensivel_assist("HassOpenCover", {"area": "Loja"}))  # pega a porta de rolo junto
+        self.assertFalse(e_sensivel_assist("HassOpenCover", {"name": "Cortina"}))
+        self.assertFalse(e_sensivel_assist("HassOpenCover", {"area": "Sala", "device_class": ["curtain"]}))
+
+    async def test_outro_som_em_cima_da_pergunta_nao_vale_como_sim(self) -> None:
+        """1.16.9: depois da pergunta o microfone segue aberto; qualquer frase seguinte liberava a porta."""
+        cer, claude, ha, _ = await self.montar(
+            [self.pede(), msg([texto("É para abrir a porta de rolo?")]), self.pede(), msg([texto("É para abrir?")]),
+             self.pede()], ['{"rota": "claude"}'] * 6)
+        await cer.conversar("c1", "Ape a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "A porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir?", True))
+        r = await cer.conversar("c1", "Isso, pode.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.ROLO)
+
+    async def test_em_fechadura_desligar_e_que_destranca(self) -> None:
+        """1.16.9: no Home Assistant, HassTurnOff em fechadura destranca e HassTurnOn tranca."""
+        from test_walter import uso
+        alvo = {"name": "Fechadura", "domain": ["lock"]}
+        cer, claude, ha, _ = await self.montar(
+            [msg([uso("t1", "HassTurnOff", alvo)], "tool_use"), msg([texto("É para destrancar?")]),
+             msg([uso("t2", "HassTurnOn", alvo)], "tool_use")], ['{"rota": "claude"}'] * 4)
+        r = await cer.conversar("c1", "A fechadura.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para destrancar?", True))
+        r = await cer.conversar("c2", "Tranca a porta.", FERR, "ctx", dispositivo={"nome": "Sala"})
+        self.assertEqual(r.chamadas[0]["nome"], "HassTurnOn")

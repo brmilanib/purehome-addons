@@ -418,6 +418,8 @@ class TestCerebro(Base):
         from agent.walter.cerebro import mandou_parar
         for frase in ("Para a música", "Parabéns", "Chega mais perto", "Liga o ar para 24", "Para de tocar"):
             self.assertFalse(mandou_parar(frase), frase)
+        for frase in ("Para, para, para!", "Chega, chega", "Pare com isso", "Cala boca"):  # 1.16.9
+            self.assertTrue(mandou_parar(frase), frase)
 
     def test_sem_palavra_de_ativacao(self) -> None:
         from agent.walter.cerebro import sem_palavra_de_ativacao as f

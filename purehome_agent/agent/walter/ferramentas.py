@@ -234,13 +234,17 @@ NOMES = {d["name"] for d in DEFINICOES}
 MAX_DEPOIS_S = 3600
 _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
 _ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
-_FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
+_FECHA = re.compile(r"close|(?<!un)lock|\barm(?:ar|e|a)?\b|fech|tranc")
+# 1.16.9: o verbo de fechar é procurado sem o nome do aparelho ("fechadura" tem "fech", "alarme" tem "arm",
+# "lock.porta" tem "lock"): ligar a tomada "Fechadura" com atraso passava como se fosse fechar
+_NOME_SENSIVEL = re.compile(r"fechaduras?|trancas?\b|alarm[ea]?s?|\b[a-z]+\.")
 
 
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
 NAO_EXECUTOU = ("Precisa de confirmação", "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
                 "Só administradores", "Pelos satélites", "Nada no mapa", "Nada foi feito", "Não conheço",
-                "Para atualizar", "A sequência não terminou", "Ficou aguardando", "Sugestão não encontrada")
+                "Para atualizar", "A sequência não terminou", "Ficou aguardando", "Sugestão não encontrada",
+                "Nada foi marcado")
 
 SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
               "algo de todos.")
@@ -496,9 +500,12 @@ class Ferramentas:
         for p in passos:
             entidades = [self.mapa.mapa.entidades.get(e) for e in p.entidades]
             texto = normalizar(" ".join([p.servico, p.rotulo, *p.entidades, *(e.nome for e in entidades if e)]))
-            sensivel = (p.dominio in SENSIVEIS_DOMINIOS or bool(_SENSIVEL.search(texto))
-                        or any(e is not None and e.classe in ("garage", "gate", "door") for e in entidades))
-            if sensivel and (_ABRE.search(texto) or not _FECHA.search(texto)):
+            sensivel = p.dominio != "light" and (
+                p.dominio in SENSIVEIS_DOMINIOS or bool(_SENSIVEL.search(texto))
+                or any(e is not None and e.classe in ("garage", "gate", "door") for e in entidades)
+                # 1.16.9: sem aparelho dito (cômodo inteiro, "all") não dá para saber se tem portão no meio
+                or (p.dominio in ("cover", "homeassistant") and not p.entidades))
+            if sensivel and (_ABRE.search(texto) or not _FECHA.search(_NOME_SENSIVEL.sub(" ", texto))):
                 return ("Nada foi marcado: abrir portão, porta, fechadura ou desarmar alarme com atraso não é permitido; "
                         "abrir é só na hora, com a pessoa pedindo. Explique isso em uma frase curta.")
         if confirmar:
