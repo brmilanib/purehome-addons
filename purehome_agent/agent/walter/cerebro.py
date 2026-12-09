@@ -153,6 +153,7 @@ class _Sessao:
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
+    outras_feitas: list[str] = field(default_factory=list)  # o que a casa e as ferramentas próprias fizeram (histórico)
 
 
 class ErroCerebro(Exception):
@@ -324,6 +325,7 @@ class Cerebro:
                     for i in ids:
                         self.mandados[i] = ("on" if ligar else "off", agora)
                     s.acoes_turno += 1
+                    s.outras_feitas.append(f"casa {'ligar' if ligar else 'desligar'} {', '.join(ids)}"[:400])
                     s.habito += [{"action": f"homeassistant.turn_{'on' if ligar else 'off'}",
                                   "target": {"entity_id": i}} for i in ids]
                     fala = self.rapido.fala(Decisao("", {}, ["Pronto.", "Feito.", "Ligado." if ligar else "Desligado."]))
@@ -693,6 +695,7 @@ class Cerebro:
                                                    s.quem.pessoa_id)
                     if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
                         s.acoes_turno += 1
+                        s.outras_feitas.append(f"{b.name} {json.dumps(args, ensure_ascii=False)}"[:400])
                         if b.name in HABITO:
                             passos = self.ferramentas.passos_da_ferramenta(b.name, args, s.quem)
                             if passos:
@@ -849,10 +852,11 @@ class Cerebro:
                 "quando": datetime.now(timezone.utc).isoformat(), "pedido": s.comando[:600], "resposta": texto[:600],
                 "rota": {"modelo": "rapido", "memória": "memoria"}.get(origem, "claude"),
                 "ferramentas": ([feito] if feito else []) + [
-                    f"{n} {json.dumps(a, ensure_ascii=False)}{' (erro)' if e else ''}"[:400] for n, a, e in s.ha_feitas][:19],
+                    f"{n} {json.dumps(a, ensure_ascii=False)}{' (erro)' if e else ''}"[:400] for n, a, e in s.ha_feitas][:19] + s.outras_feitas[:10],
                 "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": e_correcao(s.comando)})
             del self.diario[:-MAX_DIARIO]  # portal fora por muito tempo: ficam os mais novos
         s.pelo_rapido = None
+        s.outras_feitas = []
         s.ha_feitas = []
         s.perguntou = texto.endswith("?")
         return Resposta(texto, s.perguntou)

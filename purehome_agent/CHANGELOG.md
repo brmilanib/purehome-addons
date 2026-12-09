@@ -7,6 +7,12 @@
   decorada voltava sempre com as mesmas duas ou três respostas.
 - Mais humor: o Walter varia as palavras da confirmação e solta de vez em quando um comentário leve ligado ao
   momento. Sem graça quando algo falha, com portão, porta, fechadura ou alarme, ou com a pessoa irritada.
+- Palavra mal ouvida ("horloja" para "ar loja", "armidéia" para "ar Midea"): antes de pedir para repetir, o Walter
+  vê se ela soa como um aparelho da casa. Se só um combina e é coisa do dia a dia, ele faz e diz o que entendeu; se
+  dois combinam, pergunta entre eles. Portão, porta, fechadura e alarme nunca por dedução.
+- Histórico de pedidos: o que ele faz direto pela casa (ligar e desligar pelo nome) e pelas ferramentas próprias
+  (volume, vídeo, sequência) passa a aparecer em "o que fez". Em 08/12 "ligar letreiro loja" acendeu o letreiro e o
+  histórico mostrava "nada".
 
 ## 1.16.7
 

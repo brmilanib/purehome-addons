@@ -315,8 +315,11 @@ class TestNoCerebro(Base):
         r = await cer.conversar("c1", "liga a sanca", FERR, "ctx")
         self.assertIsInstance(r, Resposta)
         self.assertEqual(ha.chamadas, [("homeassistant", "turn_on", {"entity_id": ["light.sanca"]})])
+        # 1.16.8: em 08/12 "ligar letreiro loja" acendeu o letreiro e o histórico mostrava "nada"
+        self.assertEqual(cer.diario[-1]["ferramentas"], ["casa ligar light.sanca"])
         r2 = await cer.conversar("c2", "liga a sanca", FERR, "ctx")
         self.assertEqual((r2.texto, len(ha.chamadas)), ("Já está ligado.", 1))
+        self.assertEqual(cer.diario[-1]["ferramentas"], [])
         r3 = await cer.conversar("c3", "a sanca está ligada?", FERR, "ctx")
         self.assertEqual(r3.texto, "Está ligado.")
         self.assertEqual((claude.pedidos, modelo.pedidos), ([], []))
