@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.10
+
+- Cenas só com comando claro: o Walter não oferece mais "quer que eu grave isso como uma cena?". Ele grava quando
+  a pessoa manda ("cria a cena show") e, se faltar, pergunta só o nome.
+- Cena com vídeo na TV sai sempre com a espera do aparelho e o OK na tela da conta do YouTube, mesmo quando foi
+  gravada com a TV já ligada. Antes, essa cena falhava ao rodar com o telão desligado.
+
 ## 1.16.9
 
 - Atalho rápido recusado pelo Home Assistant: o modelo rápido às vezes mandava o tipo do aparelho como classe

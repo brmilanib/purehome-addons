@@ -347,6 +347,17 @@ class TestAcoes(Base):
         self.assertEqual(exp, {"assistants": ["conversation"], "entity_ids": ["script.walter_show_ao_vivo"],
                                "should_expose": True})
 
+    async def test_cena_gravada_com_a_tv_ligada_tambem_espera_e_passa_pelo_perfil(self) -> None:
+        self.montar(HACasa(tv_disponivel=True))
+        quem = Quem(ha_user_id="u1", ha_admin=True)
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS, "confirmado": False}, quem)
+        await self.esperar_fundo()
+        await self.ferr.executar("cena_gravar", {"nome": "Show", "confirmado": True}, quem)
+        seq = self.ha.scripts["walter_show"]["sequence"]
+        self.assertTrue(any(TV in p.get("wait_template", "") for p in seq))
+        self.assertTrue(any(p["then"][0]["data"] == {"command": "input keyevent KEYCODE_DPAD_CENTER"}
+                            for p in seq if "if" in p))
+
     async def test_gravar_so_admin(self) -> None:
         for quem, voz, gravou in ((Quem(ha_user_id="u2", ha_admin=False), True, False),
                                   (Quem(), False, False),
@@ -614,7 +625,7 @@ class TestOpcaoEPrompt(unittest.TestCase):
 
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
-        for trecho in ("acoes_executar", "cena_gravar", "Qual nome?", "troca a busca pelo primeiro vídeo", "não mande OK nem play", "luzes_comodo", "Nunca desligue um LED", "input_number", "qualquer coisa", "telão"):
+        for trecho in ("acoes_executar", "cena_gravar", "Nunca ofereça gravar cena", "troca a busca pelo primeiro vídeo", "não mande OK nem play", "luzes_comodo", "Nunca desligue um LED", "input_number", "qualquer coisa", "telão"):
             self.assertIn(trecho, s)
 
 
