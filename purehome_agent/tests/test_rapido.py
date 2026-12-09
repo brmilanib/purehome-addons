@@ -515,3 +515,23 @@ class TestFalasVariadas(Base):
         self.assertGreater(len(set(ditas)), 6)
         self.assertIn("Luz acesa.", ditas)
         self.assertFalse([f for f in ditas if f.endswith("?")])
+
+
+class TestAtrasoForaDoRapido(Base):
+    def test_hora_e_diminutivo_tambem_nao_sao_pedido_simples(self) -> None:
+        """1.16.9: "abre o portão em meia hora" era candidato ao caminho rápido, que abriria na hora."""
+        r = Rapido(ModeloFalso([]))
+        for frase in ("abre o portão em meia hora", "fecha o portão em uma hora", "desliga o ar em 2 horas",
+                      "desliga a TV em 10 min", "apaga a luz em um minutinho", "desliga o ar em 1h", "fecha já já"):
+            self.assertFalse(r.candidato(frase), frase)
+        self.assertTrue(r.candidato("liga a luz da sala"))
+        self.assertTrue(r.candidato("ativa a cena hora de dormir"))
+
+    async def test_portao_pelo_caminho_rapido_responde_sem_graca(self) -> None:
+        """1.16.9: "Mais fácil que isso, impossível." podia sair depois de mexer no portão."""
+        for _ in range(8):
+            cer, _claude = await self.cerebro([])
+            cer.rapido = Rapido(ModeloFalso([decisao("script__abrir_portao", {})]))
+            r = await cer.conversar("c1", "Abra o portão pra mim", LOJA, CTX)
+            fim = await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
+            self.assertEqual(fim.texto, "Pronto.")

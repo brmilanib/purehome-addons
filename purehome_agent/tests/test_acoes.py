@@ -229,6 +229,48 @@ class TestAcoes(Base):
         r, _ = await self.ferr.executar("depois_executar", {"segundos": 9999, "passos": []}, Quem())
         self.assertTrue(r.startswith("Nada foi marcado"), r)
 
+    async def test_depois_executar_nome_do_aparelho_nao_vale_como_fechar(self) -> None:
+        """1.16.9: "fechadura" tem "fech", "alarme" tem "arm" e "lock.x" tem "lock": ligar a tomada da fechadura,
+        alternar a fechadura ou o script de desligar o alarme passavam como se fossem fechar."""
+        from agent.walter.ferramentas import NAO_EXECUTOU
+
+        def passo(dominio: str, servico: str, entidade: str) -> dict[str, str]:
+            return {"atalho_id": "", "dominio": dominio, "servico": servico, "entity_id": entidade, "dados_json": "{}"}
+        for e, nome in (("switch.fechadura_social", "Fechadura social"), ("button.tranca_portao", "Tranca portão"),
+                        ("script.desligar_alarme", "Desligar alarme"), ("script.alarme", "Alarme"),
+                        ("script.fechar_portao", "Fechar portão"), ("alarm_control_panel.casa", "Alarme da casa")):
+            self.ha.entidades.append({"entity_id": e, "state": "off", "attributes": {"friendly_name": nome}})
+        for p in (passo("switch", "turn_on", "switch.fechadura_social"), passo("homeassistant", "toggle", "lock.porta_entrada"),
+                  passo("button", "press", "button.tranca_portao"), passo("script", "turn_on", "script.desligar_alarme"),
+                  passo("script", "turn_on", "script.alarme")):
+            r, _ = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [p]}, Quem())
+            self.assertTrue(r.startswith("Nada foi marcado"), (p, r))
+            self.assertTrue(r.startswith(NAO_EXECUTOU))  # recusa não conta como ação feita no pedido
+        self.assertEqual(self.ferr._depois, set())
+        for p in (passo("lock", "lock", "lock.porta_entrada"), passo("script", "turn_on", "script.fechar_portao"),
+                  passo("alarm_control_panel", "alarm_arm_away", "alarm_control_panel.casa")):
+            r, _ = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [p]}, Quem())
+            self.assertTrue(r.startswith("Marcado"), (p, r))
+        for t in self.ferr._depois:
+            t.cancel()
+
+    async def test_depois_executar_sem_aparelho_dito_e_luz_da_garagem(self) -> None:
+        """1.16.9: abrir as coberturas de um cômodo inteiro com atraso passava (sem entity_id não havia nome para
+        olhar); e "apaga a luz da garagem daqui a 5 minutos" era recusado como se fosse portão."""
+        self.ha.entidades.append({"entity_id": "light.garagem", "state": "on", "attributes": {"friendly_name": "Luz garagem"}})
+        self.ha.entidades.append({"entity_id": "cover.porta_de_rolo", "state": "closed", "attributes": {"friendly_name": "Porta de rolo"}})
+        abrir = {"atalho_id": "", "dominio": "cover", "servico": "open_cover", "entity_id": "", "dados_json": '{"area_id": "garagem"}'}
+        r, _ = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [abrir]}, Quem())
+        self.assertTrue(r.startswith("Nada foi marcado"), r)
+        luz = {"atalho_id": "", "dominio": "light", "servico": "turn_off", "entity_id": "light.garagem", "dados_json": "{}"}
+        r, _ = await self.ferr.executar("depois_executar", {"segundos": 1, "passos": [luz]}, Quem())
+        self.assertTrue(r.startswith("Marcado"), r)
+        for t in self.ferr._depois:
+            t.cancel()
+        # a porta de rolo pelas ferramentas próprias pede a mesma confirmação do portão; a luz da porta, não
+        self.assertEqual(self.mapa.checar("cover", "open_cover", {"entity_id": "cover.porta_de_rolo"}, True)[0], "confirmar")
+        self.assertEqual(self.mapa.checar("light", "turn_on", {"entity_id": "light.luz_da_porta"}, False)[0], "ok")
+
     async def test_mapa_sabe_leds_volume_e_comodo(self) -> None:
         await self.mapa.atualizar()
         achados = self.mapa.buscar("deixa só os leds do escritório")["entidades"]

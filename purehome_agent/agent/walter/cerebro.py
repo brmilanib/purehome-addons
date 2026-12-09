@@ -38,7 +38,7 @@ from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
 from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
-from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
+from .casa import MAX_OPCOES, SIM, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .rapido import CONSULTA, Decisao, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
 from .persona import linha_agora, montar_sistema, texto_memoria
@@ -82,7 +82,10 @@ ABRIR_CONFIRMA = ("Não executei: isso abre {nome} e {motivo}. Pode ter sido um 
                   "uma frase curta se é para abrir mesmo e só execute depois de a pessoa responder que sim.")
 ABRIR_SEGUIDO_S = 30.0  # abrir logo depois de outra resposta no mesmo aparelho de voz: pode ter vindo sem "Ei Walter"
 _ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
-_VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
+# 1.16.9: script de portão/porta/fechadura/alarme que não é claramente de fechar conta como abrir ("script__portao",
+# "script__subir_porta_de_rolo", "script__liberar_portao" passavam sem a pergunta)
+_SCRIPT_FECHA = re.compile(r"(?:^|_)(?:fech|tranc|arm|abaix|baix|desc)[a-z]*")
+_VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|sub[ai]|desarm|deslig|lig)\w*")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -95,9 +98,10 @@ BUSCA_WEB = {
 # "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
 PAREI = "Tá."
 # o pedido inteiro é só mandar calar ("para a música" não entra aqui: esse é um pedido normal)
-_PARAR = re.compile(
-    r"(?:pode )?(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
-    r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)(?: (?:jarvis|walter|luna))?(?: por favor)?")
+# 1.16.9: a palavra repetida também vale ("para, para, para", "chega, chega")
+_PARA = (r"(?:parar?|pare|para ai|par[ae] com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
+         r"cal[ae] (?:a )?boca|fi(?:ca|que) quieto|quieto|silencio|stop)")
+_PARAR = re.compile(rf"(?:pode )?{_PARA}(?: {_PARA})*(?: (?:jarvis|walter|luna))?(?: por favor)?")
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
@@ -397,12 +401,19 @@ class Cerebro:
         pedido seguinte libera. Devolve o aviso quando não é para executar; None = pode seguir."""
         tipo = dominio_do_alvo(args, s.prompt_ha)
         alvo = {**args, "domain": [*_lista(args.get("domain")), tipo]} if tipo else args
-        if not _ABRE.search(nome) or not e_sensivel_assist(nome, alvo):
+        abre = _ABRE.search(nome) or (nome.startswith("script__") and not _SCRIPT_FECHA.search(nome))
+        if "lock" in _lista(alvo.get("domain")):
+            # 1.16.9: em fechadura o Home Assistant faz o contrário: "ligar" tranca e "desligar" destranca
+            abre = re.search(r"TurnOff|Toggle|Unlock", nome)
+        if not abre or not e_sensivel_assist(nome, alvo):
             return None
-        if s.abrir_perguntado == (nome, s.turnos - 1):
-            return None  # ele perguntou no pedido anterior e a pessoa respondeu
+        dito = normalizar(s.comando)
+        if s.abrir_perguntado == (nome, s.turnos - 1) and (SIM.search(dito) or _VERBO_ABRIR.search(dito)):
+            # ele perguntou no pedido anterior e a pessoa disse que sim (1.16.9: outro som da sala em cima da
+            # pergunta não vale como resposta)
+            return None
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
-        if not _VERBO_ABRIR.search(normalizar(s.comando)):
+        if not _VERBO_ABRIR.search(dito):
             motivo = "a frase que chegou não tem o verbo claro"
         elif anterior and time.monotonic() - anterior[2] < ABRIR_SEGUIDO_S:
             motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
@@ -428,6 +439,11 @@ class Cerebro:
         if not alvo:
             return None  # o Home Assistant responde que não achou
         falado, aqui = normalizar(self._falado(s)), normalizar(s.quem.area)
+        daqui = [e for e in alvo if aqui and normalizar(e.area) == aqui]
+        if daqui and len(daqui) < len(alvo) and not area and not dito_nome:
+            # 1.16.9: o modelo não mandou cômodo nem nome e a pessoa está em um cômodo com ar: vai para o dela,
+            # com o cômodo escrito no pedido (sem isso o Home Assistant escolhia por conta própria)
+            alvo, args["area"] = daqui, daqui[0].area
 
         def pedido(e: Any) -> bool:  # a pessoa falou o cômodo ou o nome, ou está no cômodo dele
             return bool(aqui and normalizar(e.area) == aqui) or any(
@@ -637,7 +653,10 @@ class Cerebro:
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
         if d.origem != "memória":  # frase já decorada não precisa regravar o arquivo
             self.rapido.lembrar(comando, s.quem.area, d)
-        fala = self.rapido.fala(d)
+        # 1.16.9: sem graça com portão, porta, fechadura ou alarme ("Mais fácil que isso, impossível." no portão)
+        tipo = dominio_do_alvo(d.args, r["prompt_ha"])
+        serio = e_sensivel_assist(d.ferramenta, {**d.args, "domain": [*_lista(d.args.get("domain")), tipo]} if tipo else d.args)
+        fala = "Pronto." if serio else self.rapido.fala(d)
         # o Claude precisa saber o que já foi feito, para um "e a do meio?" logo depois
         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
             f"{comando}\n<nota>Este pedido já foi executado direto no Home Assistant, com sucesso: {d.ferramenta} "
@@ -901,7 +920,8 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     if dominios & SENSIVEIS_DOMINIOS or classes & SENSIVEIS_CLASSES:
         return True
     # "liga tudo na garagem": só o cômodo, sem aparelho nem tipo, pega portão e fechadura junto (1.13.1)
-    if re.search(r"Turn(On|Off)|Toggle|SetPosition", nome) and not args.get("name") and not dominios and not classes:
+    # 1.16.9: "abre tudo na loja" (HassOpenCover só com o cômodo) também
+    if re.search(r"Turn(On|Off)|Toggle|SetPosition|OpenCover", nome) and not args.get("name") and not dominios and not classes:
         return True
     # o nome da ferramenta entra: um script exposto (script__abrir_portao) chega sem argumentos
     alvos = " ".join([nome] + _lista(args.get("name")) + _lista(args.get("entity_id")))

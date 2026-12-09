@@ -540,7 +540,9 @@ class MapaCasa:
         for e in ents:
             info = self.mapa.entidades.get(e)
             nome = normalizar(f"{e} {info.nome if info else ''}")
-            if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or \
+            # 1.16.9: "porta" também (cover.porta_de_rolo abria sem a confirmação que o portão pede); luz da porta não
+            porta = not e.startswith("light.") and re.search(r"\bportas?\b", nome.replace(".", " "))
+            if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or porta or \
                     e.split(".")[0] in SENSIVEIS_DOMINIOS:
                 return "confirmar", "portão, porta, fechadura ou alarme"
         return "ok", ""

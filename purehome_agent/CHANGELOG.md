@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.16.9
+
+Correções da revisão noturna de 09/12/2026 (versões 1.16.4 a 1.16.8).
+
+- Abrir portão ou porta: a pergunta "é para abrir mesmo?" só valia para ferramenta com "abrir" no nome. Script de
+  portão, porta, fechadura ou alarme com outro nome ("porta de rolo", "subir porta de rolo", "liberar portão") passava
+  direto com a frase sem verbo. Agora todo script desses que não seja claramente de fechar pede a mesma confirmação.
+- "Abre tudo na loja" (abrir as coberturas de um cômodo inteiro) conta como portão: passa pela identidade e pela
+  confirmação, como já acontecia com "liga tudo na garagem".
+- "Subir" e "suba" valem como verbo claro de abrir ("pode subir a porta de rolo" não pergunta mais à toa).
+- Ação com atraso: o nome do aparelho não vale mais como "fechar". Ligar a tomada "Fechadura", alternar a fechadura
+  ou rodar o script "desligar alarme" com atraso era aceito, porque "fechadura" tem "fech" e "alarme" tem "arm".
+- Atraso recusado ("Nada foi marcado") não conta mais como ação feita no pedido nem aparece no histórico como feita.
+- "Em meia hora", "em uma hora", "em 2 horas", "em 10 min" e "um minutinho" também ficam fora do caminho rápido
+  (antes só "segundos" e "minutos"): "abre o portão em meia hora" podia abrir na hora.
+- Temperatura do ar: quando o modelo não manda cômodo nem nome e a pessoa está em um cômodo com ar, vai para o ar
+  dela, com o cômodo escrito no pedido. Antes ele perguntava "qual ar?" mesmo assim.
+- "Para, para, para", "chega, chega", "pare com isso" e "cala boca" também respondem só "Tá.".
+- Depois da pergunta "é para abrir mesmo?", só um sim ou o verbo claro liberam. Antes, qualquer frase seguinte
+  liberava, e o microfone fica aberto logo depois da pergunta.
+- Fechadura: no Home Assistant "desligar" destranca e "ligar" tranca. A pergunta de abrir estava invertida: destrancar
+  passava direto e trancar perguntava.
+- Porta de rolo pelas ferramentas próprias do Walter (sequência de ações, chamada de serviço, botão do painel) pede a
+  mesma confirmação que o portão já pedia. Antes só nomes com "portão", "fechadura", "garagem" ou "alarme" pediam.
+- Ação com atraso sem aparelho dito (as coberturas de um cômodo inteiro) não é aceita; e "apaga a luz da garagem
+  daqui a 5 minutos" deixa de ser recusado como se fosse o portão.
+- Portão, porta, fechadura e alarme pelo caminho rápido respondem só "Pronto.", sem frase engraçada.
+
 ## 1.16.8
 
 - Respostas menos repetidas: no caminho rápido, a confirmação é sorteada entre as do pedido e um conjunto geral
