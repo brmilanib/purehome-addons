@@ -16,7 +16,7 @@ import logging
 import random
 import re
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -65,9 +65,15 @@ disser isso com as palavras dela; "já saí", "tchau" ou "pode fechar" não são
 Use "claude" (com certeza 0 e sem os outros campos) em todos os outros casos: perguntas, estado de aparelhos, câmera, \
 conversa, lembretes, memórias, dois pedidos na mesma frase, alvo ambíguo ou que não está no catálogo, ou qualquer dúvida.
 
-"certeza" é o quanto você tem certeza de que essa é a ação pedida. "falas" são três confirmações diferentes, em \
-português do Brasil falado, com no máximo 6 palavras cada, no passado ou "pronto", sem emoji, sem repetir o pedido \
-inteiro (ex.: "Pronto, escritório ligado.", "Feito.", "Luz acesa.")."""
+"certeza" é o quanto você tem certeza de que essa é a ação pedida. "falas" são três confirmações bem diferentes entre \
+si, em português do Brasil falado, com no máximo 8 palavras cada, sem emoji, sem pergunta e sem repetir o pedido \
+inteiro. Só uma pode começar com "Pronto". Uma delas com humor leve sobre o que foi feito (ex.: "Luz acesa.", \
+"Escritório iluminado, pode trabalhar.", "Apaguei, a conta de luz agradece.")."""
+
+
+# Confirmações gerais (1.16.8): entram no sorteio para a mesma frase decorada não voltar sempre com a mesma resposta.
+VARIADAS = ("Feito.", "Prontinho.", "Tá na mão.", "Resolvido.", "Tudo certo.", "Missão cumprida.", "Na hora.",
+            "Seu pedido é uma ordem.", "Feito, sem drama.", "Pode conferir, tá feito.", "Mais fácil que isso, impossível.")
 
 
 @dataclass
@@ -87,7 +93,7 @@ class Rapido:
     regras_da_casa: str = ""   # instruções do dono ("escritório e diretoria são o mesmo lugar")
     arquivo: Path | None = None  # frases aprendidas ficam em disco e sobrevivem ao reinício (1.13.0)
     frases: OrderedDict[str, Decisao] = field(default_factory=OrderedDict)
-    ultima_fala: str = ""
+    ultimas_falas: deque[str] = field(default_factory=lambda: deque(maxlen=5))  # não repetir as últimas
     # Memória em módulos (1.13.0): "frases" (o que já deu certo) e "ensinado" (o que a casa ensinou e já foi levado em
     # conta). Uma lição nova só mexe nas frases que falam do mesmo assunto; o resto do que ele aprendeu fica.
     ensinado: set[str] | None = None
@@ -236,9 +242,12 @@ class Rapido:
         self._salvar()
 
     def fala(self, d: Decisao) -> str:
-        opcoes = [f for f in d.falas if f != self.ultima_fala] or d.falas or ["Pronto."]
-        self.ultima_fala = random.choice(opcoes)
-        return self.ultima_fala
+        """Sorteia a confirmação: as do pedido têm preferência, as gerais entram para variar; nunca uma das últimas."""
+        novas = [[f for f in grupo if f not in self.ultimas_falas] for grupo in (d.falas, VARIADAS)]
+        grupo = novas[0] if novas[0] and (not novas[1] or random.random() < 0.6) else novas[1] or novas[0] or d.falas
+        fala = random.choice(grupo or ["Pronto."])
+        self.ultimas_falas.append(fala)
+        return fala
 
 
 # palavras que não dizem de que aparelho ou lugar se fala

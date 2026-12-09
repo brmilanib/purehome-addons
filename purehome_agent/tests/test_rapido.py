@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent.walter import rapido as mod  # noqa: E402
 from agent.walter.cerebro import PedidoFerramentas, Resposta  # noqa: E402
-from agent.walter.rapido import Rapido, interpretar  # noqa: E402
+from agent.walter.rapido import Decisao, Rapido, interpretar  # noqa: E402
 from test_walter import Base, msg, texto  # noqa: E402
 
 LIGAR = {"name": "intent__HassTurnOn", "description": "Liga um aparelho",
@@ -281,7 +281,7 @@ class TestNoCerebro(Base):
         self.assertIn("Escritório | light | Administrativo", modelo.pedidos[0][0])
         fim = await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
         self.assertIsInstance(fim, Resposta)
-        self.assertIn(fim.texto, ("Pronto.", "Feito.", "Luz acesa."))
+        self.assertIn(fim.texto, ("Pronto.", "Feito.", "Luz acesa.", *mod.VARIADAS))
         self.assertEqual(claude.pedidos, [])
         # a mesma frase de novo: nem o modelo rápido é chamado, e a confirmação não repete
         r2 = await cer.conversar("c1", "Acende a luz do escritório.", FERR, CTX)
@@ -364,7 +364,7 @@ class TestNoCerebro(Base):
         r2 = await cer.conversar("c2", "liga a sanca", FERR, CTX)   # agora vai direto, sem modelo nenhum
         self.assertEqual(r2.chamadas[0]["args"], {"name": "Sanca"})
         fim2 = await cer.continuar(r2.rodada, [{"id": r2.chamadas[0]["id"], "conteudo": {}, "erro": False}])
-        self.assertIn(fim2.texto, ("Sanca ligada.", "Pronto.", "Feito."))
+        self.assertIn(fim2.texto, ("Sanca ligada.", "Pronto.", "Feito.", *mod.VARIADAS))
         self.assertEqual((len(modelo.pedidos), len(claude.pedidos)), (1, 2))
         # pedido relativo ("aumenta um pouco") nunca é decorado
         r3 = await cer.conversar("c3", "aumenta um pouco a sanca", FERR, CTX)
@@ -502,3 +502,16 @@ class TestNaDuvidaPergunta(Base):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class TestFalasVariadas(Base):
+    def test_nao_repete_as_ultimas_e_varia(self):
+        """1.16.8. Bruno (08/12): "ele tá muito repetitivo". A frase decorada tinha sempre as mesmas três respostas."""
+        r = Rapido(ModeloFalso([]))
+        d = Decisao("script__x", {}, ["Pronto.", "Feito.", "Luz acesa."])
+        ditas = [r.fala(d) for _ in range(60)]
+        for i in range(4, len(ditas)):
+            self.assertNotIn(ditas[i], ditas[i - 4:i])
+        self.assertGreater(len(set(ditas)), 6)
+        self.assertIn("Luz acesa.", ditas)
+        self.assertFalse([f for f in ditas if f.endswith("?")])

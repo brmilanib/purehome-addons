@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.8
+
+- Respostas menos repetidas: no caminho rápido, a confirmação é sorteada entre as do pedido e um conjunto geral
+  ("Tá na mão.", "Missão cumprida.", "Resolvido."...), sem repetir nenhuma das cinco últimas. Antes, uma frase já
+  decorada voltava sempre com as mesmas duas ou três respostas.
+- Mais humor: o Walter varia as palavras da confirmação e solta de vez em quando um comentário leve ligado ao
+  momento. Sem graça quando algo falha, com portão, porta, fechadura ou alarme, ou com a pessoa irritada.
+
 ## 1.16.7
 
 - "Abre o portão e fecha em 20 segundos", "desliga a TV daqui a 10 minutos": o Walter marca a parte que fica para

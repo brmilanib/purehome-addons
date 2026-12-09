@@ -16,7 +16,7 @@ from agent.walter.casa import Casa, listar  # noqa: E402
 from agent.walter.cerebro import Resposta  # noqa: E402
 from agent.walter.ha import HAErro  # noqa: E402
 from agent.walter.mapa import Entidade, Mapa  # noqa: E402
-from agent.walter.rapido import Rapido  # noqa: E402
+from agent.walter.rapido import VARIADAS, Rapido  # noqa: E402
 from test_rapido import FERR, ModeloFalso, decisao  # noqa: E402
 from test_walter import Base, msg, texto  # noqa: E402
 
@@ -385,7 +385,7 @@ class TestNoCerebro(Base):
         self.assertEqual(r, Resposta("Tenho 3 com esse nome: Led mesas de trabalho escritório, Led mesa Bruno e Led "
                                      "cozinha diretoria. Qual você quer?", True))
         r2 = await cer.conversar("c1", "o da cozinha", FERR, "ctx")
-        self.assertIn(r2.texto, ("Pronto.", "Feito.", "Ligado."))
+        self.assertIn(r2.texto, ("Pronto.", "Feito.", "Ligado.", *VARIADAS))
         self.assertEqual(ha.chamadas, [("homeassistant", "turn_on", {"entity_id": ["switch.led_cozinha"]})])
         self.assertEqual(claude.pedidos, [])
 
