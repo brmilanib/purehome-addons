@@ -16,7 +16,7 @@ from agent.walter.casa import Casa, listar  # noqa: E402
 from agent.walter.cerebro import Resposta  # noqa: E402
 from agent.walter.ha import HAErro  # noqa: E402
 from agent.walter.mapa import Entidade, Mapa  # noqa: E402
-from agent.walter.rapido import Rapido  # noqa: E402
+from agent.walter.rapido import VARIADAS, Rapido  # noqa: E402
 from test_rapido import FERR, ModeloFalso, decisao  # noqa: E402
 from test_walter import Base, msg, texto  # noqa: E402
 
@@ -315,8 +315,11 @@ class TestNoCerebro(Base):
         r = await cer.conversar("c1", "liga a sanca", FERR, "ctx")
         self.assertIsInstance(r, Resposta)
         self.assertEqual(ha.chamadas, [("homeassistant", "turn_on", {"entity_id": ["light.sanca"]})])
+        # 1.16.8: em 08/12 "ligar letreiro loja" acendeu o letreiro e o histórico mostrava "nada"
+        self.assertEqual(cer.diario[-1]["ferramentas"], ["casa ligar light.sanca"])
         r2 = await cer.conversar("c2", "liga a sanca", FERR, "ctx")
         self.assertEqual((r2.texto, len(ha.chamadas)), ("Já está ligado.", 1))
+        self.assertEqual(cer.diario[-1]["ferramentas"], [])
         r3 = await cer.conversar("c3", "a sanca está ligada?", FERR, "ctx")
         self.assertEqual(r3.texto, "Está ligado.")
         self.assertEqual((claude.pedidos, modelo.pedidos), ([], []))
@@ -385,7 +388,7 @@ class TestNoCerebro(Base):
         self.assertEqual(r, Resposta("Tenho 3 com esse nome: Led mesas de trabalho escritório, Led mesa Bruno e Led "
                                      "cozinha diretoria. Qual você quer?", True))
         r2 = await cer.conversar("c1", "o da cozinha", FERR, "ctx")
-        self.assertIn(r2.texto, ("Pronto.", "Feito.", "Ligado."))
+        self.assertIn(r2.texto, ("Pronto.", "Feito.", "Ligado.", *VARIADAS))
         self.assertEqual(ha.chamadas, [("homeassistant", "turn_on", {"entity_id": ["switch.led_cozinha"]})])
         self.assertEqual(claude.pedidos, [])
 
