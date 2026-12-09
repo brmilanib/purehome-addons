@@ -80,9 +80,18 @@ AR_FORA = ("Não executei: {nome} está fora do ar no Home Assistant (indisponí
            "pessoa em uma frase curta e não diga que fez.")
 ABRIR_CONFIRMA = ("Não executei: isso abre {nome} e {motivo}. Pode ter sido um som da sala e não um pedido. Pergunte em "
                   "uma frase curta se é para abrir mesmo e só execute depois de a pessoa responder que sim.")
+TOMADAS_COMODO = ("Não executei: isso mexe em todas as tomadas e interruptores de {area}, e nem todos são luz (letreiro, "
+                  "geladeira, equipamentos). Use luzes_comodo para ver quais são luz e mexa só nelas, pelo nome. Se "
+                  "não der para saber, pergunte em uma frase curta.")
+# a pessoa pediu o cômodo inteiro com as palavras dela: "desliga tudo da loja", "apaga as tomadas". "Todas" fica de
+# fora: "apaga todas as luzes" continua sendo só as luzes
+_TUDO_OU_TOMADAS = re.compile(r"\b(?:tudo|inteir[oa]|tomadas?|interruptor\w*)\b")  # "luz geral" é uma luz só
 ABRIR_SEGUIDO_S = 30.0  # abrir logo depois de outra resposta no mesmo aparelho de voz: pode ter vindo sem "Ei Walter"
 _ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
 _VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
+# só a pergunta da hora, sem mais nada ("que horas são lá em Lisboa" ou "que horas fecha" seguem para o Claude)
+_HORA = re.compile(r"(?:(?:walter|jarvis|luna) )?(?:(?:voce )?(?:sabe|pode me dizer|me diz|me fala) )?"
+                   r"que horas? (?:sao|e)(?: agora)?(?: (?:walter|jarvis|luna))?(?: por favor)?")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -200,11 +209,7 @@ class Cerebro:
             # que estava no ar morre junto. O aparelho de voz corta o som; aqui a resposta é só um "Tá."
             self.sessoes.pop(conversa_id, None)
             log.info("Parar (%s): %s", conversa_id[:8], comando[:80])
-            self.diario.append({
-                "quando": datetime.now(timezone.utc).isoformat(), "pedido": comando[:600], "resposta": PAREI,
-                "rota": "memoria", "ferramentas": [], "comodo": str((dispositivo or {}).get("area") or "")[:120],
-                "perguntou": False, "correcao": False})
-            del self.diario[:-MAX_DIARIO]
+            self._anotar(comando, PAREI, dispositivo)
             return Resposta(PAREI, False)
         s = self.sessoes.get(conversa_id)
         if s is None or s.pendente_id or len(s.mensagens) > MAX_MENSAGENS:
@@ -225,6 +230,16 @@ class Cerebro:
             if decidido is not None:  # cadastro/esquecer: decidido no código, fora do histórico do Claude
                 log.info("Voz (%s): %s", conversa_id[:8], decidido[:200])
                 return Resposta(decidido, True)
+        if perguntou_hora(comando):
+            # "que horas são" ia ao Claude (08/12, 13:34 e 19:10): a hora já está no relógio, não precisa de
+            # modelo. Depois da voz: "Walter, que horas são?" é uma das frases do cadastro de voz
+            fala = hora_falada(datetime.now())
+            self._anotar(comando, fala, dispositivo)
+            # conta como resposta: abrir portão nos 30 s seguintes continua pedindo confirmação (1.16.6)
+            self.ultimos[s.quem.dispositivo or conversa_id] = (comando, fala, time.monotonic())
+            s.mensagens += [{"role": "user", "content": [{"type": "text", "text": comando}]},  # "e em Lisboa?" depois
+                            {"role": "assistant", "content": [{"type": "text", "text": fala}]}]
+            return Resposta(fala, False)
         if self.ferramentas.mapa is not None:
             await self.ferramentas.mapa.atualizar()  # em cache; relê os painéis a cada 10 min
         s.rodadas = 0
@@ -256,6 +271,14 @@ class Cerebro:
             log.info("Casa: %d aparelhos para %r; perguntei qual", n, comando[:80])
             return self._final(s, fala)
         return await self._pelo_claude(conversa_id, s, comando, prompt_ha)
+
+    def _anotar(self, comando: str, resposta: str, dispositivo: dict[str, Any] | None) -> None:
+        """Pedido resolvido no código, sem modelo e sem ação: vai para o histórico do portal como frase decorada."""
+        self.diario.append({
+            "quando": datetime.now(timezone.utc).isoformat(), "pedido": comando[:600], "resposta": resposta,
+            "rota": "memoria", "ferramentas": [], "comodo": str((dispositivo or {}).get("area") or "")[:120],
+            "perguntou": False, "correcao": False})
+        del self.diario[:-MAX_DIARIO]
 
     # ───────────── tabela da casa (1.14.0) ─────────────
     def _buscar_na_casa(self, s: _Sessao, comando: str) -> Busca | None:
@@ -371,6 +394,9 @@ class Cerebro:
         if not d.ferramenta.startswith("script__") and "name" not in d.args and LUZES_PEDIDO.search(normalizar(comando)):
             # "a luz do cômodo" sem script: o Claude tem a ferramenta que pega também tomadas e fitas de LED
             log.info("Rápido: luzes de um cômodo sem script; segue pelo Claude")
+            return None
+        if tomadas_do_comodo(d.ferramenta, d.args, comando):
+            log.info("Rápido: todas as tomadas do cômodo; segue pelo Claude")
             return None
         if self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
@@ -634,6 +660,7 @@ class Cerebro:
             # o HA recusou antes de executar: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
             self.rapido.esquecer(comando, s.quem.area)
             log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
+            s.pelo_rapido = None  # recusado não rodou: no histórico o pedido é do Claude
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
         if d.origem != "memória":  # frase já decorada não precisa regravar o arquivo
             self.rapido.lembrar(comando, s.quem.area, d)
@@ -721,6 +748,11 @@ class Cerebro:
                         log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
                         aviso = NAO_DISSE_TUDO if desliga_tudo_sem_pedir(b.name, self._falado(s)) else NAO_DISSE
                         resultados[b.id] = _tool_result(b.id, aviso.format(nome=b.name[8:].replace("_", " ")), False)
+                        continue
+                    if tomadas_do_comodo(b.name, args, s.comando):
+                        # 08/12, 20:34: "apaga as luzes da loja" desligou todas as tomadas da loja, letreiro junto
+                        log.info("Ferramenta do HA barrada (tomadas do cômodo inteiro): %s %s", b.name, _curto(args, 300))
+                        resultados[b.id] = _tool_result(b.id, TOMADAS_COMODO.format(area=args.get("area")), False)
                         continue
                     aviso_ar = await self._ar(s, b.name, args)
                     if aviso_ar:
@@ -976,6 +1008,29 @@ def _normalizar(texto: str) -> str:
 
 def mandou_parar(comando: str) -> bool:
     return bool(_PARAR.fullmatch(" ".join(re.sub(r"[^a-z0-9 ]", " ", _normalizar(comando)).split())))
+
+
+def tomadas_do_comodo(nome: str, args: dict[str, Any], comando: str) -> bool:
+    """Ligar ou desligar todos os "switch" de um cômodo (pedindo "switch" ou sem dizer o tipo, que pega tudo) sem a
+    pessoa ter pedido o cômodo inteiro ou as tomadas."""
+    tipos = [args["domain"]] if isinstance(args.get("domain"), str) else _lista(args.get("domain"))
+    return (bool(re.search(r"Hass(?:TurnOn|TurnOff|Toggle)$", nome)) and bool(args.get("area"))
+            and not args.get("name") and (not tipos or "switch" in tipos)
+            and not _TUDO_OU_TOMADAS.search(normalizar(comando)))
+
+
+def perguntou_hora(comando: str) -> bool:
+    """O pedido inteiro é só perguntar a hora ("que horas são?", "Walter, que horas são agora?")."""
+    return bool(_HORA.fullmatch(" ".join(re.sub(r"[^a-z0-9 ]", " ", _normalizar(comando)).split())))
+
+
+def hora_falada(agora: datetime) -> str:
+    """A hora do jeito que se fala: "São 19 horas e 11 minutos.", "É meio-dia.", "É 1 hora em ponto."."""
+    h, m = agora.hour, agora.minute
+    inicio = {0: "É meia-noite", 12: "É meio-dia", 1: "É 1 hora"}.get(h, f"São {h} horas")
+    if m:
+        return f"{inicio} e {m} minuto{'s' if m > 1 else ''}."
+    return f"{inicio}." if h in (0, 12) else f"{inicio} em ponto."
 
 
 def sem_palavra_de_ativacao(texto: str) -> str:

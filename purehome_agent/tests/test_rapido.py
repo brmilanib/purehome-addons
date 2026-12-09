@@ -63,6 +63,14 @@ class TestInterpretar(Base):
         self.assertIsNone(interpretar('{"rota": "claude"}', validas))
         self.assertIsNone(interpretar("não é json", validas))
         self.assertIsNotNone(interpretar(decisao("script__diretoria_desligar_luzes", {}), validas))
+        # "climate" como classe faria o Home Assistant recusar o pedido: sai, e a classe de verdade fica
+        com_classe = {"intent__HassTurnOn": {**LIGAR, "input_schema": {"properties": {
+            "name": {}, "domain": {}, "device_class": {"items": {"enum": ["outlet", "tv"]}}}}}}
+        d = interpretar(decisao("intent__HassTurnOn", {"name": "Ar", "domain": ["climate"], "device_class": "climate"}),
+                        com_classe)
+        self.assertEqual(d.args, {"name": "Ar", "domain": ["climate"]})
+        d = interpretar(decisao("intent__HassTurnOn", {"name": "TV", "device_class": ["tv", "climate"]}), com_classe)
+        self.assertEqual(d.args, {"name": "TV", "device_class": ["tv"]})
 
     async def test_pergunta_e_frase_longa_nem_chegam_ao_modelo(self) -> None:
         modelo = ModeloFalso([])
@@ -308,6 +316,7 @@ class TestNoCerebro(Base):
         self.assertEqual(fim, Resposta("Não achei essa luz. Qual cômodo?", True))
         self.assertEqual(claude.pedidos[0]["messages"][0]["content"][1]["text"], "acende a luz do escritório")
         self.assertEqual(cer.rapido.frases, {})
+        self.assertEqual((cer.diario[-1]["rota"], cer.diario[-1]["ferramentas"]), ("claude", []))
         # resposta a uma pergunta do Walter não é comando novo: vai direto ao Claude
         claude.roteiro.append(msg([texto("Beleza.")]))
         await cer.conversar("c1", "o da frente", FERR, CTX)

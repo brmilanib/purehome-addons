@@ -439,6 +439,13 @@ def interpretar(texto: str, validas: dict[str, dict[str, Any]]) -> Decisao | Non
     esquema = f.get("input_schema") or {}
     campos = esquema.get("properties") or {}
     args = {k: v for k, v in args.items() if v not in (None, "", [])}
+    if "device_class" in args:
+        # "climate" é tipo de aparelho, não classe: o Home Assistant recusaria o pedido inteiro (1.16.9)
+        aceitas = ((campos.get("device_class") or {}).get("items") or {}).get("enum")
+        dominios = args.get("domain") if isinstance(args.get("domain"), list) else [args.get("domain")]
+        classes = args["device_class"] if isinstance(args["device_class"], list) else [args["device_class"]]
+        classes = [c for c in classes if (c in aceitas if aceitas else c not in dominios)]
+        args = {**args, "device_class": classes} if classes else {k: v for k, v in args.items() if k != "device_class"}
     if set(args) - set(campos) or set(esquema.get("required") or []) - set(args):
         return None
     if not args and not nome.startswith("script__"):  # ligar/desligar sem alvo pegaria a casa inteira

@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 
 from .banco import Banco, Lembranca, normalizar
+from .mapa import SENSIVEIS_NOMES
 
 # "fala mais curto", "não me chama de senhor", "prefiro...", "da próxima vez..." (texto sem acento e minúsculo).
 # Só o que fala do jeito do assistente ou de um gosto duradouro; "fala mais alto a TV" e "para de tocar" não entram.
@@ -25,6 +26,13 @@ PREFERENCIA = re.compile(
     r"|\bda\s+proxima\s+vez\b"
     r"|\bnunca\s+mais\b"
     r"|\b(?:sempre|toda\s+vez)\s+que\s+(?:eu|for|tiver|a\s+gente)\b")
+# "Não, o letreiro pode acender. Esse fica aceso." (08/12): o aparelho que fica de fora quando apagam o resto.
+# Só aceso/ligado: memória nunca guarda portão, porta ou fechadura "aberto".
+FICA_ACESO = re.compile(r"\b(?:esse|essa|este|esta|ele|ela|[oa]\s+\w+)\s+fica\s+(?:sempre\s+)?(?:acesa?|aceso|ligad[oa])\b")
+# "a luz fica acesa até eu voltar" é pedido para agora, não gosto duradouro
+_POR_ENQUANTO = re.compile(r"\b(?:ate|enquanto|agora|hoje|por\s+enquanto|mais\s+um\s+pouco)\b")
+# nunca vira gosto guardado: a mesma lista das travas (mapa.SENSIVEIS_NOMES), mais porta, cerca, trava, cadeado...
+_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\bportas?\b|\bcerca\b|\btrava\b|\bcadeado\b|\bcancela\b")
 # coisas momentâneas que parecem preferência mas são pedido para agora
 _MOMENTANEO = re.compile(r"\b(?:volume|tv|televisao|som|musica|video|caixa|luz|luzes|ar)\b.*\bmais\s+alto\b"
                          r"|\bmais\s+alto\b.*\b(?:volume|tv|televisao|som|musica|video|caixa)\b")
@@ -51,6 +59,9 @@ def _limpo(texto: str) -> str:
 
 def e_preferencia(comando: str) -> bool:
     t = _limpo(comando)
+    if (FICA_ACESO.search(t) and "?" not in comando and len(t.split()) >= 4 and not _POR_ENQUANTO.search(t)
+            and not _SENSIVEL.search(t)):
+        return True  # "esse fica aceso" sozinho não diz qual aparelho: só com a frase que o nomeia (4+ palavras)
     return bool(PREFERENCIA.search(t)) and not _MOMENTANEO.search(t)
 
 

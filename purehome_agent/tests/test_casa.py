@@ -498,14 +498,15 @@ class TestAbrir(Base):
         self.assertEqual(r.chamadas[0]["nome"], self.ROLO)
 
     async def test_abrir_logo_depois_de_outra_resposta_vira_pergunta(self) -> None:
-        cer, _ = await self.com(msg([texto("São oito horas.")]), self.pede(), msg([texto("É para abrir?")]))
+        # a hora é respondida no código (sem modelo) e também abre a janela de 30 s
+        cer, _ = await self.com(self.pede(), msg([texto("É para abrir?")]))
         await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
         r = await cer.conversar("c1", "Abre a porta de rolo.", FERR, "ctx", dispositivo={"nome": "Mac"})
         self.assertEqual(r, Resposta("É para abrir?", True))
 
     async def test_fechar_nao_pergunta(self) -> None:
         from test_walter import uso
-        cer, _ = await self.com(msg([texto("São oito horas.")]), msg([uso("t1", "script__fechar_portao", {})], "tool_use"))
+        cer, _ = await self.com(msg([uso("t1", "script__fechar_portao", {})], "tool_use"))
         await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
         r = await cer.conversar("c1", "Pode fechar o portão.", FERR, "ctx", dispositivo={"nome": "Mac"})
         self.assertEqual(r.chamadas[0]["nome"], "script__fechar_portao")
