@@ -197,8 +197,8 @@ DEFINICOES: list[dict[str, Any]] = [
         "name": "cena_gravar",
         "description": "Grava a última sequência de acoes_executar desta conversa como uma cena (script do Home "
                        "Assistant 'Walter · <nome>', com rótulo Walter e exposto ao Assist), para repetir depois "
-                       "('Walter, <nome>'). Só depois de perguntar 'Quer que eu grave isso como uma cena? Qual nome?' e "
-                       "a pessoa dizer sim e o nome; confirmado=true só com esse sim.",
+                       "('Walter, <nome>'). Só quando a pessoa mandar criar ou gravar a cena com todas as letras; nunca "
+                       "ofereça. confirmado=true só com esse comando dela.",
         "input_schema": _obj({"nome": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["nome", "confirmado"]),
         "strict": True,
     },

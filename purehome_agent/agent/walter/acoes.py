@@ -516,7 +516,7 @@ class Acoes:
                 passo["data"] = dados
             sequencia.append(passo)
             alvo = self._alvo_youtube(p)
-            if alvo and alvo[0] in ex.precisou_ligar:
+            if alvo:  # sempre: a cena gravada com a TV ligada também roda com ela desligada (1.16.10)
                 if alvo[0] not in preparadas:  # TV ligada por um script: espera ela voltar antes de conferir
                     sequencia += self._bloco_espera(alvo[0])
                     preparadas.add(alvo[0])
