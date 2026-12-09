@@ -660,6 +660,7 @@ class Cerebro:
             # o HA recusou antes de executar: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
             self.rapido.esquecer(comando, s.quem.area)
             log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
+            s.pelo_rapido = None  # recusado não rodou: no histórico o pedido é do Claude
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
         if d.origem != "memória":  # frase já decorada não precisa regravar o arquivo
             self.rapido.lembrar(comando, s.quem.area, d)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.9
+
+- Atalho rápido recusado pelo Home Assistant: o modelo rápido às vezes mandava o tipo do aparelho como classe
+  ("climate"), o Home Assistant recusava o pedido e ele caía no Claude, uns 3 segundos mais lento. A classe que o
+  Home Assistant não aceita agora sai antes do envio.
+- Histórico: pedido que o Home Assistant recusou no atalho aparece como do Claude, sem a ação que não rodou.
+- Calibragem de 09/12: "apaga as luzes da loja" não desliga as tomadas do cômodo; "que horas são" sem modelo;
+  "esse fica aceso" vira preferência guardada.
+
 ## 1.16.8
 
 - Respostas menos repetidas: no caminho rápido, a confirmação é sorteada entre as do pedido e um conjunto geral
