@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.11
+
+- "Desliga as luzes do administrativo" apagou a diretoria: a conferência "a pessoa disse o que o script mexe?" lia
+  as regras da casa como uma linha só, e uma palavrinha em comum ("as") bastava para ligar qualquer cômodo à
+  diretoria. Agora ela lê frase a frase e ignora palavras de até duas letras.
+
 ## 1.16.10
 
 - Cenas só com comando claro: o Walter não oferece mais "quer que eu grave isso como uma cena?". Ele grava quando
