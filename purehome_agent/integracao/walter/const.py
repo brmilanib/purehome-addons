@@ -22,6 +22,14 @@ FRASES_CAMERA = (
     "Deixa eu olhar a câmera.", "Já olho a câmera.", "Olhando a câmera agora.", "Um instante, vendo a câmera.",
     "Abrindo a câmera aqui.", "Peraí, vou espiar a câmera.", "Vou conferir na câmera.", "Deixa eu ver na câmera.",
 )
+# 1.16.12: comando ("liga", "apaga", "põe"...) -> o Walter fala primeiro e faz em seguida, sem ficar mudo.
+# 0,4 s de folga: frase repetida, que responde em 0,1-0,3 s, sai sozinha, sem "beleza" na frente.
+ESPERA_COMANDO_S = 0.4
+FRASES_COMANDO = (
+    "Beleza, deixa comigo.", "Opa, pode deixar.", "Beleza, já faço.", "Pode deixar.", "Opa, já vou.", "Tá, um instante.",
+)
+# ...menos no que pode voltar com pergunta de confirmação: aí "pode deixar" antes do "tem certeza?" soa errado
+SEM_ACK = r"\babr|destranc|port[aã]o|\bportas?\b|alarme|fechadura"
 # pergunta que com certeza vai olhar a câmera: a frase sai na hora, sem esperar o cérebro decidir
 PALAVRAS_CAMERA = r"c[aâ]mera|carros?\b|algu[eé]m|pessoas?\b|\bgente\b|quem (est[aá]|t[aá])|ve[ií]culos?"
 # ...mas não quando a frase é um comando ("liga a tomada do carro"): aí ninguém vai olhar câmera nenhuma (1.13.1)

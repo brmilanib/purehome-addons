@@ -214,6 +214,17 @@ async def test_comando_com_carro_nao_fala_frase_de_camera(hass: HomeAssistant) -
     assert not _Espera(None, None, "Walter, acende a luz para alguém").camera
 
 
+async def test_comando_fala_primeiro_menos_portao_e_porta(hass: HomeAssistant) -> None:
+    from custom_components.walter.const import FRASES_COMANDO
+    from custom_components.walter.conversation import _Espera
+
+    assert _Espera(None, None, "Ei Walter, desliga a luz e põe uma música").comando
+    assert not _Espera(None, None, "abre o portão").comando      # pode voltar com "tem certeza?"
+    assert not _Espera(None, None, "fecha a porta de rolo").comando
+    assert not _Espera(None, None, "vai chover hoje").comando    # pergunta: segue com a frase de espera dos 2 s
+    assert _Espera.sortear(False, True) in FRASES_COMANDO
+
+
 async def test_falha_na_frase_de_espera_nao_cala_a_resposta(hass: HomeAssistant, aioclient_mock) -> None:
     from custom_components.walter import conversation as conv
 
