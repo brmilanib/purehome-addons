@@ -558,6 +558,8 @@ class TestConhecerACasa(Base):
         roteiro = falso.pedidos[1]["messages"][-1]["content"][0]["content"]
         self.assertIn("UMA pergunta por vez", roteiro)
         self.assertIn("Eu sou Walter", roteiro)
+        self.assertIn("DUAS perguntas", roteiro)  # 1.16.12: nome e se mora ou trabalha aqui; o resto vem aos poucos
+        self.assertNotIn("4. Preferências", roteiro)
         # turnos seguintes: lembrete curto
         self.assertIn("Primeiro contato em andamento", _contexto_do_pedido(falso.pedidos[2]))
 
@@ -632,6 +634,19 @@ class TestConhecerACasa(Base):
                                                      "itens": []}, quem)
         self.assertEqual(self.banco.pessoa(quem.pessoa_id).nome, "Ana")
         self.assertIsNone(quem.modo_conhecer)
+
+    async def test_conhecer_aos_poucos_so_com_quem_ja_conhece_e_so_as_vezes(self) -> None:
+        from unittest.mock import patch
+        self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
+        cer, falso = await self.cerebro([msg([texto("Oi!")])] * 3)
+        with patch("agent.walter.cerebro.random.random", return_value=0.0):
+            await cer.conversar("c1", "oi", [], usuario={"id": "u-bruno", "nome": "bruno"})
+            await cer.conversar("c1", "tudo bem", [], usuario={"id": "u-bruno", "nome": "bruno"})
+        with patch("agent.walter.cerebro.random.random", return_value=0.9):
+            await cer.conversar("c2", "oi", [], usuario={"id": "u-bruno", "nome": "bruno"})
+        self.assertIn("Conhecer aos poucos", _contexto_do_pedido(falso.pedidos[0]))
+        self.assertNotIn("Conhecer aos poucos", _contexto_do_pedido(falso.pedidos[1]))  # só no 1º turno da conversa
+        self.assertNotIn("Conhecer aos poucos", _contexto_do_pedido(falso.pedidos[2]))  # sorteio não deu
 
     async def test_usuario_do_ha_e_dispositivo(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")

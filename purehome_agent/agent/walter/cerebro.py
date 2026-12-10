@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import time
 import unicodedata
@@ -33,7 +34,8 @@ import anthropic
 from .aprender import Aprendizado, aprender, texto_combinados
 from .banco import Banco
 from .erros import AVISO_CORRECAO, e_correcao
-from .conhecer import DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem
+from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA,
+                       OFERECER_PRIMEIRA_VEZ, Quem, texto_quem)
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
@@ -603,6 +605,8 @@ class Cerebro:
             if not self.banco.recusou_conhecer_desde(desde):
                 partes.append(OFERECER_PRIMEIRA_VEZ if not pessoas
                               else OFERECER_NOVA_PESSOA.format(nome=s.quem.ha_user_nome or "sem nome"))
+        elif s.turnos == 1 and pessoa is not None and random.random() < CHANCE_AOS_POUCOS:
+            partes.append(CONHECER_AOS_POUCOS.format(quem=pessoa.chamar))
         if prompt_ha.strip() and prompt_ha != s.ultimo_prompt_ha:
             partes.append("Informações do Home Assistant:\n" + prompt_ha.strip())
             s.ultimo_prompt_ha = prompt_ha

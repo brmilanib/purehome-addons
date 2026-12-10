@@ -13,17 +13,15 @@ DIAS_SEM_INSISTIR = 7  # depois de um "agora não", só volta a oferecer depois 
 
 ROTEIRO = """\
 Primeiro contato ({modo}) começou. Converse de forma curta e natural, por voz, UMA pergunta por vez, sempre \
-terminando a frase com ponto de interrogação, e espere a resposta antes da próxima. Não faça questionário: se a \
-pessoa já contou algo, não pergunte de novo; se ela não quiser responder, siga adiante.
+terminando a frase com ponto de interrogação, e espere a resposta antes da próxima.
 {abertura}
-Assuntos, nesta ordem (pule o que já souber):
-1. Nome e como a pessoa quer ser chamada (apelido).
-2. Quem mais mora ou trabalha na casa.
-3. Rotina: que horas costuma acordar, sair e chegar; os cômodos que mais usa.
-4. Preferências: temperatura do ar, luz mais forte ou mais baixa, música, o que gostaria que acontecesse ao chegar \
-e ao sair.
-No fim, resuma em uma frase o que aprendeu e pergunte: "{pergunta}". Depois chame conhecer_salvar com \
-confirmado=true se a pessoa disser que sim, ou confirmado=false se disser que não. Não grave nada antes disso. \
+São só DUAS perguntas fáceis (pule a que já souber):
+1. O nome. Só pergunte apelido se a pessoa não disse como quer ser chamada E o nome for comprido; senão use o nome.
+2. Se ela mora ou trabalha aqui.
+Não pergunte rotina, horários, preferências nem quem mais mora ou trabalha na casa: isso você aprende aos poucos, \
+nas conversas dos próximos dias. Se a pessoa contar algo por conta própria, guarde nos itens.
+Depois da segunda resposta pergunte: "{pergunta}". Então chame conhecer_salvar com confirmado=true se a pessoa \
+disser que sim, ou confirmado=false se disser que não. Não grave nada antes disso. \
 Coisas de uma pessoa vão com escopo "pessoa"; regras gerais da casa (quem mora, horário da casa) vão com escopo "casa"."""
 
 ABERTURAS = {
@@ -86,4 +84,11 @@ OFERECER_NOVA_PESSOA = (
     "que ela pediu; depois ofereça se conhecerem com naturalidade (\"Ainda não te conheço. Como você se chama?\"). Se "
     "ela disser um nome já cadastrado, use pessoa_identificar; se for alguém novo e ela topar, chame conhecer_iniciar "
     "com modo nova_pessoa. Se não quiser agora, chame conhecer_salvar com confirmado=false e não insista.")
+# 1.16.12: a entrevista ficou em duas perguntas; o resto vem aos poucos, uma pergunta leve de vez em quando
+CHANCE_AOS_POUCOS = 0.2  # shortcut: sorteio por conversa, sem guardar quando perguntou; trocar por data no banco se cansar
+CONHECER_AOS_POUCOS = (
+    "Conhecer aos poucos: atenda primeiro o que {quem} pediu. Depois, só se a resposta foi curta e o momento for "
+    "tranquilo, faça UMA pergunta leve sobre algo que você ainda não sabe dela (que horas costuma chegar ou sair, o "
+    "cômodo que mais usa, a temperatura do ar que prefere, luz mais forte ou mais baixa, música). Se ela responder, "
+    "guarde com memoria_lembrar (escopo pessoa). Se não responder ou mudar de assunto, não repita.")
 EM_ANDAMENTO = "Primeiro contato em andamento: siga o roteiro que conhecer_iniciar devolveu."

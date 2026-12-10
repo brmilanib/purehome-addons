@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.16.12
+
+- **Fala primeiro, faz em seguida.** Em comando ("liga", "apaga", "põe", "aumenta"...) o Walter responde logo
+  ("Beleza, deixa comigo.", "Opa, pode deixar."...) e executa em seguida; o resultado entra na mesma fala. Antes ele
+  só falava alguma coisa depois de 2 s. Frase repetida, que responde em menos de meio segundo, segue saindo sozinha.
+  Portão, porta, fechadura e alarme ficam de fora, porque podem voltar com pergunta de confirmação.
+- **Primeiro contato em duas perguntas.** Só o nome e se a pessoa mora ou trabalha aqui, e o "posso guardar?". Rotina e
+  preferências ele aprende aos poucos: de vez em quando (uma em cada cinco conversas, com quem ele já conhece), depois
+  de atender o pedido, faz uma pergunta leve e guarda a resposta.
+
 ## 1.16.11
 
 - "Desliga as luzes do administrativo" apagou a diretoria: a conferência "a pessoa disse o que o script mexe?" lia

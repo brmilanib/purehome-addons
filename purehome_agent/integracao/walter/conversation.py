@@ -20,8 +20,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import WalterConfigEntry, normalizar
 from .cliente import ErroAutenticacao, ErroConexao
-from .const import (COMECA_COMANDO, DOMAIN, ESPERA_FALA_S, FRASES_CAMERA, FRASES_ESPERA, MAX_RODADAS_HA,
-                    PALAVRAS_CAMERA, SCRIPT_CONSULTA, VOZ_VALIDADE_S)
+from .const import (COMECA_COMANDO, DOMAIN, ESPERA_COMANDO_S, ESPERA_FALA_S, FRASES_CAMERA, FRASES_COMANDO,
+                    FRASES_ESPERA, MAX_RODADAS_HA, PALAVRAS_CAMERA, SCRIPT_CONSULTA, SEM_ACK, VOZ_VALIDADE_S)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,13 +72,16 @@ class _Espera:
     def __init__(self, entidade: "WalterConversationEntity", chat_log: conversation.ChatLog, pedido: str = "") -> None:
         self.entidade, self.chat_log = entidade, chat_log
         p = pedido.lower()
-        self.camera = bool(re.search(PALAVRAS_CAMERA, p)) and not re.match(COMECA_COMANDO, p)
-        self.prazo = time.monotonic() + (0 if self.camera else ESPERA_FALA_S)
+        comando = bool(re.match(COMECA_COMANDO, p))
+        self.camera = bool(re.search(PALAVRAS_CAMERA, p)) and not comando
+        self.comando = comando and not re.search(SEM_ACK, p)  # 1.16.12: fala primeiro, faz em seguida
+        self.prazo = time.monotonic() + (0 if self.camera else ESPERA_COMANDO_S if self.comando else ESPERA_FALA_S)
         self.tentou = self.falou = False  # uma tentativa por pedido; "falou" só se a frase saiu de verdade
 
     @classmethod
-    def sortear(cls, camera: bool) -> str:
-        frase = random.choice([f for f in (FRASES_CAMERA if camera else FRASES_ESPERA) if f != cls.ultima])
+    def sortear(cls, camera: bool, comando: bool = False) -> str:
+        frases = FRASES_CAMERA if camera else FRASES_COMANDO if comando else FRASES_ESPERA
+        frase = random.choice([f for f in frases if f != cls.ultima])
         cls.ultima = frase
         return frase
 
@@ -107,7 +110,7 @@ class _Espera:
                 if not feito:
                     self.tentou = True
                     try:
-                        await self.falar(self.sortear(self.camera), espera=True)
+                        await self.falar(self.sortear(self.camera, self.comando), espera=True)
                         self.falou = True  # só conta se saiu: a resposta final segue o mesmo caminho da frase
                     except Exception:  # noqa: BLE001 - a frase é enfeite; a resposta segue mesmo sem ela
                         _LOGGER.exception("Não consegui falar a frase de espera")
