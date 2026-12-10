@@ -86,6 +86,11 @@ TOMADAS_COMODO = ("Não executei: isso mexe em todas as tomadas e interruptores 
 # a pessoa pediu o cômodo inteiro com as palavras dela: "desliga tudo da loja", "apaga as tomadas". "Todas" fica de
 # fora: "apaga todas as luzes" continua sendo só as luzes
 _TUDO_OU_TOMADAS = re.compile(r"\b(?:tudo|inteir[oa]|tomadas?|interruptor\w*)\b")  # "luz geral" é uma luz só
+# verbo e "volume" perto um do outro: "abaixa a persiana e liga o som" não é pedido de volume
+VOLUME_RELATIVO = re.compile(r"\b(?:aument\w*|diminu\w*|abaix\w*|baix[ae]\w*|sob[ea]\w*|desc[ea]\w*)(?:\s+\S+){0,2}?\s+(?:volume|som)\b"
+                             r"|\b(?:volume|som)(?:\s+\S+){0,3}?\s+(?:mais alto|mais baixo|aument\w*|abaix\w*)\b")
+VOLUME_COM_NUMERO = re.compile(r"%|\bpor cento\b|\b\d+\s*pontos?|\b(?:para|pra|em|a)\s+\d+\b")  # "telão 2" não conta
+PASSO_VOLUME = 10  # "aumenta o volume" sem número: um passo, não um salto
 ABRIR_SEGUIDO_S = 30.0  # abrir logo depois de outra resposta no mesmo aparelho de voz: pode ter vindo sem "Ei Walter"
 _ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
 _VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
@@ -107,7 +112,7 @@ PAREI = "Tá."
 _PARAR = re.compile(
     r"(?:pode )?(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
     r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)(?: (?:jarvis|walter|luna))?(?: por favor)?")
-_ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
+_ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|w?alter|valter|luna)\b[\s,.!?:;-]*")  # "Alter": Walter mal ouvido (09/12)
 
 
 @dataclass
@@ -520,11 +525,18 @@ class Cerebro:
             if comodo:
                 linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
-        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or area_aparelho or quem.area)
+        comodo_vol = mapa.comodo_citado(comando) or area_aparelho or quem.area
+        vol = mapa.decidir_volume(comando, comodo_vol)
         if vol is not None:
             barra, valor, pct = vol
             linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
                           f"value={valor}. Use essa barra do painel, não teclas de volume.")
+        elif VOLUME_RELATIVO.search(t) and not VOLUME_COM_NUMERO.search(t):  # "em 5 pontos": vale o número dito
+            barra = mapa.barra_volume(comodo_vol)
+            if barra is not None:  # 09/12: "aumenta o volume do telão" pulou para 85%
+                linhas.append(f"Decidido para este pedido: aumentar ou baixar o volume sem número é um passo de "
+                              f"{PASSO_VOLUME} pontos a partir do valor atual de {barra.entity_id} (leia antes); "
+                              f"nunca mais que isso.")
         for x in linhas:
             log.info("%s", x)
         return linhas

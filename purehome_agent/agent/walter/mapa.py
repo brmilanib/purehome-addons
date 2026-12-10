@@ -48,7 +48,8 @@ TECLA_PLAY = re.compile(r"^(input keyevent )?(KEYCODE_)?(MEDIA_)?(PLAY_PAUSE|PLA
                         re.IGNORECASE)
 VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
 LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
-NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
+# "mais alto/mais baixo" é passo, não nível (09/12: o volume pulou para 85%)
+NIVEIS_VOLUME = ((r"\bbaixinho\b|(?<!mais )\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"(?<!mais )\balto\b|\baltinho\b", 75))
 _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
               "abrir", "fire"}
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")

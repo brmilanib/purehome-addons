@@ -106,11 +106,13 @@ class Rapido:
         try:
             dados = json.loads(self.arquivo.read_text(encoding="utf-8"))
             for chave, d in dados.get("frases", {}).items():
-                self.frases[chave] = Decisao(str(d["ferramenta"]), dict(d["args"]), list(d["falas"]),
+                self.frases[_rechave(chave)] = Decisao(str(d["ferramenta"]), dict(d["args"]), list(d["falas"]),
                                              float(d.get("certeza", 1)), "memória", str(d.get("dominio") or ""))
             if isinstance(dados.get("ensinado"), list):
                 self.ensinado = {str(x) for x in dados["ensinado"]}
-            self.recusadas = {str(x) for x in dados.get("recusadas") or []}
+            self.recusadas = {_rechave(str(x)) for x in dados.get("recusadas") or []}
+            for k in self.recusadas & self.frases.keys():  # chave antiga juntou com uma recusada: vale a recusa
+                del self.frases[k]
             log.info("Caminho rápido: %d frases aprendidas carregadas.", len(self.frases))
         except FileNotFoundError:
             pass
@@ -149,8 +151,8 @@ class Rapido:
         self._salvar()
 
     def candidato(self, comando: str) -> bool:
-        t = normalizar(comando)
-        return (bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
+        t = _sem_vocativo(comando)  # "meu amigo" não é "meu" de dono: não torna o pedido relativo
+        return (bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(normalizar(comando))
                 and not RELATIVO.search(t))  # "aumenta um pouco", "desliga ela", "minha luz": dependem do momento
 
     async def decidir(self, comando: str, ferramentas_ha: list[dict[str, Any]], prompt_ha: str,
@@ -313,8 +315,24 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     return any(alvo & linha and proprias & linha for linha in map(_ditas, ensinado.splitlines()))
 
 
+# chamar o assistente não muda o pedido: "Coloca X no telão, meu amigo" é a mesma frase de "Coloca X no telão" (09/12)
+# só no começo ou no fim: no meio pode ser nome de aparelho ("o portão do Walter")
+_VOCATIVOS = r"(?:w?alter|valter|meu amigo|minha amiga|meu querido|minha querida|por favor)"
+_VOCATIVO = re.compile(rf"^(?:{_VOCATIVOS}\s+)+|(?:(?<!\bdo)(?<!\bda)(?<!\bde)\s+{_VOCATIVOS})+$")  # "portão do Walter" fica
+
+
+def _sem_vocativo(comando: str) -> str:
+    return _VOCATIVO.sub("", " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())).strip()
+
+
+def _rechave(chave: str) -> str:
+    """Chave gravada por versão antiga, no formato de agora (as recusas antigas continuam valendo)."""
+    comodo, _, frase = chave.partition("|")
+    return comodo + "|" + _sem_vocativo(frase)
+
+
 def _chave(comando: str, comodo: str) -> str:
-    return normalizar(comodo) + "|" + " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
+    return normalizar(comodo) + "|" + _sem_vocativo(comando)
 
 
 def lista_aparelhos(prompt_ha: str) -> list[dict[str, str]]:
