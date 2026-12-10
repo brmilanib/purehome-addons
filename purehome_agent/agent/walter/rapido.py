@@ -309,8 +309,10 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     ditas = _ditas(falado)
     if alvo & ditas:
         return True
-    proprias = ditas - _GENERICAS - _COMUNS
-    return any(alvo & linha and proprias & linha for linha in map(_ditas, ensinado.splitlines()))
+    # frase a frase e sem palavrinhas: em 10/12 as regras da casa vinham numa linha só e o "as" de "as luzes do
+    # administrativo" bastou para o pedido "citar" a diretoria (1.16.11)
+    proprias = {p for p in ditas - _GENERICAS - _COMUNS if len(p) > 2}
+    return any(alvo & frase and proprias & frase for frase in map(_ditas, re.split(r"[.!?;\n]+", ensinado)))
 
 
 def _chave(comando: str, comodo: str) -> str:

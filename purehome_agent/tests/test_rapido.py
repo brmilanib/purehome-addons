@@ -435,6 +435,11 @@ class TestNaDuvidaPergunta(Base):
         self.assertTrue(c("script__diretoria_desligar_luzes", "apaga as luzes do escritório",
                           "- escritório e diretoria são o mesmo lugar"))
         self.assertFalse(c("script__fechar_loja", "pode fechar, já saí", "- fechar a loja apaga tudo e baixa a porta"))
+        # 10/12: "desliga as luzes do administrativo" apagou a diretoria; as regras vinham numa linha só
+        regras = "Deixe as luzes da loja acesas de dia. 'Escritório' e 'diretoria' são o mesmo lugar. Fechei é fechar a loja."
+        self.assertFalse(c("script__diretoria_desligar_luzes", "desliga as luzes do administrativo.", regras))
+        self.assertFalse(c("script__diretoria_desligar_luzes", "apaga as luzes da loja", regras))
+        self.assertTrue(c("script__diretoria_desligar_luzes", "apaga as luzes do escritório", regras))
 
     async def test_o_atalho_nao_fecha_a_loja_sem_a_pessoa_falar_loja(self) -> None:
         r = Rapido(ModeloFalso([decisao("script__fechar_loja", {}, 1.0), decisao("script__fechar_loja", {}, 1.0)]))
