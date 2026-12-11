@@ -34,8 +34,8 @@ import anthropic
 from .aprender import Aprendizado, aprender, texto_combinados
 from .banco import Banco
 from .erros import AVISO_CORRECAO, e_correcao
-from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA,
-                       OFERECER_PRIMEIRA_VEZ, Quem, texto_quem)
+from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, HORAS_ENTRE_OFERTAS,
+                       OFERECER_NOVA_PESSOA, OFERECER_PRIMEIRA_VEZ, Quem, texto_quem)
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
@@ -189,6 +189,8 @@ class Cerebro:
         self.rodadas: dict[str, str] = {}  # rodada -> conversa
         # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
         self.ultimos: dict[str, tuple[str, str, float]] = {}
+        # shortcut: fica só na memória do processo; reiniciar o módulo libera uma oferta a mais, o que é aceitável
+        self.ofereceu_conhecer: dict[str, float] = {}  # usuário do HA (ou "casa") -> quando ofereceu se conhecerem
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
         # cada pedido respondido, à espera de ir para o portal (1.16.3): é com esse histórico que o agente é calibrado
         self.diario: list[dict[str, Any]] = []
@@ -602,7 +604,11 @@ class Cerebro:
             partes.append(EM_ANDAMENTO)
         elif s.turnos == 1 and (not pessoas or (s.quem.ha_user_id and s.quem.pessoa_id is None)):
             desde = (datetime.now(timezone.utc) - timedelta(days=DIAS_SEM_INSISTIR)).isoformat(timespec="seconds")
-            if not self.banco.recusou_conhecer_desde(desde):
+            chave = s.quem.ha_user_id or "casa"
+            ultima = self.ofereceu_conhecer.get(chave)
+            if (not self.banco.recusou_conhecer_desde(desde)
+                    and (ultima is None or time.monotonic() - ultima >= HORAS_ENTRE_OFERTAS * 3600)):
+                self.ofereceu_conhecer[chave] = time.monotonic()
                 partes.append(OFERECER_PRIMEIRA_VEZ if not pessoas
                               else OFERECER_NOVA_PESSOA.format(nome=s.quem.ha_user_nome or "sem nome"))
         elif s.turnos == 1 and pessoa is not None and random.random() < CHANCE_AOS_POUCOS:
