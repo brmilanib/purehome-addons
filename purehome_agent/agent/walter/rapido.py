@@ -373,9 +373,10 @@ def conferir_alvo(d: Decisao, prompt_ha: str, comando: str = "") -> bool:
     # (cômodo que só o modelo inventou, sem estar na frase, é ignorado: vale o nome do aparelho)
     # em 10/12 "ligar a luz da diretoria" acendeu a "Frente escritório", que é do administrativo: o cômodo que a
     # pessoa falou tem que ser o do aparelho (aparelho sem cômodo não tem como contradizer). "Garagem dos fundos"
-    # conta como esse cômodo, não como "Garagem".
-    ditos = {k for k in todas_areas if re.search(rf"\b{re.escape(k)}\b", normalizar(comando))}
-    ditos = {k for k in ditos if not any(k != o and k in o for o in ditos)}
+    # conta como esse cômodo, não como "Garagem". Dois cômodos na frase: o Claude resolve.
+    falado = normalizar(comando)
+    ditos = {k for k in todas_areas if re.search(rf"\b{re.escape(k)}\b", falado)}
+    ditos = {k for k in ditos if not any(k != o and re.search(rf"\b{re.escape(k)}\b", o) for o in ditos)}
     if isinstance(d.args.get("name"), str):
         nomes: dict[str, list[tuple[str, dict[str, str]]]] = {}
         for i in itens:
@@ -392,7 +393,7 @@ def conferir_alvo(d: Decisao, prompt_ha: str, comando: str = "") -> bool:
         if len(candidatos) != 1:
             return False  # nenhum nesse cômodo, ou o mesmo nome em mais de um: o Claude pergunta
         nome, item = candidatos[0]
-        if ditos and _areas(item) and not ditos & set(_areas(item)):
+        if ditos and _areas(item) and not ditos <= set(_areas(item)):
             return False
         d.args["name"] = nome
         d.args.pop("area", None)
@@ -403,7 +404,7 @@ def conferir_alvo(d: Decisao, prompt_ha: str, comando: str = "") -> bool:
             d.args["domain"] = [d.dominio]
         return True
     if chave_area is not None:
-        if ditos and chave_area not in ditos:
+        if ditos - {chave_area}:
             return False
         d.args["area"] = todas_areas[chave_area]
     elif "name" not in d.args:

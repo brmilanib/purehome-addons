@@ -604,11 +604,11 @@ class Cerebro:
             partes.append(EM_ANDAMENTO)
         elif s.turnos == 1 and (not pessoas or (s.quem.ha_user_id and s.quem.pessoa_id is None)):
             desde = (datetime.now(timezone.utc) - timedelta(days=DIAS_SEM_INSISTIR)).isoformat(timespec="seconds")
-            chave = s.quem.ha_user_id or "casa"
-            ultima = self.ofereceu_conhecer.get(chave)
+            chave_oferta = s.quem.ha_user_id or "casa"
+            ultima = self.ofereceu_conhecer.get(chave_oferta)
             if (not self.banco.recusou_conhecer_desde(desde)
                     and (ultima is None or time.monotonic() - ultima >= HORAS_ENTRE_OFERTAS * 3600)):
-                self.ofereceu_conhecer[chave] = time.monotonic()
+                self.ofereceu_conhecer[chave_oferta] = time.monotonic()
                 partes.append(OFERECER_PRIMEIRA_VEZ if not pessoas
                               else OFERECER_NOVA_PESSOA.format(nome=s.quem.ha_user_nome or "sem nome"))
         elif s.turnos == 1 and pessoa is not None and random.random() < CHANCE_AOS_POUCOS:
