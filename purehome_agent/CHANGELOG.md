@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.14
+
+- **Aprende por voz o que é luz de cada cômodo.** "Walter, o lustre faz parte das luzes do administrativo": ele grava
+  o cômodo do aparelho no Home Assistant e, se for interruptor, passa a mostrá-lo como luz. A partir daí "acende as
+  luzes do administrativo" pega o lustre por qualquer caminho. Só administrador (mesma permissão das cenas). Portão,
+  porta, fechadura, alarme e tomada nunca viram luz.
+
 ## 1.16.13
 
 - **Não oferece mais gravar cena.** No fim de um pedido composto o Walter perguntava "quer que eu grave isso como uma

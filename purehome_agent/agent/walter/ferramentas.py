@@ -16,6 +16,7 @@ from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
 from .mapa import SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, normalizar
 from .persona import PERSONAS
+from .registro import _gravar_comodo, protegida
 from .voz import Voz
 
 log = logging.getLogger("purehome.walter")
@@ -203,6 +204,17 @@ DEFINICOES: list[dict[str, Any]] = [
         "strict": True,
     },
     {
+        "name": "luz_do_comodo_marcar",
+        "description": "Ensina que um aparelho é luz de um cômodo, para 'acende as luzes do <cômodo>' passar a "
+                       "pegá-lo: grava o cômodo dele no Home Assistant e, se for interruptor, passa a mostrá-lo como "
+                       "luz. Só quando a pessoa mandar com todas as letras ('o lustre faz parte das luzes do "
+                       "administrativo', 'esse também é luz daqui'). Ache o entity_id com mapa_buscar; se houver "
+                       "mais de um candidato, pergunte qual. Só luz ou interruptor; nunca portão, porta, fechadura, "
+                       "alarme nem tomada de aparelho.",
+        "input_schema": _obj({"entity_id": {"type": "string"}, "comodo": {"type": "string"}}, ["entity_id", "comodo"]),
+        "strict": True,
+    },
+    {
         "name": "automacao_responder",
         "description": "Resposta da pessoa a uma sugestão de automação [id] do contexto ('Quer que eu faça isso "
                        "sozinho?'). sim cria a automação no Home Assistant (só com o sim de um administrador); nao "
@@ -371,6 +383,8 @@ class Ferramentas:
             return await self._depois_executar(a, quem)
         if nome == "cena_gravar":
             return await self._cena_gravar(a, quem)
+        if nome == "luz_do_comodo_marcar":
+            return await self._luz_do_comodo(a, quem)
         if nome == "automacao_responder":
             return await self._automacao_responder(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
@@ -541,6 +555,36 @@ class Ferramentas:
         entidade = await self.acoes.gravar(str(a.get("nome", "")), ex)
         nome = " ".join(str(a.get("nome", "")).split())
         return f"Cena gravada: {entidade}. Diga que da próxima vez é só pedir '{nome}'."
+
+    async def _luz_do_comodo(self, a: dict[str, Any], quem: Quem) -> str:
+        """"O lustre também é luz do administrativo" (12/12): cômodo certo e tipo luz, direto no cadastro do Home
+        Assistant, para todo caminho (rápido, scripts, luzes_comodo) enxergar igual. Mesma permissão das cenas."""
+        if self.mapa is None or self.mapa.ws_factory is None:
+            return "O mapa da casa está desligado nesta casa; não dá para mudar o cadastro."
+        if not self.pode_gravar(quem):
+            return "Só um administrador do Home Assistant pode mudar o cadastro da casa. Explique isso em uma frase."
+        eid = str(a.get("entity_id", ""))
+        e = self.mapa.mapa.entidades.get(eid)
+        if e is None:
+            return "Não achei esse aparelho. Procure o entity_id com mapa_buscar."
+        if eid.split(".")[0] not in ("light", "switch") or protegida(e) or _SENSIVEL.search(normalizar(f"{e.nome} {eid}")):
+            return "Esse aparelho não pode virar luz de cômodo: só luz ou interruptor de luz. Não insista."
+        if eid.startswith("switch.") and re.search(r"tomada|socket|plug|outlet", normalizar(f"{e.nome} {eid} {e.aparelho}")):
+            return ("Isso é uma tomada: se virar luz, 'apaga as luzes' desliga o que estiver ligado nela. Não mudei. "
+                    "Explique e pare.")
+        alvo = normalizar(str(a.get("comodo", "")))
+        async with self.mapa.ws_factory() as ws:
+            areas = {normalizar(str(x.get("name") or "")): x for x in await ws.call("config/area_registry/list")}
+            area = areas.get(alvo)
+            if area is None:
+                return f"Não existe o cômodo '{a.get('comodo')}'. Cômodos: {', '.join(self.mapa.mapa.areas)}."
+            if normalizar(e.area) != alvo:
+                await _gravar_comodo(ws, eid, area["area_id"])
+        if eid.startswith("switch."):
+            await self.mapa.ha.mostrar_como_luz(eid)
+        await self.mapa.atualizar(forcar=True)
+        log.info("Walter marcou %s como luz do cômodo %s.", eid, area["name"])
+        return f"Feito: {e.nome} agora é luz do cômodo {area['name']}. Confirme em uma frase curta."
 
     def pode_gravar(self, quem: Quem) -> bool:
         """Administrador do HA pelo app, ou satélite de voz com a opção 'Gravar cenas pelos satélites' ligada."""
