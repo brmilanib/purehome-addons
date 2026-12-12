@@ -692,7 +692,11 @@ class Cerebro:
             s.mensagens.append({"role": "assistant", "content": msg.content})
 
             if msg.stop_reason == "refusal":
-                return self._final(s, "Desculpe, não posso ajudar com isso.")
+                # 12/12: "acender backlight" ligou a luz e, na hora de responder, o modelo recusou sem motivo. O que
+                # foi feito, foi feito: não dizer "não posso" depois de ter feito.
+                log.warning("O Claude recusou responder (rodada %d, %d ação(ões) já feita(s) neste pedido).",
+                            s.rodadas, s.acoes_turno)
+                return self._final(s, "Feito." if s.acoes_turno else "Desculpe, não posso ajudar com isso.")
             if msg.stop_reason == "pause_turn":  # a busca no servidor pausou: manda de volta para continuar
                 continue
             usos = [b for b in msg.content if b.type == "tool_use"]

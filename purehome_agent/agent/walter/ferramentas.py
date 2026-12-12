@@ -570,7 +570,10 @@ class Ferramentas:
             return "Não achei esse aparelho. Procure o entity_id com mapa_buscar."
         if eid.split(".")[0] not in ("light", "switch") or protegida(e) or _SENSIVEL.search(normalizar(f"{e.nome} {eid}")):
             return "Esse aparelho não pode virar luz de cômodo: só luz ou interruptor de luz. Não insista."
-        if eid.startswith("switch.") and re.search(r"tomada|socket|plug|outlet", normalizar(f"{e.nome} {eid} {e.aparelho}")):
+        texto = normalizar(f"{e.nome} {eid} {e.aparelho}")
+        # tomada só vira luz se o nome disser que é luz ("Backlight Tomada", "Tomada do abajur"): 12/12
+        if eid.startswith("switch.") and re.search(r"tomada|socket|plug|outlet", texto) and not (
+                e.led or re.search(r"backlight|abajur|luminaria|lustre|spot|arandela|pendente|\bluz(es)?\b|lampada", texto)):
             return ("Isso é uma tomada: se virar luz, 'apaga as luzes' desliga o que estiver ligado nela. Não mudei. "
                     "Explique e pare.")
         alvo = normalizar(str(a.get("comodo", "")))

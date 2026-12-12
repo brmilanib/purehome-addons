@@ -65,6 +65,7 @@ class MapaFalso:
             ent("switch.portao", "Portão", "Loja"),
             ent("switch.tomada_cafe", "Tomada da cafeteira", "Administrativo"),
             ent("cover.cortina", "Cortina", "Loja"),
+            ent("switch.backlight_socket_1", "Backlight Tomada", ""),
         )})
 
     async def atualizar(self, forcar: bool = False) -> Mapa:
@@ -107,6 +108,12 @@ class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
             r = await self.marcar(eid, "Administrativo")
             self.assertNotIn("Feito", r, eid)
         self.assertEqual((self.gravados(), self.mapa.ha.como_luz), ([], []))
+
+    async def test_tomada_com_nome_de_luz_e_sem_comodo_vira_luz(self) -> None:
+        r = await self.marcar("switch.backlight_socket_1", "Loja")  # 12/12: o backlight da loja, sem cômodo
+        self.assertIn("agora é luz do cômodo Loja", r)
+        self.assertEqual(self.gravados(), [{"entity_id": "switch.backlight_socket_1", "area_id": "loja"}])
+        self.assertEqual(self.mapa.ha.como_luz, ["switch.backlight_socket_1"])
 
     async def test_so_administrador(self) -> None:
         self.assertIn("administrador", await self.marcar("switch.lustre", "Administrativo", COMUM))
