@@ -12,6 +12,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -34,6 +35,12 @@ AGORA = datetime(2026, 12, 5, 10, 30, tzinfo=TZ)  # sábado
 
 def _iso(d: datetime) -> str:
     return d.astimezone(timezone.utc).isoformat()
+
+
+class _Relogio(datetime):
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:
+        return AGORA
 
 
 class HAClima(HAFalso):
@@ -146,6 +153,10 @@ class TestFerramentaTempo(Base):
         await super().asyncSetUp()
         self.ha = HAClima()
         self.ferr = Ferramentas(self.banco, ListaCompras(self.ha))
+        # a previsão de mentira tem datas fixas (5 a 9/12/2026): sem parar o relógio os testes quebram depois do dia 9
+        relogio = patch("agent.walter.clima.datetime", _Relogio)
+        relogio.start()
+        self.addCleanup(relogio.stop)
 
     async def test_definicao_e_execucao(self) -> None:
         nomes = [d["name"] for d in DEFINICOES]

@@ -124,7 +124,9 @@ class TestPadroes(BaseHabitos):
 class TestSugestao(BaseHabitos):
     async def test_sim_do_admin_cria_a_automacao_e_nao_oferece_de_novo(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
-        self.historico(bruno.id, DESLIGA_SPOT, [_dias_atras(d, 19, m) for d, m in ((1, 0), (2, 10), (3, 0), (4, 5))])
+        # 7 dias seguidos: sempre pega um fim de semana (com 4, sexta e sábado viravam "nos dias de semana")
+        self.historico(bruno.id, DESLIGA_SPOT, [_dias_atras(d, 19, m) for d, m in
+                                                ((1, 0), (2, 10), (3, 0), (4, 5), (5, 0), (6, 0), (7, 5))])
         cer, falso = await self.cerebro([
             msg([texto("Oi, Bruno! Percebi que todo dia por volta das 19h você pede 'desliga o spot'. Quer que eu faça "
                        "isso sozinho?")]),

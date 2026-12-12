@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.13
+
+- **Não oferece mais gravar cena.** No fim de um pedido composto o Walter perguntava "quer que eu grave isso como uma
+  cena?". A pergunta saiu do código: cena só com comando claro ("cria a cena show").
+- Testes: dois deles dependiam da data do dia (previsão do tempo com datas fixas; hábito que em sexta e sábado virava
+  "nos dias de semana") e passaram a falhar desde 11/12. Agora não dependem mais do calendário.
+
 ## 1.16.12
 
 - **Fala primeiro, faz em seguida.** Em comando ("liga", "apaga", "põe", "aumenta"...) o Walter responde logo
