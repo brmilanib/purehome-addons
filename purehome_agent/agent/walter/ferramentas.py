@@ -212,7 +212,8 @@ DEFINICOES: list[dict[str, Any]] = [
                        "mais de um candidato, pergunte qual. Só luz ou interruptor; nunca portão, porta, fechadura, "
                        "alarme nem tomada de aparelho.",
         "input_schema": _obj({"entity_id": {"type": "string"}, "comodo": {"type": "string"}}, ["entity_id", "comodo"]),
-        "strict": True,
+        # sem "strict": com mais uma ferramenta estrita a Anthropic recusa TODO pedido ("compiled grammar is too
+        # large", 12/12 13h18). O teto de estritas está no teste test_teto_de_ferramentas_estritas.
     },
     {
         "name": "automacao_responder",

@@ -122,6 +122,12 @@ class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
         d = next(d for d in DEFINICOES if d["name"] == "luz_do_comodo_marcar")
         self.assertEqual(d["input_schema"]["required"], ["entity_id", "comodo"])
 
+    def test_teto_de_ferramentas_estritas(self) -> None:
+        # 12/12: a 20ª ferramenta estrita fez a Anthropic recusar todos os pedidos ("compiled grammar is too large").
+        # Os testes usam um modelo de mentira e não pegam isso: ferramenta nova entra sem "strict".
+        self.assertLessEqual(sum(1 for d in DEFINICOES if d.get("strict")), 19)
+        self.assertNotIn("strict", next(d for d in DEFINICOES if d["name"] == "luz_do_comodo_marcar"))
+
 
 if __name__ == "__main__":
     unittest.main()

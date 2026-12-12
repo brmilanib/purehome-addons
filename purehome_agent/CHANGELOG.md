@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.15
+
+- **Conserto urgente da 1.16.14.** A ferramenta nova entrou em modo estrito e passou do limite da Anthropic: todo
+  pedido que ia para o Claude voltava com erro e o Walter respondia "não peguei essa". A ferramenta deixou de ser
+  estrita, e um teste trava o número de ferramentas estritas.
+
 ## 1.16.14
 
 - **Aprende por voz o que é luz de cada cômodo.** "Walter, o lustre faz parte das luzes do administrativo": ele grava
