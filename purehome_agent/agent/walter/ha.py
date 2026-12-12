@@ -22,7 +22,7 @@ class HACore(Protocol):
     async def salvar_script(self, object_id: str, config: dict[str, Any]) -> Any: ...
     async def salvar_automacao(self, object_id: str, config: dict[str, Any]) -> Any: ...
     async def definir_estado(self, entity_id: str, estado: str, atributos: dict[str, Any]) -> Any: ...
-    async def mostrar_como_luz(self, entity_id: str) -> None: ...
+    async def mostrar_como_luz(self, entity_id: str) -> str: ...
 
 
 class HACoreREST:
@@ -107,14 +107,15 @@ class HACoreREST:
         """Cria ou troca uma automação no automations.yaml (o HA recarrega as automações sozinho)."""
         return await self._req("POST", f"/config/automation/config/{object_id}", config)
 
-    async def mostrar_como_luz(self, entity_id: str) -> None:
+    async def mostrar_como_luz(self, entity_id: str) -> str:
         """Interruptor que é luz: cria a luz por cima dele (recurso nativo "mostrar como" do HA; o interruptor some
-        das listas e a luz herda o cômodo). O registro não tem isso pelo WebSocket, só pelo fluxo de configuração."""
+        das listas). Devolve o id da entrada criada. O registro não tem isso pelo WebSocket, só pelo fluxo de configuração."""
         fluxo = await self._req("POST", "/config/config_entries/flow", {"handler": "switch_as_x"})
         r = await self._req("POST", f"/config/config_entries/flow/{fluxo['flow_id']}",
                             {"entity_id": entity_id, "target_domain": "light", "invert": False})
         if r.get("type") != "create_entry":
             raise HAErro(f"mostrar {entity_id} como luz: {r.get('errors') or r.get('reason') or r.get('type')}")
+        return str((r.get("result") or {}).get("entry_id") or "")  # é também o unique_id da luz criada
 
     async def imagem(self, entity_id: str) -> bytes:
         """Foto atual de uma câmera (JPEG). Uma tentativa só: o vigia pede outra daqui a pouco."""
