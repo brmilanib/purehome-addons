@@ -105,9 +105,10 @@ BUSCA_WEB = {
 # "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
 PAREI = "Tá."
 # o pedido inteiro é só mandar calar ("para a música" não entra aqui: esse é um pedido normal)
-_PARAR = re.compile(
-    r"(?:pode )?(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
-    r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)(?: (?:jarvis|walter|luna))?(?: por favor)?")
+_CALAR = (r"(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
+          r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)")
+# "para, para" e "não, para" também (12/12: a palavra repetida ia para o Claude e demorava)
+_PARAR = re.compile(rf"(?:nao )?(?:pode )?{_CALAR}(?: {_CALAR}){{0,3}}(?: (?:jarvis|walter|luna))?(?: por favor)?")
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
