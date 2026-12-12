@@ -585,7 +585,14 @@ class Ferramentas:
             if normalizar(e.area) != alvo:
                 await _gravar_comodo(ws, eid, area["area_id"])
         if eid.startswith("switch."):
-            await self.mapa.ha.mostrar_como_luz(eid)
+            entrada = await self.mapa.ha.mostrar_como_luz(eid)
+            # a luz criada herda o cômodo do APARELHO, não o do interruptor: sem isto ela nasce sem cômodo e "as luzes
+            # da loja" não a pegam (12/12, backlight). A luz nova é a entidade da entrada que acabou de ser criada.
+            if entrada:
+                async with self.mapa.ws_factory() as ws:
+                    for r in await ws.call("config/entity_registry/list") or []:
+                        if r.get("config_entry_id") == entrada and r.get("area_id") != area["area_id"]:
+                            await _gravar_comodo(ws, r["entity_id"], area["area_id"])
         await self.mapa.atualizar(forcar=True)
         log.info("Walter marcou %s como luz do cômodo %s.", eid, area["name"])
         return f"Feito: {e.nome} agora é luz do cômodo {area['name']}. Confirme em uma frase curta."

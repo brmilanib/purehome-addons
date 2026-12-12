@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.17
+
+- **A luz ensinada por voz nasce no cômodo certo.** Ao ensinar "o backlight faz parte das luzes da loja", o cômodo ia
+  só para o interruptor; a luz criada por cima dele ficava sem cômodo e "as luzes da loja" não a pegavam. Agora o
+  cômodo é gravado também na luz nova.
+
 ## 1.16.16
 
 - **Não diz mais "não posso ajudar" depois de ter feito.** Às vezes o modelo recusa a resposta sem motivo depois de a

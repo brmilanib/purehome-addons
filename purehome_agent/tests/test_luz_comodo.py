@@ -31,8 +31,9 @@ class HA:
     def __init__(self) -> None:
         self.como_luz: list[str] = []
 
-    async def mostrar_como_luz(self, entity_id: str) -> None:
+    async def mostrar_como_luz(self, entity_id: str) -> str:
         self.como_luz.append(entity_id)
+        return "entrada-" + entity_id
 
 
 class WS:
@@ -49,6 +50,10 @@ class WS:
         self.chamadas.append((tipo, dados))
         if tipo == "config/area_registry/list":
             return [{"area_id": "loja", "name": "Loja"}, {"area_id": "adm", "name": "Administrativo"}]
+        if tipo == "config/entity_registry/list":  # as luzes que o "mostrar como luz" criou; nascem sem cômodo
+            return [{"entity_id": "light.backlight_tomada", "area_id": None,
+                     "config_entry_id": "entrada-switch.backlight_socket_1"},
+                    {"entity_id": "light.outra", "area_id": None, "config_entry_id": "entrada-x"}]
         return {}
 
 
@@ -112,7 +117,9 @@ class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
     async def test_tomada_com_nome_de_luz_e_sem_comodo_vira_luz(self) -> None:
         r = await self.marcar("switch.backlight_socket_1", "Loja")  # 12/12: o backlight da loja, sem cômodo
         self.assertIn("agora é luz do cômodo Loja", r)
-        self.assertEqual(self.gravados(), [{"entity_id": "switch.backlight_socket_1", "area_id": "loja"}])
+        # o cômodo vai no interruptor E na luz criada por cima dele (12/12: a luz nasceu sem cômodo); nunca em outra luz
+        self.assertEqual(self.gravados(), [{"entity_id": "switch.backlight_socket_1", "area_id": "loja"},
+                                           {"entity_id": "light.backlight_tomada", "area_id": "loja"}])
         self.assertEqual(self.mapa.ha.como_luz, ["switch.backlight_socket_1"])
 
     async def test_so_administrador(self) -> None:

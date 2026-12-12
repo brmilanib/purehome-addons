@@ -49,7 +49,7 @@ class CoreFalso:
             if request.path == "/core/api/config/config_entries/flow/f1":
                 recusa = corpo["entity_id"] == "switch.ja_e_luz"
                 return web.json_response({"type": "abort", "reason": "already_configured"} if recusa
-                                         else {"type": "create_entry"})
+                                         else {"type": "create_entry", "result": {"entry_id": "e1"}})
             return web.json_response({"service_response": {"ok": True}})
 
         app = web.Application()
@@ -112,7 +112,7 @@ class TestHACoreREST(unittest.IsolatedAsyncioTestCase):
 
     async def test_mostrar_interruptor_como_luz(self) -> None:
         ha, falso = await self.core([])
-        await ha.mostrar_como_luz("switch.lustre")
+        self.assertEqual(await ha.mostrar_como_luz("switch.lustre"), "e1")
         self.assertEqual([(m, c, b) for m, c, b, _ in falso.pedidos], [
             ("POST", "/core/api/config/config_entries/flow", {"handler": "switch_as_x"}),
             ("POST", "/core/api/config/config_entries/flow/f1",
