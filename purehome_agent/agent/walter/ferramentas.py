@@ -233,6 +233,7 @@ DEFINICOES: list[dict[str, Any]] = [
 NOMES = {d["name"] for d in DEFINICOES}
 MAX_DEPOIS_S = 3600
 _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
+_LUGAR_INTEIRO = re.compile(r"(?<![a-z])(loja|tudo)(?![a-z])")
 _ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
 _FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
 
@@ -554,6 +555,10 @@ class Ferramentas:
                 continue
             d = desfazer_passo(p)
             if d is None or self.mapa.checar(*d, False, self.mapa.adb_dos_paineis())[0] != "ok":
+                return False
+            # o mapa não pega "porta de rolo" nem script de loja ou de "tudo": rotina nunca mexe neles (12/12)
+            alvo = normalizar(str(d[2].get("entity_id") or ""))
+            if _SENSIVEL.search(alvo) or (d[0] == "script" and _LUGAR_INTEIRO.search(alvo)):
                 return False
         return True
 

@@ -109,6 +109,17 @@ class TestPadroes(BaseHabitos):
         self.assertIsNone(sugestao_para_oferecer(self.banco, None, False, date.today(), self.ferr.passos_seguros))
         self.assertEqual(self.banco.sugestoes(), [])
 
+    async def test_porta_de_rolo_loja_e_tudo_nunca_viram_automacao(self) -> None:
+        # revisão de 12/12: a trava de nomes não pegava "porta", nem script de loja ou de "tudo"
+        for eid in ("script.abrir_porta_rolo", "script.fechar_loja", "script.sala_desligar_tudo"):
+            self.ha.entidades.append({"entity_id": eid, "state": "off", "attributes": {"friendly_name": eid}})
+        await self.mapa.atualizar(forcar=True)
+        self.assertIn("script.fechar_loja", self.mapa.mapa.entidades)
+        for eid in ("script.abrir_porta_rolo", "script.fechar_loja", "script.sala_desligar_tudo"):
+            self.assertFalse(self.ferr.passos_seguros([{"action": "script.turn_on", "target": {"entity_id": eid}}]), eid)
+        self.assertTrue(self.ferr.passos_seguros([{"action": "script.turn_on",
+                                                   "target": {"entity_id": "script.telao_youtube"}}]))
+
 
 class TestSugestao(BaseHabitos):
     async def test_sim_do_admin_cria_a_automacao_e_nao_oferece_de_novo(self) -> None:
