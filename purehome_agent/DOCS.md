@@ -83,8 +83,8 @@ cuida da lista de compras, fala a previsão do tempo, pesquisa na internet e con
 | "Quais as notícias de hoje?", "quanto foi o jogo?" | Pesquisa na web (no máximo 2 buscas por pergunta) e responde citando a fonte. Precisa da opção **Pesquisa na internet** ligada. |
 | "Abre o YouTube na TV do escritório", "liga a tomada do painel" | Procura no **mapa da casa** e usa o mesmo comando do botão do painel, a cena, o script ou o serviço do aparelho. |
 | "Abre o portão" (pelo mapa) | Antes de agir, pergunta "Posso abrir o portão?". Só age com o sim. |
-| "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" | Executa os passos em ordem. Se a TV estiver desligada na tomada, liga, espera ela voltar (até uns 2 minutos) e segue sozinho. No fim pergunta se quer gravar como cena. |
-| "Sim, grava como Show" | Cria o script "Walter · Show", com rótulo Walter e exposto ao Assist. Só administradores do HA (veja abaixo). |
+| "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" | Executa os passos em ordem. Se a TV estiver desligada na tomada, liga, espera ela voltar (até uns 2 minutos) e segue sozinho. Não oferece gravar como cena. |
+| "Cria a cena Show" (com todas as letras) | Cria o script "Walter · Show", com rótulo Walter e exposto ao Assist. Só administradores do HA (veja abaixo). |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
 satélites de voz respeitam isso).

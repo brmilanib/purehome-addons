@@ -1,7 +1,7 @@
 """Testes da 1.4.0: pedido composto (acoes_executar), aparelho atrás de tomada e gravação como cena (cena_gravar).
 
 Cenário de aceite (nomes inventados): "liga o painel, põe no YouTube o show ao vivo em volume médio e deixa só os
-LEDs" e, no fim, "quer que eu grave isso como uma cena?". A TV fica indisponível até a tomada ligar e só volta depois
+LEDs" e, depois, "cria a cena show" (cena só com comando claro, nunca oferecida). A TV fica indisponível até a tomada ligar e só volta depois
 de recarregar a integração, como a androidtv faz de verdade.
 
 Rodar (na pasta purehome_agent):  python -m unittest discover -s tests -v
@@ -602,14 +602,14 @@ class TestAcoes(Base):
         self.montar(HACasa(tv_disponivel=True))
         cer, _ = await self.cerebro([
             msg([uso("t1", "acoes_executar", {"passos": PASSOS, "confirmado": False})], "tool_use"),
-            msg([texto("Pronto. Quer que eu grave isso como uma cena? Qual nome?")]),
+            msg([texto("Pronto.")]),
             msg([uso("t2", "cena_gravar", {"nome": "Show", "confirmado": True})], "tool_use"),
             msg([texto("Gravei a cena Show.")]),
         ])
         r = await cer.conversar("c1", "liga o painel e põe o show", [LUZ], usuario={"id": "u1", "nome": "A",
                                                                                     "admin": True})
-        self.assertEqual(r, Resposta("Pronto. Quer que eu grave isso como uma cena? Qual nome?", True))
-        r = await cer.conversar("c1", "sim, show", [LUZ], usuario={"id": "u1", "nome": "A", "admin": True})
+        self.assertEqual(r, Resposta("Pronto.", False))
+        r = await cer.conversar("c1", "cria a cena show", [LUZ], usuario={"id": "u1", "nome": "A", "admin": True})
         self.assertEqual(r, Resposta("Gravei a cena Show.", False))
         self.assertIn("walter_show", self.ha.scripts)
 

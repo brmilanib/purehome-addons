@@ -56,7 +56,6 @@ MAX_TOKENS_GRANDE = 12000  # resposta cortada (pedido composto com thinking): re
 SO_LEITURA = frozenset({"mapa_buscar", "luzes_comodo", "memoria_buscar", "compras_ler", "tempo_previsao"})
 # ferramentas próprias que mexem na casa e contam como hábito (1.6.0)
 HABITO = frozenset({"acoes_executar", "servico_chamar", "atalho_executar"})
-PERGUNTA_CENA = "Quer que eu grave isso como uma cena? Qual nome?"
 # a resposta diz que fez algo na casa
 DISSE_QUE_FEZ = re.compile(r"^\W*(pronto|feito|prontinho)\b|\b(liguei|desliguei|apaguei|acendi|coloquei|abri|fechei|"
                            r"ajustei|deixei|executei|toquei|aumentei|diminu[ií]|baixei|subi)\b", re.IGNORECASE)
@@ -151,7 +150,6 @@ class _Sessao:
     comando: str = ""                     # frase deste pedido (sem a palavra de ativação)
     habito: list[dict[str, Any]] = field(default_factory=list)  # passos que mudaram a casa neste pedido
     habito_cru: list[str] = field(default_factory=list)         # ações do Assist que o mapa não traduziu
-    oferecer_cena: bool = False           # pedido composto deu certo: perguntar se grava como cena
     conversa_id: str = ""
     # rodada aguardando resultados do HA: ordem dos tool_use e resultados próprios já calculados
     pendente_id: str | None = None
@@ -247,7 +245,7 @@ class Cerebro:
         s.rodadas = 0
         s.ha_feitas, s.prompt_ha = [], prompt_ha
         s.acoes_turno, s.cobrado, s.ampliado = 0, False, False
-        s.comando, s.habito, s.habito_cru, s.oferecer_cena = comando, [], [], False
+        s.comando, s.habito, s.habito_cru = comando, [], []
         s.quem.pedido, s.conversa_id = comando, conversa_id
         s.turnos += 1
         log.info("Pedido (%s): %s", conversa_id[:8], comando[:300])
@@ -733,9 +731,6 @@ class Cerebro:
                                 s.habito += passos
                             else:
                                 s.habito_cru.append(chave_crua(b.name, args))
-                        if b.name == "acoes_executar" and conteudo.startswith(("Feito", "Começou")) and \
-                                len([p for p in s.habito if "action" in p]) >= 2:
-                            s.oferecer_cena = True
                 else:
                     barrado = self._identidade_assist(s, b.name, args)
                     if barrado:
@@ -866,12 +861,8 @@ class Cerebro:
     def _final(self, s: _Sessao, texto: str) -> Resposta:
         texto = texto.strip()
         if s.acoes_turno:
+            # nada de "quer que eu grave como cena?" (11/12): cena só com comando claro da pessoa
             self._registrar_habito(s)
-            # pedido composto que deu certo: a pergunta de gravar a cena não depende do modelo lembrar
-            if s.oferecer_cena and texto and texto != NAO_CONSEGUI and not texto.endswith("?") \
-                    and "cena" not in normalizar(texto) and self.ferramentas.pode_gravar(s.quem):
-                texto = f"{texto} {PERGUNTA_CENA}"
-        s.oferecer_cena = False
         if texto in (NAO_CONSEGUI, ENROLEI):
             self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
         if s.comando and not e_correcao(s.comando):
