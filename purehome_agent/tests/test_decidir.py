@@ -119,6 +119,21 @@ class TestDecidir(Base):
         self.assertTrue(any("input_number.set_value em input_number.volume_telao com value=50" in x
                             and "não teclas" in x for x in linhas), linhas)
 
+    async def test_aumenta_sem_numero_e_um_passo(self) -> None:  # caso real de 09/12: pulou para 85%
+        self._barra()
+        cer = await self._cerebro()
+        linhas = cer.decisoes(Quem(area="Estúdio"), "Aumenta o volume do telão.")
+        self.assertTrue(any("passo de 10 pontos" in x and "input_number.volume_telao" in x for x in linhas), linhas)
+        linhas = cer.decisoes(Quem(area="Estúdio"), "Abaixar o volume do telão para 20%.")
+        self.assertFalse(any("passo de 10 pontos" in x for x in linhas), linhas)  # com número vale o número
+        self.assertTrue(any("value=20" in x for x in linhas), linhas)
+        self.assertTrue(any("passo de 10" in x for x in cer.decisoes(Quem(area="Estúdio"), "Aumenta o volume do telão 2.")))
+        self.assertIsNone(self.mapa.decidir_volume("deixa o volume mais alto"))
+        self.assertTrue(any("passo de 10" in x for x in cer.decisoes(Quem(area="Estúdio"), "deixa o volume mais alto")))
+        for frase in ("Aumenta o volume do telão em 5 pontos.", "Abaixa a persiana e liga o som.",
+                      "aumenta o volume para cinquenta por cento"):
+            self.assertFalse(any("passo de 10 pontos" in x for x in cer.decisoes(Quem(area="Estúdio"), frase)), frase)
+
     def test_prompt(self) -> None:
         self.assertIn("Decidido para este pedido", montar_sistema("walter"))
 
