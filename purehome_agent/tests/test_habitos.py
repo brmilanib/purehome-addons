@@ -1,5 +1,5 @@
 """Testes da 1.6.0: registro de uso, favoritos, padrões que viram sugestão de automação (só com o sim de um
-administrador) e a pergunta de gravar a cena no fim de um pedido composto. Nomes inventados.
+administrador) e, desde 12/12, nenhuma oferta de cena no fim de um pedido composto. Nomes inventados.
 
 Rodar (na pasta purehome_agent):  python -m unittest discover -s tests -v
 """
@@ -16,7 +16,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.walter.cerebro import PERGUNTA_CENA, PedidoFerramentas  # noqa: E402
+from agent.walter.cerebro import PedidoFerramentas  # noqa: E402
 from agent.walter.ferramentas import Ferramentas  # noqa: E402
 from agent.walter.ha import ListaCompras  # noqa: E402
 from agent.walter.habitos import chave, detectar  # noqa: E402
@@ -109,11 +109,24 @@ class TestPadroes(BaseHabitos):
         self.assertIsNone(sugestao_para_oferecer(self.banco, None, False, date.today(), self.ferr.passos_seguros))
         self.assertEqual(self.banco.sugestoes(), [])
 
+    async def test_porta_de_rolo_loja_e_tudo_nunca_viram_automacao(self) -> None:
+        # revisão de 12/12: a trava de nomes não pegava "porta", nem script de loja ou de "tudo"
+        for eid in ("script.abrir_porta_rolo", "script.fechar_loja", "script.sala_desligar_tudo"):
+            self.ha.entidades.append({"entity_id": eid, "state": "off", "attributes": {"friendly_name": eid}})
+        await self.mapa.atualizar(forcar=True)
+        self.assertIn("script.fechar_loja", self.mapa.mapa.entidades)
+        for eid in ("script.abrir_porta_rolo", "script.fechar_loja", "script.sala_desligar_tudo"):
+            self.assertFalse(self.ferr.passos_seguros([{"action": "script.turn_on", "target": {"entity_id": eid}}]), eid)
+        self.assertTrue(self.ferr.passos_seguros([{"action": "script.turn_on",
+                                                   "target": {"entity_id": "script.telao_youtube"}}]))
+
 
 class TestSugestao(BaseHabitos):
     async def test_sim_do_admin_cria_a_automacao_e_nao_oferece_de_novo(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
-        self.historico(bruno.id, DESLIGA_SPOT, [_dias_atras(d, 19, m) for d, m in ((1, 0), (2, 10), (3, 0), (4, 5))])
+        # 7 dias seguidos: sempre pega um fim de semana (com 4, sexta e sábado viravam "nos dias de semana")
+        self.historico(bruno.id, DESLIGA_SPOT, [_dias_atras(d, 19, m) for d, m in
+                                                ((1, 0), (2, 10), (3, 0), (4, 5), (5, 0), (6, 0), (7, 5))])
         cer, falso = await self.cerebro([
             msg([texto("Oi, Bruno! Percebi que todo dia por volta das 19h você pede 'desliga o spot'. Quer que eu faça "
                        "isso sozinho?")]),
@@ -241,7 +254,7 @@ PASSOS_CENA = [
 ]
 
 
-class TestPerguntaCena(BaseHabitos):
+class TestSemOfertaDeCena(BaseHabitos):
     async def _pedido(self, resposta: str, passos: list[dict[str, Any]], usuario: dict[str, Any] | None) -> str:
         cer, _ = await self.cerebro([
             msg([uso("t1", "acoes_executar", {"passos": passos, "confirmado": False})], "tool_use"),
@@ -250,23 +263,10 @@ class TestPerguntaCena(BaseHabitos):
         r = await cer.conversar("c1", "apaga o spot e liga o LED da mesa", [], usuario=usuario)
         return r.texto
 
-    async def test_pedido_composto_pergunta_se_grava(self) -> None:
+    async def test_pedido_composto_nao_oferece_cena(self) -> None:
+        # 11/12: "liga o show no telão e deixa só os LEDs" terminou em "quer que eu grave isso como uma cena?"
         t = await self._pedido("Pronto, apaguei o spot e liguei o LED.", PASSOS_CENA, ADMIN)
-        self.assertEqual(t, f"Pronto, apaguei o spot e liguei o LED. {PERGUNTA_CENA}")
-
-    async def test_nao_repete_quando_o_modelo_ja_perguntou(self) -> None:
-        t = await self._pedido("Pronto. Quer que eu grave isso como uma cena? Qual nome?", PASSOS_CENA, ADMIN)
-        self.assertEqual(t.count("cena"), 1)
-
-    async def test_um_passo_so_nao_pergunta(self) -> None:
-        t = await self._pedido("Pronto, apaguei o spot.", PASSOS_CENA[:1], ADMIN)
-        self.assertNotIn("cena", t)
-
-    async def test_quem_nao_pode_gravar_nao_ouve_a_pergunta(self) -> None:
-        t = await self._pedido("Pronto.", PASSOS_CENA, {"id": "u-ana", "nome": "ana", "admin": False})
-        self.assertEqual(t, "Pronto.")
-        t = await self._pedido("Pronto.", PASSOS_CENA, None)  # satélite com a opção desligada
-        self.assertEqual(t, "Pronto.")
+        self.assertEqual(t, "Pronto, apaguei o spot e liguei o LED.")
 
     def test_prompt(self) -> None:
         s = montar_sistema("walter")
