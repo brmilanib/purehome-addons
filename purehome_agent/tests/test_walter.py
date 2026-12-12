@@ -414,6 +414,16 @@ class TestCerebro(Base):
         await cer.conversar("c2", "Para a música", [])  # pedido normal: segue para o modelo
         self.assertEqual(len(falso.pedidos), 2)
 
+    async def test_recusa_do_modelo_depois_de_fazer_nao_vira_nao_posso(self) -> None:
+        # 12/12: "acender backlight" ligou a luz e o modelo recusou na resposta: o Walter disse "não posso ajudar"
+        cer, _ = await self.cerebro([
+            msg([uso("t1", "compras_adicionar", {"itens": ["leite"]})], "tool_use"),
+            msg([], "refusal"),
+        ])
+        self.assertEqual((await cer.conversar("c1", "põe leite na lista", [])).texto, "Feito.")
+        cer, _ = await self.cerebro([msg([], "refusal")])
+        self.assertEqual((await cer.conversar("c2", "qualquer coisa", [])).texto, "Desculpe, não posso ajudar com isso.")
+
     def test_frases_que_nao_sao_parar(self) -> None:
         from agent.walter.cerebro import mandou_parar
         for frase in ("Para a música", "Parabéns", "Chega mais perto", "Liga o ar para 24", "Para de tocar"):

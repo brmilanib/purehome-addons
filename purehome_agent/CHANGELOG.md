@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.16
+
+- **Não diz mais "não posso ajudar" depois de ter feito.** Às vezes o modelo recusa a resposta sem motivo depois de a
+  ação dar certo ("acender backlight" ligou a luz e o Walter disse que não podia). Agora, se a ação foi feita, ele
+  responde "Feito." e a recusa fica registrada no log.
+- **Tomada que é luz pode ser ensinada como luz do cômodo** quando o nome diz que é luz ("Backlight Tomada", "Tomada
+  do abajur"). Tomada de aparelho continua barrada.
+
 ## 1.16.15
 
 - **Conserto urgente da 1.16.14.** A ferramenta nova entrou em modo estrito e passou do limite da Anthropic: todo
