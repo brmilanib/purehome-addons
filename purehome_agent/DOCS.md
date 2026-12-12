@@ -85,6 +85,7 @@ cuida da lista de compras, fala a previsão do tempo, pesquisa na internet e con
 | "Abre o portão" (pelo mapa) | Antes de agir, pergunta "Posso abrir o portão?". Só age com o sim. |
 | "Liga o painel, põe o show no YouTube em volume médio e deixa só os LEDs" | Executa os passos em ordem. Se a TV estiver desligada na tomada, liga, espera ela voltar (até uns 2 minutos) e segue sozinho. Não oferece gravar como cena. |
 | "Cria a cena Show" (com todas as letras) | Cria o script "Walter · Show", com rótulo Walter e exposto ao Assist. Só administradores do HA (veja abaixo). |
+| "O lustre faz parte das luzes do administrativo" | Grava o cômodo do aparelho no Home Assistant e, se for interruptor, passa a mostrá-lo como luz. Só administradores. Portão, porta, fechadura, alarme e tomada nunca viram luz. |
 
 Quando o Walter termina a frase com pergunta, o assistente continua ouvindo (o card `purehome-walter-card` e os
 satélites de voz respeitam isso).

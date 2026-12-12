@@ -1,0 +1,127 @@
+"""Ensinar por voz que um aparelho é luz de um cômodo (1.16.14): "o lustre faz parte das luzes do administrativo".
+
+Em 12/12 "acende as luzes do administrativo" deixou o lustre apagado: ele era interruptor e estava no cômodo errado.
+A ferramenta grava o cômodo e mostra o interruptor como luz no Home Assistant. Nomes inventados.
+
+Rodar (na pasta purehome_agent):  python -m unittest tests.test_luz_comodo -v
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agent.walter.conhecer import Quem  # noqa: E402
+from agent.walter.ferramentas import DEFINICOES, Ferramentas  # noqa: E402
+from agent.walter.ha import ListaCompras  # noqa: E402
+from agent.walter.mapa import Entidade, Mapa  # noqa: E402
+
+ADMIN = Quem(ha_user_id="u1", ha_admin=True)
+COMUM = Quem(ha_user_id="u2", ha_admin=False)
+
+
+def ent(eid: str, nome: str, area: str) -> Entidade:
+    return Entidade(eid, nome, area, nome, [], "off", True)
+
+
+class HA:
+    def __init__(self) -> None:
+        self.como_luz: list[str] = []
+
+    async def mostrar_como_luz(self, entity_id: str) -> None:
+        self.como_luz.append(entity_id)
+
+
+class WS:
+    def __init__(self, chamadas: list[tuple[str, dict[str, Any]]]) -> None:
+        self.chamadas = chamadas
+
+    async def __aenter__(self) -> "WS":
+        return self
+
+    async def __aexit__(self, *a: Any) -> None:
+        return None
+
+    async def call(self, tipo: str, **dados: Any) -> Any:
+        self.chamadas.append((tipo, dados))
+        if tipo == "config/area_registry/list":
+            return [{"area_id": "loja", "name": "Loja"}, {"area_id": "adm", "name": "Administrativo"}]
+        return {}
+
+
+class MapaFalso:
+    def __init__(self) -> None:
+        self.ha = HA()
+        self.chamadas: list[tuple[str, dict[str, Any]]] = []
+        self.ws_factory = lambda: WS(self.chamadas)
+        self.atualizou = 0
+        self.mapa = Mapa(areas=["Loja", "Administrativo"], entidades={e.entity_id: e for e in (
+            ent("switch.lustre", "Lustre", "Loja"),
+            ent("light.pendente", "Pendente", "Loja"),
+            ent("switch.spot", "Spot", "Administrativo"),
+            ent("switch.portao", "Portão", "Loja"),
+            ent("switch.tomada_cafe", "Tomada da cafeteira", "Administrativo"),
+            ent("cover.cortina", "Cortina", "Loja"),
+        )})
+
+    async def atualizar(self, forcar: bool = False) -> Mapa:
+        self.atualizou += 1
+        return self.mapa
+
+
+class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.mapa = MapaFalso()
+        self.ferr = Ferramentas(object(), ListaCompras(self.mapa.ha), mapa=self.mapa)  # type: ignore[arg-type]
+
+    async def marcar(self, eid: str, comodo: str, quem: Quem = ADMIN) -> str:
+        r, erro = await self.ferr.executar("luz_do_comodo_marcar", {"entity_id": eid, "comodo": comodo}, quem)
+        self.assertFalse(erro)
+        return r
+
+    def gravados(self) -> list[dict[str, Any]]:
+        return [d for t, d in self.mapa.chamadas if t == "config/entity_registry/update"]
+
+    async def test_interruptor_de_outro_comodo_muda_de_comodo_e_vira_luz(self) -> None:
+        r = await self.marcar("switch.lustre", "administrativo")
+        self.assertIn("Lustre agora é luz do cômodo Administrativo", r)
+        self.assertEqual(self.gravados(), [{"entity_id": "switch.lustre", "area_id": "adm"}])
+        self.assertEqual(self.mapa.ha.como_luz, ["switch.lustre"])
+        self.assertEqual(self.mapa.atualizou, 1)  # o mapa novo vale já no próximo pedido
+
+    async def test_luz_so_muda_de_comodo(self) -> None:
+        await self.marcar("light.pendente", "Administrativo")
+        self.assertEqual(self.gravados(), [{"entity_id": "light.pendente", "area_id": "adm"}])
+        self.assertEqual(self.mapa.ha.como_luz, [])
+
+    async def test_interruptor_ja_no_comodo_so_vira_luz(self) -> None:
+        await self.marcar("switch.spot", "administrativo")
+        self.assertEqual(self.gravados(), [])
+        self.assertEqual(self.mapa.ha.como_luz, ["switch.spot"])
+
+    async def test_portao_tomada_e_cortina_nunca_viram_luz(self) -> None:
+        for eid in ("switch.portao", "switch.tomada_cafe", "cover.cortina"):
+            r = await self.marcar(eid, "Administrativo")
+            self.assertNotIn("Feito", r, eid)
+        self.assertEqual((self.gravados(), self.mapa.ha.como_luz), ([], []))
+
+    async def test_so_administrador(self) -> None:
+        self.assertIn("administrador", await self.marcar("switch.lustre", "Administrativo", COMUM))
+        self.assertIn("administrador", await self.marcar("switch.lustre", "Administrativo", Quem()))  # satélite
+        self.assertEqual((self.gravados(), self.mapa.ha.como_luz), ([], []))
+
+    async def test_comodo_ou_aparelho_que_nao_existe(self) -> None:
+        self.assertIn("Não existe o cômodo", await self.marcar("switch.lustre", "Varanda"))
+        self.assertIn("mapa_buscar", await self.marcar("switch.nao_existe", "Loja"))
+        self.assertEqual((self.gravados(), self.mapa.ha.como_luz), ([], []))
+
+    def test_definicao(self) -> None:
+        d = next(d for d in DEFINICOES if d["name"] == "luz_do_comodo_marcar")
+        self.assertEqual(d["input_schema"]["required"], ["entity_id", "comodo"])
+
+
+if __name__ == "__main__":
+    unittest.main()

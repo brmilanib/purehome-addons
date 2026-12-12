@@ -44,6 +44,12 @@ class CoreFalso:
                 return web.Response(status=404, text="Entity not found.")
             if request.path == "/core/api/states":
                 return web.json_response([{"entity_id": "light.sala"}])
+            if request.path == "/core/api/config/config_entries/flow":
+                return web.json_response({"flow_id": "f1", "type": "form"})
+            if request.path == "/core/api/config/config_entries/flow/f1":
+                recusa = corpo["entity_id"] == "switch.ja_e_luz"
+                return web.json_response({"type": "abort", "reason": "already_configured"} if recusa
+                                         else {"type": "create_entry"})
             return web.json_response({"service_response": {"ok": True}})
 
         app = web.Application()
@@ -103,6 +109,17 @@ class TestHACoreREST(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([p[:3] for p in falso.pedidos], [
             ("POST", "/core/api/services/weather/get_forecasts?return_response",
              {"entity_id": "weather.x", "type": "daily"})] * 2)
+
+    async def test_mostrar_interruptor_como_luz(self) -> None:
+        ha, falso = await self.core([])
+        await ha.mostrar_como_luz("switch.lustre")
+        self.assertEqual([(m, c, b) for m, c, b, _ in falso.pedidos], [
+            ("POST", "/core/api/config/config_entries/flow", {"handler": "switch_as_x"}),
+            ("POST", "/core/api/config/config_entries/flow/f1",
+             {"entity_id": "switch.lustre", "target_domain": "light", "invert": False}),
+        ])
+        with self.assertRaisesRegex(HAErro, "already_configured"):
+            await ha.mostrar_como_luz("switch.ja_e_luz")
 
     async def test_estado_de_uma_entidade(self) -> None:
         ha, falso = await self.core([502])
