@@ -279,6 +279,44 @@ class TestNoCerebro(Base):
                             usuario={"id": "u-bruno", "nome": "Bruno", "admin": True})
         self.assertEqual(modelo.pedidos, [])
 
+    async def test_preferencia_pessoal_de_outro_assunto_nao_tira_o_atalho(self) -> None:
+        # 12/12: o cadastro gravou "prefere respostas curtas" e "Ligar luz diretoria." passou a ir pelo Claude
+        cer, claude = await self.cerebro([])
+        modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Sanca"})])
+        cer.rapido = Rapido(modelo)
+        ana = self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")
+        self.banco.lembrar("Prefere respostas curtas e diretas, no máximo duas frases.", "preferencia", ana.id)
+        self.banco.lembrar("Gosta do escritório a 23 graus.", "preferencia", ana.id)
+        r = await cer.conversar("c1", "Acende a sanca.", FERR, CTX,
+                                usuario={"id": "u-ana", "nome": "Ana", "admin": True})
+        self.assertIsInstance(r, PedidoFerramentas)
+        self.assertEqual(len(modelo.pedidos), 1)
+        self.assertEqual(claude.pedidos, [])
+
+    async def test_preferencia_pessoal_do_mesmo_assunto_fica_com_o_claude(self) -> None:
+        # "23 graus" fala do ar: "ligar o ar da diretoria" segue pelo Claude, que liga já na temperatura dela
+        cer, claude = await self.cerebro([msg([texto("Ligado em 23.")])])
+        modelo = ModeloFalso([])
+        cer.rapido = Rapido(modelo)
+        ana = self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")
+        self.banco.lembrar("Gosta do escritório a 23 graus.", "preferencia", ana.id)
+        await cer.conversar("c1", "Ligar o ar da diretoria.", FERR, CTX,
+                            usuario={"id": "u-ana", "nome": "Ana", "admin": True})
+        self.assertEqual(modelo.pedidos, [])
+
+    async def test_com_preferencia_pessoal_a_frase_nao_vira_decorada_da_casa(self) -> None:
+        # revisão de 13/12: o Claude aplica o gosto de uma pessoa; decorar a frase passaria esse gosto para todos
+        from test_walter import uso
+
+        cer, claude = await self.cerebro([msg([uso("t1", "intent__HassTurnOn", {"name": "Sanca"})], "tool_use"),
+                                          msg([texto("Acesa.")])])
+        cer.rapido = Rapido(ModeloFalso(['{"rota": "claude"}']))
+        ana = self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")
+        self.banco.lembrar("Prefere respostas curtas.", "preferencia", ana.id)
+        r = await cer.conversar("c1", "Acende a sanca.", FERR, CTX, usuario={"id": "u-ana", "nome": "Ana", "admin": True})
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {"success": True}, "erro": False}])
+        self.assertEqual(dict(cer.rapido.frases), {})
+
     async def test_comando_simples_nao_passa_pelo_claude_e_a_frase_fica_lembrada(self) -> None:
         cer, claude = await self.cerebro([])
         modelo = ModeloFalso([decisao("intent__HassTurnOn", {"name": "Escritório"})])
@@ -440,6 +478,10 @@ class TestNaDuvidaPergunta(Base):
         self.assertFalse(c("script__diretoria_desligar_luzes", "desliga as luzes do administrativo.", regras))
         self.assertFalse(c("script__diretoria_desligar_luzes", "apaga as luzes da loja", regras))
         self.assertTrue(c("script__diretoria_desligar_luzes", "apaga as luzes do escritório", regras))
+        # 13/12 (achado da revisão do dia anterior): palavra comum numa memória ("pode") não cita a loja; loja e portão só ditos pela pessoa
+        self.assertFalse(c("script__fechar_loja", "Pode fechar, já saí.", "- O gerente pode fechar a loja sozinho."))
+        self.assertFalse(c("script__fechar_loja", "fechei", regras))  # apelido ensinado: o Claude decide
+        self.assertFalse(c("script__abrir_portao", "abre o portãozinho", "- Portãozinho é o portão social."))
 
     async def test_o_atalho_nao_fecha_a_loja_sem_a_pessoa_falar_loja(self) -> None:
         r = Rapido(ModeloFalso([decisao("script__fechar_loja", {}, 1.0), decisao("script__fechar_loja", {}, 1.0)]))

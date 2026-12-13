@@ -71,6 +71,7 @@ class MapaFalso:
             ent("switch.tomada_cafe", "Tomada da cafeteira", "Administrativo"),
             ent("cover.cortina", "Cortina", "Loja"),
             ent("switch.backlight_socket_1", "Backlight Tomada", ""),
+            ent("switch.tomada_geladeira", "Tomada pendente da geladeira", "Loja"),
         )})
 
     async def atualizar(self, forcar: bool = False) -> Mapa:
@@ -109,7 +110,8 @@ class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.mapa.ha.como_luz, ["switch.spot"])
 
     async def test_portao_tomada_e_cortina_nunca_viram_luz(self) -> None:
-        for eid in ("switch.portao", "switch.tomada_cafe", "cover.cortina"):
+        # "pendente" é luz, mas a geladeira no nome manda (revisão de 13/12): "apaga as luzes" não pode desligá-la
+        for eid in ("switch.portao", "switch.tomada_cafe", "cover.cortina", "switch.tomada_geladeira"):
             r = await self.marcar(eid, "Administrativo")
             self.assertNotIn("Feito", r, eid)
         self.assertEqual((self.gravados(), self.mapa.ha.como_luz), ([], []))

@@ -31,7 +31,7 @@ from typing import Any
 
 import anthropic
 
-from .aprender import Aprendizado, aprender, texto_combinados
+from .aprender import Aprendizado, aprender, preferencia_do_pedido, texto_combinados
 from .banco import Banco
 from .erros import AVISO_CORRECAO, e_correcao
 from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA,
@@ -475,9 +475,13 @@ class Cerebro:
                     log.warning("Ar: não consegui ligar %s antes da temperatura: %s", e.entity_id, ex)
         return None
 
-    def _tem_combinado_pessoal(self, s: _Sessao) -> bool:
-        """Quem fala tem preferências só dela ("comigo é só o abajur"): o atalho não as conhece, fica com o Claude."""
-        return s.quem.pessoa_id is not None and any(m.pessoa_id for m in self.banco.combinados(s.quem.pessoa_id))
+    def _tem_combinado_pessoal(self, s: _Sessao, qualquer: bool = False) -> bool:
+        """Quem fala tem preferência só dela sobre este pedido ("comigo é só o abajur"): o atalho não a conhece, fica
+        com o Claude. Preferência de outro assunto ("prefere respostas curtas") não tira o atalho (13/12); gatilho
+        pessoal sempre tira. `qualquer`: qualquer combinado pessoal conta (para não decorar a frase para a casa toda)."""
+        return s.quem.pessoa_id is not None and any(
+            m.pessoa_id and (qualquer or m.categoria == "gatilho" or preferencia_do_pedido(m.texto, s.comando))
+            for m in self.banco.combinados(s.quem.pessoa_id, limite=-1))  # todos: um antigo também vale
 
     def busca_liberada(self, agora: datetime | None = None) -> bool:
         """Busca ligada nesta casa e ainda abaixo do limite de hoje (dia local, desde a meia-noite)."""
@@ -876,7 +880,7 @@ class Cerebro:
         # mais: da próxima vez a mesma frase vai direto (1.13.0)
         if (self.rapido is not None and s.turnos == 1 and len(s.ha_feitas) == 1 and not s.ha_feitas[0][2]
                 and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")
-                and not self._tem_combinado_pessoal(s)):
+                and not self._tem_combinado_pessoal(s, qualquer=True)):
             self.rapido.aprender_do_claude(s.comando, s.quem.area, s.ha_feitas[0][0], s.ha_feitas[0][1], texto)
         if s.comando:
             origem, feito = s.pelo_rapido or ("", "")

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from .banco import Banco, Lembranca, normalizar
 from .mapa import SENSIVEIS_NOMES
+from .rapido import _singular
 
 # "fala mais curto", "não me chama de senhor", "prefiro...", "da próxima vez..." (texto sem acento e minúsculo).
 # Só o que fala do jeito do assistente ou de um gosto duradouro; "fala mais alto a TV" e "para de tocar" não entram.
@@ -36,6 +37,42 @@ _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\bportas?\b|\bcerca\b|\btrav
 # coisas momentâneas que parecem preferência mas são pedido para agora
 _MOMENTANEO = re.compile(r"\b(?:volume|tv|televisao|som|musica|video|caixa|luz|luzes|ar)\b.*\bmais\s+alto\b"
                          r"|\bmais\s+alto\b.*\b(?:volume|tv|televisao|som|musica|video|caixa)\b")
+
+# Preferência pessoal de outro assunto ("prefere respostas curtas") não tira o atalho de quem fala (13/12): no
+# 12/12 bastou o cadastro gravar isso para todos os pedidos daquela pessoa irem pelo Claude, inclusive os decorados.
+_VAZIAS = frozenset("o a os as de da do das dos em no na nos nas um uma uns umas e que com por para pra pro me eu ele "
+                    "ela voce".split())
+_ASSUNTOS = (  # palavras diferentes do mesmo assunto: "23 graus" fala do "ar"; "só o abajur" fala da "luz"
+    frozenset("ar condicionado arcondicionado grau temperatura frio quente calor gelado gelar fresco climatizador "
+              "ventilador".split()),
+    frozenset("luz lampada abajur luminaria led fita lustre pendente spot sanca backlight acend apag iluminacao claro "
+              "claridade escuro plafon".split()),
+    frozenset("som volume musica tv televisao telao caixa".split()),
+    frozenset("cortina persiana".split()),
+)
+# verbo em qualquer forma vira o radical: "desligue" e "desliga" são a mesma palavra ("deslig" antes de "lig")
+_VERBO = re.compile(r"^(deslig|lig|acend|apag|abr|fech|tranc|destranc|aument|diminu|baix|desce|sob)\w*")
+# preferência ou pedido que toca portão, porta, fechadura, alarme, a loja ou "tudo": sempre com o Claude
+_CUIDADO = re.compile(_SENSIVEL.pattern + r"|\b(?:loja|tudo)\b")
+
+
+def _termos(texto: str) -> set[str]:
+    termos = set()
+    for p in re.sub(r"[^\w\s]", " ", normalizar(texto)).split():
+        if p in _VAZIAS or (len(p) < 3 and p not in ("ar", "tv")):
+            continue
+        v = _VERBO.match(p)
+        termos.add(v.group(1) if v else _singular(p))
+    return termos
+
+
+def preferencia_do_pedido(preferencia: str, pedido: str) -> bool:
+    """A preferência fala do pedido (palavra em comum ou mesmo assunto)? Na dúvida, sim: o Claude é quem a conhece."""
+    if _CUIDADO.search(_limpo(preferencia)) or _CUIDADO.search(_limpo(pedido)):
+        return True  # revisão de 13/12: "confirma antes de abrir a porta de rolo" não pode sumir num "abre a loja"
+    p, c = _termos(preferencia), _termos(pedido)
+    return bool(p & c) or any(g & p and g & c for g in _ASSUNTOS)
+
 
 # "quando eu disser 'cheguei', liga a sala" / "sempre que eu falar boa noite, apaga tudo"
 GATILHO = re.compile(
