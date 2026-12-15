@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.20
+
+- **Resposta veloz.** Opção nova `resposta_veloz` (desligada por padrão): o Claude responde no modo rápido da
+  Anthropic, até 2,5 vezes mais rápido, com o mesmo modelo e o mesmo esforço, pelo dobro do preço (só Claude Opus 5.5).
+  Se a Anthropic recusar por limite de uso, aquele pedido sai na velocidade normal; se o modelo não tiver o modo, ele é
+  desligado até reiniciar. O uso registrado marca "veloz" no modelo, para separar o custo.
+
 ## 1.16.19
 
 - **O Walter muda a cena quando a pessoa pede.** "Quando eu fechar a loja, desliga o backlight junto" só virava uma

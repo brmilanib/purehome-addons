@@ -28,6 +28,7 @@ class OpcoesWalter:
     mapa_da_casa: bool = True
     cenas_pela_voz: bool = False
     caminho_rapido: bool = True
+    resposta_veloz: bool = False      # 1.16.20: speed="fast" no Claude (Opus 5.5), dobro do preço
     casa_no_portal: bool = True
     voz_reconhecer: bool = False      # 1.8.0: reconhecer quem fala pela voz
     acoes_sensiveis: str = "app"  # portão/porta/fechadura/alarme: "app" (só logado), "voz" ou "livre"
@@ -72,6 +73,7 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         mapa_da_casa=bool(raw.get("mapa_da_casa", True)),
         cenas_pela_voz=bool(raw.get("cenas_pela_voz", False)),
         caminho_rapido=bool(raw.get("caminho_rapido", True)),
+        resposta_veloz=bool(raw.get("resposta_veloz", False)),
         casa_no_portal=bool(raw.get("casa_no_portal", True)),
         voz_reconhecer=bool(raw.get("voz_reconhecer", False)),
         acoes_sensiveis=_modo_sensivel(raw.get("acoes_sensiveis")),

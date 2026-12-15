@@ -47,6 +47,9 @@ configuration:
   caminho_rapido:
     name: Caminho rápido (comandos simples)
     description: Comandos simples, como ligar uma luz ou rodar uma cena, são decididos por um modelo rápido na nuvem (pelo portal PureHome) e respondidos em cerca de 1 segundo. Perguntas, câmera e conversa seguem pelo Claude. O texto do pedido e a lista de aparelhos expostos passam pelo portal e não são guardados.
+  resposta_veloz:
+    name: Resposta veloz (modo rápido do Claude)
+    description: O Claude responde até 2,5 vezes mais rápido, com o mesmo modelo e o mesmo esforço, pelo dobro do preço. Só no Claude Opus 5.5. Se a Anthropic recusar (limite de uso ou modelo sem esse modo), o pedido segue na velocidade normal.
   casa_no_portal:
     name: Mapa da casa no portal
     description: Manda ao portal PureHome a lista de aparelhos desta casa (nome, cômodo, tipo, estado e se está exposto ao assistente) para a equipe conferir e cadastrar outros nomes para cada aparelho, que o Walter passa a entender. Desligue para a lista não sair da casa.
