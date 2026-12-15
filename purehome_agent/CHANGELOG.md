@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.16.19
+
+- **O Walter muda a cena quando a pessoa pede.** "Quando eu fechar a loja, desliga o backlight junto" só virava uma
+  anotação na memória; o script "Fechar loja" (e o botão do painel) continuava sem o backlight. A ferramenta nova
+  `cena_incluir` põe o aparelho dentro da cena ou rotina que já existe (ligar ou desligar), guarda a versão anterior
+  em `/data/cenas_antes/` e anota na memória. Só administrador (ou satélite com "Gravar cenas pelos satélites");
+  nunca portão, porta, fechadura nem alarme; aparelho que já está na cena não é repetido.
+
 ## 1.16.18
 
 - **Pedido de vídeo sempre executa.** "Liga o Vintage Culture no YouTube" respondeu "já está tocando" sem fazer nada:

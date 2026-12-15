@@ -6,8 +6,10 @@ import asyncio
 import json
 import logging
 import re
+import time
 from typing import Any
 
+from ..config import data_dir
 from .acoes import Acoes, Execucao, Passo
 from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
@@ -216,6 +218,19 @@ DEFINICOES: list[dict[str, Any]] = [
         # large", 12/12 13h18). O teto de estritas está no teste test_teto_de_ferramentas_estritas.
     },
     {
+        "name": "cena_incluir",
+        "description": "Inclui um aparelho numa cena ou rotina que já existe (script do Home Assistant), para ela passar "
+                       "a ligar ou desligar esse aparelho também. Use quando a pessoa mandar: 'quando eu fechar a loja, "
+                       "desliga o backlight junto', 'põe o abajur na cena cinema'. Ache o script e o aparelho com "
+                       "mapa_buscar; se houver mais de um candidato, pergunte qual. acao: ligar ou desligar. Nunca "
+                       "portão, porta, fechadura nem alarme. Não use memoria_lembrar para isso: a cena muda de verdade.",
+        "input_schema": _obj({"script": {"type": "string", "description": "entity_id do script (script.xxx)."},
+                              "entity_id": {"type": "string"},
+                              "acao": {"type": "string", "enum": ["ligar", "desligar"]}},
+                             ["script", "entity_id", "acao"]),
+        # sem "strict": teto de ferramentas estritas (ver luz_do_comodo_marcar)
+    },
+    {
         "name": "automacao_responder",
         "description": "Resposta da pessoa a uma sugestão de automação [id] do contexto ('Quer que eu faça isso "
                        "sozinho?'). sim cria a automação no Home Assistant (só com o sim de um administrador); nao "
@@ -386,6 +401,8 @@ class Ferramentas:
             return await self._cena_gravar(a, quem)
         if nome == "luz_do_comodo_marcar":
             return await self._luz_do_comodo(a, quem)
+        if nome == "cena_incluir":
+            return await self._cena_incluir(a, quem)
         if nome == "automacao_responder":
             return await self._automacao_responder(a, quem)
         raise ValueError(f"Ferramenta desconhecida: {nome}")
@@ -596,6 +613,45 @@ class Ferramentas:
         await self.mapa.atualizar(forcar=True)
         log.info("Walter marcou %s como luz do cômodo %s.", eid, area["name"])
         return f"Feito: {e.nome} agora é luz do cômodo {area['name']}. Confirme em uma frase curta."
+
+    async def _cena_incluir(self, a: dict[str, Any], quem: Quem) -> str:
+        """"Quando eu fechar a loja, desliga o backlight junto" (14/12): o Walter só anotava na memória e o script
+        "Fechar loja" (botão do painel, caminho rápido) continuava sem o backlight. Agora o passo entra no script."""
+        if self.mapa is None:
+            return "O mapa da casa está desligado nesta casa; não dá para mudar cenas."
+        if not self.pode_gravar(quem):
+            return "Só um administrador do Home Assistant pode mudar cenas. Explique isso em uma frase."
+        sid, eid = str(a.get("script", "")).strip(), str(a.get("entity_id", "")).strip()
+        ligar = str(a.get("acao", "")) == "ligar"
+        if not sid.startswith("script."):
+            return "Isso não é uma cena (script.xxx). Procure o script com mapa_buscar."
+        e = self.mapa.mapa.entidades.get(eid)
+        if e is None:
+            return "Não achei esse aparelho. Procure o entity_id com mapa_buscar."
+        dominio = eid.split(".")[0]
+        if (dominio not in ("light", "switch", "fan", "media_player", "climate") or protegida(e)
+                or dominio in SENSIVEIS_DOMINIOS or _SENSIVEL.search(normalizar(f"{e.nome} {eid}"))):
+            return "Esse aparelho não pode entrar numa cena por voz (só luz, tomada, TV, som, ventilador ou ar). Não insista."
+        estado = await self.mapa.ha.estado(sid)
+        oid = str(((estado or {}).get("attributes") or {}).get("id") or sid.split(".", 1)[1])
+        config = await self.mapa.ha.ler_script(oid)
+        if not isinstance(config, dict) or not isinstance(config.get("sequence"), list):
+            return "Essa cena não pode ser mudada por aqui (não foi criada pela interface do Home Assistant). Explique."
+        nome = str(config.get("alias") or oid)
+        if eid in json.dumps(config["sequence"]):
+            return f"{e.nome} já faz parte da cena {nome}. Diga isso em uma frase; não mudei nada."
+        pasta = data_dir() / "cenas_antes"  # backup: a versão anterior do script, para voltar se precisar
+        pasta.mkdir(parents=True, exist_ok=True)
+        (pasta / f"{oid}-{int(time.time())}.json").write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+        config["sequence"].append({"action": f"homeassistant.turn_{'on' if ligar else 'off'}",
+                                   "target": {"entity_id": eid}, "continue_on_error": True})
+        await self.mapa.ha.salvar_script(oid, config)
+        self.banco.lembrar(f"A cena {nome} também {'liga' if ligar else 'desliga'} {e.nome} (incluído por voz).",
+                           "fato", None)
+        await self.mapa.atualizar(forcar=True)
+        log.info("Walter incluiu %s (%s) no script %s.", eid, "ligar" if ligar else "desligar", oid)
+        return (f"Feito: a cena {nome} agora também {'liga' if ligar else 'desliga'} {e.nome}. Confirme em uma frase "
+                "curta; não faça a cena agora.")
 
     def pode_gravar(self, quem: Quem) -> bool:
         """Administrador do HA pelo app, ou satélite de voz com a opção 'Gravar cenas pelos satélites' ligada."""
