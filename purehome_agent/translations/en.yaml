@@ -47,6 +47,9 @@ configuration:
   caminho_rapido:
     name: Fast path (simple commands)
     description: Simple commands, such as turning on a light or running a scene, are decided by a fast cloud model (through the PureHome portal) and answered in about 1 second. Questions, cameras and conversation still go to Claude. The request text and the list of exposed devices pass through the portal and are not stored.
+  resposta_veloz:
+    name: Fast responses (Claude fast mode)
+    description: Claude answers up to 2.5 times faster, same model and effort, at twice the price. Claude Opus 5.5 only. If Anthropic declines (usage limit or a model without this mode), the request goes at normal speed.
   casa_no_portal:
     name: House map on the portal
     description: Sends the PureHome portal this home's device list (name, room, type, state and whether it is exposed to the assistant) so the team can review it and register other names for each device, which Walter then understands. Turn off to keep the list inside the home.

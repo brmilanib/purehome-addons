@@ -58,7 +58,7 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         anthropic.AsyncAnthropic(api_key=opts.anthropic_api_key, timeout=20.0, max_retries=1),
         banco, Ferramentas(banco, ListaCompras(ha, opts.lista_compras), clima=Clima(ha, opts.entidade_clima), mapa=mapa,
                                     cenas_pela_voz=opts.cenas_pela_voz),
-        persona=opts.persona, modelo=opts.modelo, esforco=opts.esforco, instrucoes_extras=opts.instrucoes_extras,
+        persona=opts.persona, modelo=opts.modelo, esforco=opts.esforco, veloz=opts.resposta_veloz, instrucoes_extras=opts.instrucoes_extras,
         pesquisa_web=opts.pesquisa_web, limite_buscas_dia=opts.limite_buscas_dia,
     )
     extrator = await asyncio.to_thread(carregar_extrator) if opts.voz_reconhecer else None

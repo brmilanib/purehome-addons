@@ -179,7 +179,7 @@ class ErroCerebro(Exception):
 
 class Cerebro:
     def __init__(self, cliente: anthropic.AsyncAnthropic, banco: Banco, ferramentas: Ferramentas, *,
-                 persona: str = "walter", modelo: str = "claude-haiku-5-5", esforco: str = "low",
+                 persona: str = "walter", modelo: str = "claude-haiku-5-5", esforco: str = "low", veloz: bool = False,
                  instrucoes_extras: str = "", pesquisa_web: bool = False, limite_buscas_dia: int = 0) -> None:
         self.cliente = cliente
         self.banco = banco
@@ -188,6 +188,7 @@ class Cerebro:
         self.persona = persona
         self.modelo = modelo
         self.esforco = esforco
+        self.veloz = veloz  # modo rápido da Anthropic (speed="fast"): mesmo modelo, mais rápido, dobro do preço
         self.pesquisa_web = pesquisa_web
         self.limite_buscas_dia = limite_buscas_dia
         self.sistema_fixo = montar_sistema(persona, instrucoes_extras)
@@ -853,7 +854,7 @@ class Cerebro:
             raise ErroCerebro("Estou sem conexão com a internet agora.") from e
         u = msg.usage
         self.banco.registrar_uso(
-            "claude", self.modelo, u.input_tokens or 0, u.output_tokens or 0,
+            "claude", self.modelo + (" veloz" if getattr(u, "speed", None) == "fast" else ""), u.input_tokens or 0, u.output_tokens or 0,
             getattr(u, "cache_read_input_tokens", 0) or 0, getattr(u, "cache_creation_input_tokens", 0) or 0,
             segundos=time.monotonic() - inicio, pessoa_id=s.quem.pessoa_id,
             buscas=int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0),
@@ -862,7 +863,7 @@ class Cerebro:
 
     async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]],
                      max_tokens: int = MAX_TOKENS) -> Any:
-        return await self.cliente.messages.create(
+        args: dict[str, Any] = dict(
             model=self.modelo,
             max_tokens=max_tokens,
             system=[{"type": "text", "text": self.sistema_fixo, "cache_control": {"type": "ephemeral"}}],
@@ -871,6 +872,19 @@ class Cerebro:
             output_config={"effort": self.esforco},
             cache_control={"type": "ephemeral"},
         )
+        if not self.veloz:
+            return await self.cliente.messages.create(**args)
+        try:
+            return await self.cliente.messages.create(**args, speed="fast")
+        except anthropic.RateLimitError as e:
+            # o modo rápido tem limite próprio: este pedido segue na velocidade normal, sem erro para quem falou
+            log.warning("Resposta veloz no limite (%s); este pedido segue na velocidade normal.", e)
+        except anthropic.BadRequestError as e:
+            if "speed" not in str(e) and "fast" not in str(e):
+                raise
+            log.error("Este modelo não tem resposta veloz (%s); desligada até reiniciar.", e)
+            self.veloz = False
+        return await self.cliente.messages.create(**args)
 
     def _final(self, s: _Sessao, texto: str) -> Resposta:
         texto = texto.strip()
