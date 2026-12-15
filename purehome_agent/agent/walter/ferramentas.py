@@ -11,7 +11,7 @@ from typing import Any
 from .acoes import Acoes, Execucao, Passo
 from .banco import CATEGORIAS, Banco
 from .clima import QUANDO, Clima, SemPrevisao
-from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
+from .conhecer import MODOS, NOME_DE_VEZ_EM_QUANDO, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
 from .mapa import SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, normalizar
@@ -331,7 +331,7 @@ class Ferramentas:
             quem.pessoa_id = p.id
             if quem.ha_user_id and not p.ha_user_id:
                 self.banco.vincular_ha_user(p.id, quem.ha_user_id)
-            return f"Quem está falando agora: {p.nome} (chame de {p.chamar})."
+            return f"Quem está falando agora: {p.nome} (chame de {p.chamar}; {NOME_DE_VEZ_EM_QUANDO})."
         if nome == "conhecer_iniciar":
             modo = str(a.get("modo", "primeira_vez"))
             modo = modo if modo in MODOS else "primeira_vez"

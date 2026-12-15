@@ -161,6 +161,7 @@ class Rapido:
         validas = {str(f.get("name")): f for f in ferramentas_ha if not CONSULTA.search(str(f.get("name")))}
         self.memorias_mudaram(memorias)
         chave = _chave(comando, comodo)
+        ensinado = memorias + "\n" + self.regras_da_casa
         if chave in self.recusadas:
             log.info("Rápido: já disseram que não era isso nesta frase; segue pelo Claude")
             return None
@@ -169,7 +170,7 @@ class Rapido:
             # a casa muda: a frase só vale se a ferramenta e o aparelho ainda existem; o tipo é o de agora (1.13.2)
             d = Decisao(lembrada.ferramenta, dict(lembrada.args), lembrada.falas, lembrada.certeza, "memória")
             if (d.ferramenta in validas and conferir_alvo(d, prompt_ha, comando)
-                    and script_citado(d.ferramenta, comando, memorias + "\n" + self.regras_da_casa)):
+                    and script_citado(d.ferramenta, comando, ensinado) and not combinado_no_script(d.ferramenta, ensinado)):
                 self.frases.move_to_end(chave)
                 return d
             log.info("Rápido: a frase decorada não bate mais com a casa; decido de novo")
@@ -198,8 +199,11 @@ class Rapido:
         if d is None:
             log.info("Rápido (%d ms): não é comando simples; segue pelo Claude", ms)
             return None
-        if not script_citado(d.ferramenta, comando, memorias + "\n" + self.regras_da_casa):
+        if not script_citado(d.ferramenta, comando, ensinado):
             log.info("Rápido (%d ms): a pessoa não disse o que %s mexe; segue pelo Claude", ms, d.ferramenta)
+            return None
+        if combinado_no_script(d.ferramenta, ensinado):
+            log.info("Rápido (%d ms): a casa combinou algo a mais para %s; segue pelo Claude", ms, d.ferramenta)
             return None
         if not CERTEZA_MIN <= d.certeza <= 1:  # também barra NaN e números fora de 0 a 1
             log.info("Rápido (%d ms): pouca certeza (%.2f) em %s; segue pelo Claude", ms, d.certeza, d.ferramenta)
@@ -313,6 +317,17 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     # administrativo" bastou para o pedido "citar" a diretoria (1.16.11)
     proprias = {p for p in ditas - _GENERICAS - _COMUNS if len(p) > 2}
     return any(alvo & frase and proprias & frase for frase in map(_ditas, re.split(r"[.!?;\n]+", ensinado)))
+
+
+def combinado_no_script(ferramenta: str, ensinado: str) -> bool:
+    """A casa combinou algo a mais para este script? (14/12) "Ao fechar a loja, desligar também o backlight": o atalho
+    rodaria só o script e o combinado ficaria de fora. Vale a frase ensinada que cita todas as palavras do nome do
+    script (pelas 4 primeiras letras: "fechar" pega "fecha", "fechou"); aí o Claude decide. Calibragem de 15/12."""
+    if not ferramenta.startswith("script__"):
+        return False  # shortcut: só scripts; combinado sobre um aparelho solto ("ao desligar o backlight...") não é visto
+    nome = {p[:4] for p in _ditas(ferramenta[len("script__"):]) if p not in ("de", "da", "do", "das", "dos")}
+    # frase a frase, como em script_citado: as regras da casa podem vir numa linha só (1.16.11)
+    return bool(nome) and any(nome <= {p[:4] for p in _ditas(frase)} for frase in re.split(r"[.!?;\n]+", ensinado))
 
 
 def _chave(comando: str, comodo: str) -> str:
