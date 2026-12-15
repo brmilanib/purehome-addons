@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .mapa import normalizar
+from .mapa import SENSIVEIS_NOMES, normalizar
 
 log = logging.getLogger("purehome.walter")
 
@@ -278,6 +278,9 @@ def _ditas(texto: str) -> set[str]:
     return {_singular(p) for p in re.sub(r"[^a-z0-9\s]", " ", normalizar(texto)).split()}
 
 
+# script da loja, de "tudo", da casa, de portão, porta ou fechadura: só com a palavra dita pela pessoa, nunca pelo que a
+# casa ensinou (13/12: com a memória "fulano pode fechar a loja", o "pode" de "Pode fechar, já saí" citava a loja)
+_SO_DITO = re.compile(SENSIVEIS_NOMES.pattern + r"|(?<![a-z])(?:porta|loja|tudo|casa)(?![a-z])")
 _DESLIGAM = frozenset("desligar apagar fechar encerrar".split())
 _DISSE_TUDO = re.compile(r"\b(?:tudo|tod[oa]s?|inteir[oa]|geral)\b")
 
@@ -309,6 +312,8 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     ditas = _ditas(falado)
     if alvo & ditas:
         return True
+    if any(_SO_DITO.search(p) for p in alvo):
+        return False
     # frase a frase e sem palavrinhas: em 10/12 as regras da casa vinham numa linha só e o "as" de "as luzes do
     # administrativo" bastou para o pedido "citar" a diretoria (1.16.11)
     proprias = {p for p in ditas - _GENERICAS - _COMUNS if len(p) > 2}

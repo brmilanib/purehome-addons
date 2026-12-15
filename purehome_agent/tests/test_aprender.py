@@ -80,6 +80,28 @@ class TestAprender(Base):
         await cer.conversar("c1", "oi", [], usuario={"id": "u-bruno"})
         self.assertIn("fala mais curto", _contexto_do_pedido(falso.pedidos[0]))
 
+    def test_passando_do_limite_valem_os_combinados_mais_novos(self) -> None:
+        # 13/12 (achado da revisão do dia anterior): com mais de 50, os novos ficavam de fora e um gatilho novo não funcionava
+        for i in range(55):
+            self.banco.lembrar(f"Quando disser frase {i}: liga a luz {i}", "gatilho")
+        textos = [c.texto for c in self.banco.combinados(None)]
+        self.assertEqual(len(textos), 50)
+        self.assertEqual((textos[0], textos[-1]), ("Quando disser frase 5: liga a luz 5",
+                                                   "Quando disser frase 54: liga a luz 54"))
+
+    def test_preferencia_so_tira_o_atalho_quando_fala_do_pedido(self) -> None:
+        from agent.walter.aprender import preferencia_do_pedido as rel
+        self.assertTrue(rel("Comigo é só o abajur", "acende a luz do escritório"))      # mesmo assunto: luz
+        self.assertTrue(rel("Gosta do escritório a 23 graus.", "liga o ar-condicionado"))
+        self.assertTrue(rel('Quando alguém disser "cheguei": liga a sala', "cheguei"))  # gatilho
+        self.assertFalse(rel("Prefere respostas curtas e diretas, no máximo duas frases.", "Ligar luz diretoria."))
+        self.assertFalse(rel("Gosta do escritório a 23 graus.", "Desligar backlight."))
+        # revisão de 13/12: porta, loja e "tudo" sempre com o Claude; verbo em outra forma conta igual
+        self.assertTrue(rel("Pediu para sempre confirmar antes de abrir a porta de rolo.", "abre a loja"))
+        self.assertTrue(rel("Nunca desligue a geladeira.", "desliga a cozinha"))
+        self.assertTrue(rel("Sente muito calor, gosta de tudo gelado.", "liga o ar"))
+        self.assertTrue(rel("Não liga os ventiladores.", "liga o ventilador"))
+
     async def test_gatilho_guardado_e_disparado_so_para_quem_combinou(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
         self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")

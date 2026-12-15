@@ -246,6 +246,11 @@ DEFINICOES: list[dict[str, Any]] = [
 NOMES = {d["name"] for d in DEFINICOES}
 MAX_DEPOIS_S = 3600
 _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
+# aparelho que fica numa tomada e não é luz: se a tomada virar luz, "apaga as luzes" desliga ele
+_ELETRO = re.compile(r"(?<![a-z])(?:geladeira|freezer|frigobar|micro.?ondas|cafeteira|maquina|computador|pc|servidor|"
+                     r"roteador|modem|nobreak|bomba|aquecedor|carregador|receiver|amplificador|impressora|"
+                     r"ventilador|purificador|umidificador|tv|televis\w*|forno|fryer|secadora|lava\w*|aquario|"
+                     r"monitor)(?![a-z])")
 _LUGAR_INTEIRO = re.compile(r"(?<![a-z])(loja|tudo)(?![a-z])")
 _ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
 _FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
@@ -572,8 +577,9 @@ class Ferramentas:
             return "Esse aparelho não pode virar luz de cômodo: só luz ou interruptor de luz. Não insista."
         texto = normalizar(f"{e.nome} {eid} {e.aparelho}")
         # tomada só vira luz se o nome disser que é luz ("Backlight Tomada", "Tomada do abajur"): 12/12
-        if eid.startswith("switch.") and re.search(r"tomada|socket|plug|outlet", texto) and not (
-                e.led or re.search(r"backlight|abajur|luminaria|lustre|spot|arandela|pendente|\bluz(es)?\b|lampada", texto)):
+        # e nunca se o nome também disser um aparelho ("Tomada pendente da geladeira": revisão de 13/12)
+        if eid.startswith("switch.") and re.search(r"tomada|socket|plug|outlet", texto) and (_ELETRO.search(texto) or not (
+                e.led or re.search(r"backlight|abajur|luminaria|lustre|spot|arandela|pendente|\bluz(es)?\b|lampada", texto))):
             return ("Isso é uma tomada: se virar luz, 'apaga as luzes' desliga o que estiver ligado nela. Não mudei. "
                     "Explique e pare.")
         alvo = normalizar(str(a.get("comodo", "")))

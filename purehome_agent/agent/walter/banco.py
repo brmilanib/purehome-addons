@@ -226,14 +226,15 @@ class Banco:
         return Lembranca(*linha) if linha else None
 
     def combinados(self, pessoa_id: int | None = None, limite: int = 50) -> list[Lembranca]:
-        """Preferências e gatilhos que valem para quem fala (os dela e os da casa), sem o limite das recentes."""
+        """Preferências e gatilhos que valem para quem fala (os dela e os da casa), em ordem de criação. Passando do
+        limite ficam os mais novos (13/12: antes ficavam os 50 mais antigos e um combinado novo deixava de valer)."""
         args: list[object] = []
         sql = self._escopo("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 "
                            "AND categoria IN ('preferencia', 'gatilho')", args, "visivel", pessoa_id)
         args.append(limite)
         with self._lock:
-            linhas = self._con.execute(sql + " ORDER BY id LIMIT ?", args).fetchall()
-        return [Lembranca(*linha) for linha in linhas]
+            linhas = self._con.execute(sql + " ORDER BY id DESC LIMIT ?", args).fetchall()
+        return [Lembranca(*linha) for linha in reversed(linhas)]
 
     def esquecer(self, ids: list[int], pessoa_id: int | None = None) -> int:
         """Apaga lembranças da casa ou da própria pessoa; a memória de outra pessoa não é apagada."""
