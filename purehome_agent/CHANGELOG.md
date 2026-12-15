@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.21
+
+- **Telão e TV sempre pelo Claude.** "Ligar telão no Vintage Culture" foi pelo caminho rápido e ligou só a tomada do
+  painel; o telão liga por script (telas e Fire TV juntos). Pedido que cita telão, tela, TV ou televisão não usa mais o
+  caminho rápido nem frase decorada.
+
 ## 1.16.20
 
 - **Resposta veloz.** Opção nova `resposta_veloz` (desligada por padrão): o Claude responde no modo rápido da

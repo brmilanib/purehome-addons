@@ -175,7 +175,8 @@ class TestRevisao1131(Base):
     async def test_pedido_relativo_ou_pessoal_nem_chega_ao_modelo(self) -> None:
         modelo = ModeloFalso([])
         r = Rapido(modelo)
-        for frase in ("aumenta a luz da sala", "desliga ela", "liga a minha luz", "apaga aquela do canto"):
+        for frase in ("aumenta a luz da sala", "desliga ela", "liga a minha luz", "apaga aquela do canto",
+                      "ligar telão no Vintage Culture", "desliga a TV da sala", "liga a televisão"):
             self.assertIsNone(await r.decidir(frase, FERR, CTX), frase)
         self.assertEqual(modelo.pedidos, [])
 
@@ -343,14 +344,14 @@ class TestNoCerebro(Base):
                               decisao("intent__HassTurnOn", {"name": "Escritório"}),
                               decisao("intent__HassTurnOn", {"name": "Projetor"})])
         cer.rapido = Rapido(modelo, arquivo=arq)
-        self.banco.lembrar("Quando falarem telão é a TV da recepção", "fato")
-        for conversa, frase in (("c1", "liga o telão"), ("c2", "acende a luz do escritório")):
+        self.banco.lembrar("Quando falarem ventilador é a TV da recepção", "fato")
+        for conversa, frase in (("c1", "liga o ventilador"), ("c2", "acende a luz do escritório")):
             r = await cer.conversar(conversa, frase, FERR, CTX)
             await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": {}, "erro": False}])
-        self.assertIn("telão é a TV da recepção", modelo.pedidos[0][0])
+        self.assertIn("ventilador é a TV da recepção", modelo.pedidos[0][0])
         self.assertEqual(len(cer.rapido.frases), 2)
-        self.banco.lembrar("O telão agora é o projetor", "fato")
-        await cer.conversar("c3", "liga o telão", FERR, CTX)   # mesmo assunto: pergunta de novo ao modelo
+        self.banco.lembrar("O ventilador agora é o projetor", "fato")
+        await cer.conversar("c3", "liga o ventilador", FERR, CTX)   # mesmo assunto: pergunta de novo ao modelo
         self.assertEqual(len(modelo.pedidos), 3)
         self.assertEqual(list(cer.rapido.frases), ["|acende a luz do escritorio"])  # o resto do que aprendeu ficou
         # reiniciou: o que já foi levado em conta não conta como lição nova

@@ -42,6 +42,10 @@ RELATIVO = re.compile(r"\b(?:aument\w*|diminu\w*|abaix\w*|sob[ea]\w*|desc[ea]\w*
 NAO_SIMPLES = re.compile(r"\b(?:e depois|depois|tambem|quando|se|por ?que|porque|quanto|quantos|quantas|qual|quais|quem|"
                          r"onde|como|camera|lembra|lembre|anota|guarda|esquece|daqui a|amanha|todo dia|toda vez|segundos?|minutos?)\b|\?")
 
+# 15/12: "ligar telão no Vintage Culture" ligou só a tomada. Tela/TV é aparelho composto (tomada, Fire TV, script):
+# quem sabe o caminho certo é o Claude.
+TELA = re.compile(r"\b(?:telao|teloes|tela|telas|tv|tvs|televis\w*)\b")
+
 REGRAS = """Você é o roteador rápido de um assistente de voz de casa inteligente no Brasil. Recebe UM pedido falado, já \
 transcrito (pode ter erro de transcrição), e decide se ele é um comando simples que dá para executar agora com UMA \
 ferramenta do catálogo abaixo.
@@ -151,7 +155,7 @@ class Rapido:
     def candidato(self, comando: str) -> bool:
         t = normalizar(comando)
         return (bool(t) and len(t.split()) <= MAX_PALAVRAS and not NAO_SIMPLES.search(t)
-                and not RELATIVO.search(t))  # "aumenta um pouco", "desliga ela", "minha luz": dependem do momento
+                and not RELATIVO.search(t) and not TELA.search(t))  # "aumenta um pouco", "desliga ela", "minha luz": dependem do momento
 
     async def decidir(self, comando: str, ferramentas_ha: list[dict[str, Any]], prompt_ha: str,
                       comodo: str = "", memorias: str = "") -> Decisao | None:
