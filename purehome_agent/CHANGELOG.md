@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.16.23
+
+- **Memória fixa (passo 1 da memória da casa).** O que mandaram mudar na casa fica numa categoria própria (`mudanca`):
+  incluir um aparelho numa cena, gravar uma cena e marcar uma luz de cômodo. Esses itens vão sempre no contexto, com a
+  data, fora do limite das 40 lembranças recentes, e nunca são resumidos nem apagados sozinhos (só com "esquece").
+  As inclusões em cena feitas antes passam para a memória fixa na primeira vez que o add-on abre.
+- **Combinado da cena não é mais pulado.** "Desliga a diretoria e fecha a loja" rodou a cena e esqueceu o backlight,
+  mesmo com o combinado "ao fechar a loja, desligar também o backlight" na memória da casa. Agora, quando uma cena
+  roda, o combinado que fala dela volta junto com o resultado, e o Walter cumpre na mesma hora.
+
 ## 1.16.22
 
 - **Volume pelo som de verdade.** Quando um cartão do painel tem `receiver` (o cartão do telão), "volume 50%" vai para
