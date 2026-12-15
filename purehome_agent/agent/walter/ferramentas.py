@@ -572,6 +572,7 @@ class Ferramentas:
             return f"A sequência não terminou ({ex.erro}); não gravei. Peça para tentar de novo depois."
         entidade = await self.acoes.gravar(str(a.get("nome", "")), ex)
         nome = " ".join(str(a.get("nome", "")).split())
+        self.banco.lembrar(f"Cena '{nome}' gravada por voz ({entidade}).", "mudanca", None)
         return f"Cena gravada: {entidade}. Diga que da próxima vez é só pedir '{nome}'."
 
     async def _luz_do_comodo(self, a: dict[str, Any], quem: Quem) -> str:
@@ -611,6 +612,7 @@ class Ferramentas:
                         if r.get("config_entry_id") == entrada and r.get("area_id") != area["area_id"]:
                             await _gravar_comodo(ws, r["entity_id"], area["area_id"])
         await self.mapa.atualizar(forcar=True)
+        self.banco.lembrar(f"{e.nome} é luz do cômodo {area['name']} (marcado por voz).", "mudanca", None)
         log.info("Walter marcou %s como luz do cômodo %s.", eid, area["name"])
         return f"Feito: {e.nome} agora é luz do cômodo {area['name']}. Confirme em uma frase curta."
 
@@ -647,7 +649,7 @@ class Ferramentas:
                                    "target": {"entity_id": eid}, "continue_on_error": True})
         await self.mapa.ha.salvar_script(oid, config)
         self.banco.lembrar(f"A cena {nome} também {'liga' if ligar else 'desliga'} {e.nome} (incluído por voz).",
-                           "fato", None)
+                           "mudanca", None)
         await self.mapa.atualizar(forcar=True)
         log.info("Walter incluiu %s (%s) no script %s.", eid, "ligar" if ligar else "desligar", oid)
         return (f"Feito: a cena {nome} agora também {'liga' if ligar else 'desliga'} {e.nome}. Confirme em uma frase "

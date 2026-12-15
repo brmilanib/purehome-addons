@@ -80,6 +80,25 @@ class TestAprender(Base):
         await cer.conversar("c1", "oi", [], usuario={"id": "u-bruno"})
         self.assertIn("fala mais curto", _contexto_do_pedido(falso.pedidos[0]))
 
+    async def test_mudanca_e_memoria_fixa(self) -> None:
+        # 1.16.23: o que mandaram mudar fica sempre no contexto, mesmo com 45 lembranças mais novas na frente
+        self.banco.lembrar("A cena Fechar loja também desliga Backlight (incluído por voz).", "mudanca", None)
+        for i in range(45):
+            self.banco.lembrar(f"Fato número {i}", "fato", None)
+        cer, falso = await self.cerebro([msg([texto("Oi.")])])
+        await cer.conversar("c1", "oi", [])
+        ctx = _contexto_do_pedido(falso.pedidos[0])
+        self.assertIn("Mudanças que já foram pedidas e feitas nesta casa", ctx)
+        self.assertEqual(ctx.count("também desliga Backlight"), 1)  # só no bloco fixo, não repetida nas recentes
+
+    def test_inclusao_antiga_vira_mudanca(self) -> None:
+        from agent.walter.banco import Banco
+        m = self.banco.lembrar("A cena Fechar loja também desliga Backlight (incluído por voz).", "fato", None)
+        outro = self.banco.lembrar("O café fica na cozinha.", "fato", None)
+        Banco(self.banco.caminho)  # reabrir o banco aplica a migração
+        self.assertEqual([x.id for x in self.banco.mudancas()], [m.id])
+        self.assertNotIn(outro.id, [x.id for x in self.banco.mudancas()])
+
     async def test_gatilho_guardado_e_disparado_so_para_quem_combinou(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
         self.banco.salvar_pessoa("Ana", ha_user_id="u-ana")

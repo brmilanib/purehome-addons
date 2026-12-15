@@ -104,7 +104,9 @@ MIGRACOES = (("memoria", "pessoa_id", "INTEGER"), ("uso", "pessoa_id", "INTEGER"
              ("uso", "buscas", "INTEGER NOT NULL DEFAULT 0"),  # 1.3.0: buscas na web (cobradas à parte)
              ("consentimentos", "resposta", "TEXT NOT NULL DEFAULT ''"))  # 1.8.0: o que a pessoa respondeu
 
-CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo", "gatilho")  # gatilho: 1.5.0
+# gatilho: 1.5.0. mudanca (1.16.23): o que mandaram mudar na casa (cena, cômodo de um aparelho); memória fixa,
+# sempre no contexto, nunca resumida nem apagada sozinha
+CATEGORIAS = ("fato", "preferencia", "rotina", "pessoa", "comodo", "gatilho", "mudanca")
 
 
 def agora() -> str:
@@ -160,6 +162,9 @@ class Banco:
             if coluna not in colunas:
                 self._con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
         self._con.execute("CREATE INDEX IF NOT EXISTS memoria_pessoa ON memoria (pessoa_id, ativo)")
+        # 1.16.23: as inclusões em cena feitas antes (gravadas como fato) passam para a memória fixa
+        self._con.execute("UPDATE memoria SET categoria = 'mudanca' WHERE categoria = 'fato' "
+                          "AND texto LIKE '%(incluído por voz).'")
         self._con.commit()
 
     def fechar(self) -> None:
@@ -234,6 +239,14 @@ class Banco:
         with self._lock:
             linhas = self._con.execute(sql + " ORDER BY id LIMIT ?", args).fetchall()
         return [Lembranca(*linha) for linha in linhas]
+
+    def mudancas(self, limite: int = 200) -> list[Lembranca]:
+        """Memória fixa da casa: o que mandaram mudar. Fora do limite das lembranças recentes.
+        shortcut: corta nas 200 mais novas; passar disso pede compilar por cena/cômodo."""
+        with self._lock:
+            linhas = self._con.execute("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 "
+                                       "AND categoria = 'mudanca' ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
+        return [Lembranca(*linha) for linha in reversed(linhas)]
 
     def esquecer(self, ids: list[int], pessoa_id: int | None = None) -> int:
         """Apaga lembranças da casa ou da própria pessoa; a memória de outra pessoa não é apagada."""

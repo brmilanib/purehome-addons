@@ -555,12 +555,16 @@ class Cerebro:
             s.quem.ultima_lembranca = ap.guardada.id
             log.info("Aprendido [%d]: %s", ap.guardada.id, ap.guardada.texto[:200])
         combinados = self.banco.combinados(s.quem.pessoa_id)
-        ids = {m.id for m in combinados}
+        mudancas = self.banco.mudancas()
+        ids = {m.id for m in combinados} | {m.id for m in mudancas}
         memoria = texto_memoria([m for m in self.banco.buscar(limite=40, pessoa_id=s.quem.pessoa_id)
                                  if m.id not in ids])
         bloco = texto_combinados(combinados, nome)
         if bloco:
             memoria += "\n\n" + bloco
+        if mudancas:
+            memoria += ("\n\nMudanças que já foram pedidas e feitas nesta casa (valem sempre; não desfaça nem peça de "
+                        "novo):\n" + "\n".join(f"- [{m.id}] ({m.atualizado[:10]}) {m.texto}" for m in mudancas))
         hoje = datetime.now().astimezone().date()
         fav = texto_favoritos(self.banco.favoritos(s.quem.pessoa_id, (hoje - timedelta(days=FAVORITOS_DIAS)).isoformat()),
                               nome)

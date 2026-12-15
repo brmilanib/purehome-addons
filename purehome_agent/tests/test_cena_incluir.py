@@ -91,6 +91,7 @@ class TestCenaIncluir(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(backups), 1)
         self.assertNotIn("backlight", backups[0].read_text())
         self.assertTrue(any("Backlight" in m.texto for m in self.banco.buscar(limite=10)))
+        self.assertEqual([m.categoria for m in self.banco.mudancas()], ["mudanca"])  # memória fixa (1.16.23)
 
     async def test_ja_esta_na_cena_nao_duplica(self) -> None:
         r = await self.incluir("switch.letreiro")

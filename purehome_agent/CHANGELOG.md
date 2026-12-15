@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.23
+
+- **Memória fixa (passo 1 da memória da casa).** O que mandaram mudar na casa fica numa categoria própria (`mudanca`):
+  incluir um aparelho numa cena, gravar uma cena e marcar uma luz de cômodo. Esses itens vão sempre no contexto, com a
+  data, fora do limite das 40 lembranças recentes, e nunca são resumidos nem apagados sozinhos (só com "esquece").
+  As inclusões em cena feitas antes passam para a memória fixa na primeira vez que o add-on abre.
+
 ## 1.16.22
 
 - **Volume pelo som de verdade.** Quando um cartão do painel tem `receiver` (o cartão do telão), "volume 50%" vai para

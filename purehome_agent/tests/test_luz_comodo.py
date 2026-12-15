@@ -57,6 +57,9 @@ class WS:
         return {}
 
 
+from agent.walter.banco import Banco  # noqa: E402
+
+
 class MapaFalso:
     def __init__(self) -> None:
         self.ha = HA()
@@ -81,7 +84,8 @@ class MapaFalso:
 class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.mapa = MapaFalso()
-        self.ferr = Ferramentas(object(), ListaCompras(self.mapa.ha), mapa=self.mapa)  # type: ignore[arg-type]
+        self.banco = Banco(":memory:")
+        self.ferr = Ferramentas(self.banco, ListaCompras(self.mapa.ha), mapa=self.mapa)
 
     async def marcar(self, eid: str, comodo: str, quem: Quem = ADMIN) -> str:
         r, erro = await self.ferr.executar("luz_do_comodo_marcar", {"entity_id": eid, "comodo": comodo}, quem)
@@ -102,6 +106,12 @@ class TestLuzDoComodo(unittest.IsolatedAsyncioTestCase):
         await self.marcar("light.pendente", "Administrativo")
         self.assertEqual(self.gravados(), [{"entity_id": "light.pendente", "area_id": "adm"}])
         self.assertEqual(self.mapa.ha.como_luz, [])
+
+    async def test_marcar_fica_na_memoria_fixa(self) -> None:
+        await self.marcar("switch.lustre", "Loja")
+        self.assertEqual([m.texto for m in self.banco.mudancas()], ["Lustre é luz do cômodo Loja (marcado por voz)."])
+        await self.marcar("switch.portao", "Loja")  # recusado: nada novo na memória
+        self.assertEqual(len(self.banco.mudancas()), 1)
 
     async def test_interruptor_ja_no_comodo_so_vira_luz(self) -> None:
         await self.marcar("switch.spot", "administrativo")
