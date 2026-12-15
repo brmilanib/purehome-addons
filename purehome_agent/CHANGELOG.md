@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.18
+
+- **Pedido de vídeo sempre executa.** "Liga o Vintage Culture no YouTube" respondeu "já está tocando" sem fazer nada:
+  o telão tinha sido desligado um minuto antes por outro aparelho, e a conversa do pedido não sabia. Agora, quando a
+  pessoa pede para tocar um vídeo e nada foi executado, o Walter é cobrado e faz o pedido de novo, do zero (ligar o
+  aparelho, abrir o vídeo, volume). Perguntas ("quer o show ou o clipe?") continuam valendo.
+
 ## 1.16.17
 
 - **A luz ensinada por voz nasce no cômodo certo.** Ao ensinar "o backlight faz parte das luzes da loja", o cômodo ia

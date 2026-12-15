@@ -83,9 +83,10 @@ class TestDecidir(Base):
         self.assertEqual(linhas, [])
 
     async def test_vai_no_contexto(self) -> None:
-        cer, falso = await self.cerebro([msg([texto("Certo.")])])
+        # "Certo." sem ação num pedido de vídeo é cobrado (1.16.18): a segunda resposta fecha o pedido
+        cer, falso = await self.cerebro([msg([texto("Certo.")]), msg([texto("Não consegui.")])])
         await cer.conversar("c1", FRASE, [], dispositivo={"nome": "Mac", "area": "Estúdio"})
-        ctx = str(falso.pedidos[-1]["messages"][-1]["content"][0]["text"])
+        ctx = str(falso.pedidos[0]["messages"][-1]["content"][0]["text"])
         self.assertIn("Decidido para este pedido: tocar em", ctx)
         self.assertIn('comodo="Estúdio"', ctx)
 
