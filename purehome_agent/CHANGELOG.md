@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.22
+
+- **Volume pelo som de verdade.** Quando um cartão do painel tem `receiver` (o cartão do telão), "volume 50%" vai para
+  o receiver com `media_player.volume_set`, respeitando o teto do cartão (`volume_max`, padrão 60%). Antes ia para a
+  barra antiga do Fire TV: ela já estava em 50, nada mudou e o Denon ficou em 14%.
+- **Conta do YouTube mais rápida.** No YouTube e sem vídeo tocando, o Walter aperta OK na hora (é a tela "Quem está
+  assistindo?"), mesmo quando a Fire TV não acabou de ligar. Antes ele apertava play às cegas primeiro e perdia uns
+  20 segundos.
+
 ## 1.16.21
 
 - **Telão e TV sempre pelo Claude.** "Ligar telão no Vintage Culture" foi pelo caminho rápido e ligou só a tomada do

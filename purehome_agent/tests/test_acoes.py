@@ -436,6 +436,17 @@ class TestAcoes(Base):
         await self.esperar_fundo()
         self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
 
+    async def test_perfil_com_a_fire_tv_ja_na_rede(self) -> None:
+        # 15/12: telão apagado, Fire TV ainda na rede; o YouTube pediu o perfil e o Walter apertou play antes do OK
+        ha = HACasa(tv_disponivel=True)
+        ha.frio, ha.esconde_texto = True, True
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        self.assertEqual(ha.teclas, ["ok"])
+
     async def test_video_parado_recebe_play(self) -> None:
         ha = HACasa(tv_disponivel=True)
         ha.comeca_pausado = True

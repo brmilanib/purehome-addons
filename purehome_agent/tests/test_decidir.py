@@ -113,6 +113,24 @@ class TestDecidir(Base):
         self.assertIsNone(self.mapa.decidir_volume("volume médio"))  # duas barras e sem cômodo: o modelo decide
         self.assertEqual(self.mapa.decidir_volume("volume médio", "Cozinha")[0], "number.volume_cozinha")
 
+    def test_volume_vai_no_receiver_do_cartao_do_telao(self) -> None:
+        # 15/12: "volume 50%" mexeu na barra antiga do Fire TV (já em 50, nada mudou); o cartão do telão mexe no Denon
+        self._barra()
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        self.assertEqual(self.mapa.decidir_volume(FRASE, "Estúdio"), ("media_player.denon", 0.5, 50))
+        self.assertEqual(self.mapa.decidir_volume("volume em 90 por cento", "Estúdio")[1], 0.6)  # teto do cartão
+        self.assertEqual(self.mapa.decidir_volume("volume baixinho")[0], "media_player.denon")
+
+    def test_receiver_lido_do_cartao(self) -> None:
+        from agent.walter.mapa import receivers_dos_cartoes
+        cfg = {"views": [{"title": "Diretoria", "cards": [
+            {"type": "custom:purehome-telao-card", "entity": "media_player.fire", "receiver": "media_player.denon",
+             "volume": "input_number.volume_painel_telas"},
+            {"type": "custom:outro", "receiver": "media_player.sala", "volume_max": 0.8}]}]}
+        self.assertEqual(receivers_dos_cartoes(cfg), {"media_player.denon": 0.6, "media_player.sala": 0.8})
+
     async def test_volume_vai_no_contexto(self) -> None:
         self._barra()
         cer = await self._cerebro()

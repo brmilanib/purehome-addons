@@ -40,7 +40,7 @@ SENSIVEIS_DOMINIOS = frozenset({"lock", "alarm_control_panel"})
 SENSIVEIS_CLASSES = frozenset({"garage", "gate", "door"})
 YOUTUBE = re.compile(r"youtube")
 INTERRUPTOR = re.compile(r"interruptor|\b\d ?x ?\d\b|keypad|parede|luz|luzes|lampada|lustre|spot|arandela|pendente")
-CHAVES_ENTIDADE = ("entity", "entities", "entity_id")
+CHAVES_ENTIDADE = ("entity", "entities", "entity_id", "receiver")
 ENTIDADE_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 TECLA_OK = re.compile(r"^(input keyevent )?(KEYCODE_)?(DPAD_CENTER|CENTER|ENTER|SELECT|23|66)$|^center$|^select$",
                       re.IGNORECASE)
@@ -207,6 +207,26 @@ def vistas_das_entidades(config: dict[str, Any]) -> dict[str, list[str]]:
         if isinstance(vista, dict):
             andar(vista, _texto_ok(vista.get("title")) or str(vista.get("path") or "vista"))
     return achadas
+
+
+def receivers_dos_cartoes(config: Any) -> dict[str, float]:
+    """Cartão com `receiver` (o do telão): o som sai por ele. Devolve receiver -> teto da barra (volume_max, padrão 0.6)."""
+    achados: dict[str, float] = {}
+    if isinstance(config, list):
+        for x in config:
+            achados.update(receivers_dos_cartoes(x))
+    elif isinstance(config, dict):
+        rc = config.get("receiver")
+        if isinstance(rc, str) and ENTIDADE_ID.match(rc) and rc.startswith("media_player."):
+            try:
+                teto = float(config.get("volume_max") or 0.6)
+            except (TypeError, ValueError):
+                teto = 0.6
+            achados[rc] = min(1.0, max(0.1, teto))
+        for v in config.values():
+            if isinstance(v, (dict, list)):
+                achados.update(receivers_dos_cartoes(v))
+    return achados
 
 
 def _area_da_vista(vistas: list[str], areas: list[str]) -> str:
@@ -422,7 +442,12 @@ class MapaCasa:
         return (no_comodo[0][0], no_comodo[0][1]) if len({p[1] for p in no_comodo}) == 1 and no_comodo else None
 
     def barra_volume(self, area: str = "") -> Entidade | None:
-        """Barra de volume (input_number/number com 'volume' no nome) que está num painel: a do cômodo, ou a única."""
+        """Barra de volume que está num painel: a do cômodo, ou a única. O receiver de um cartão (o do telão) vem antes:
+        é ele que o cartão mexe; a barra antiga do Fire TV fica fora de sincronia com o som de verdade."""
+        receivers = [e for e in self.mapa.entidades.values() if "volume_max_painel" in e.extra]
+        no_comodo = [e for e in receivers if area and e.area == area]
+        if len(no_comodo) == 1 or (len(receivers) == 1 and not area):
+            return (no_comodo or receivers)[0]
         barras = [e for e in self.mapa.entidades.values()
                   if e.entity_id.split(".")[0] in ("input_number", "number") and e.vistas
                   and "volume" in normalizar(f"{e.entity_id} {e.nome}") and "max" in e.extra]
@@ -441,6 +466,8 @@ class MapaCasa:
         barra = self.barra_volume(area) if pct is not None else None
         if barra is None:
             return None
+        if barra.entity_id.startswith("media_player."):  # receiver: 0 a 1, nunca acima do teto do cartão
+            return barra.entity_id, round(min(pct / 100, barra.extra["volume_max_painel"]), 2), min(pct, 100)
         lo, hi = float(barra.extra.get("min", 0)), float(barra.extra["max"])
         passo = float(barra.extra.get("step") or 1)
         valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo
@@ -660,6 +687,9 @@ def montar(areas: list[dict[str, Any]], aparelhos: list[dict[str, Any]], registr
         for eid, vistas in vistas_das_entidades(cfg).items():
             if eid in m.entidades:
                 m.entidades[eid].vistas += [v for v in vistas if v not in m.entidades[eid].vistas]
+        for rc, teto in receivers_dos_cartoes(cfg).items():
+            if rc in m.entidades:
+                m.entidades[rc].extra["volume_max_painel"] = teto
     for e in m.entidades.values():  # sem cômodo no HA: usa o da vista do painel, se a vista tiver nome de cômodo
         if not e.area and e.vistas:
             e.area = _area_da_vista(e.vistas, m.areas)
