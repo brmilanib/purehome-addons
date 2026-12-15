@@ -257,9 +257,10 @@ class Acoes:
                     return True, f"tocando no YouTube: {titulo}"
                 tela = normalizar(await self._adb(tv, COMANDO_TELA))
                 no_youtube = app.lower() in foco.lower() or "youtube" in foco.lower()
-                # o YouTube da Fire TV desenha a própria tela e o uiautomator pode não ver o texto: ligada agora, no app
-                # e sem vídeo na sessão de mídia é o mesmo sintoma do seletor de perfil
-                if SELETOR_PERFIL.search(tela) or (frio and no_youtube and not titulo and not passou_perfil):
+                # o YouTube da Fire TV desenha a própria tela e o uiautomator pode não ver o texto: no app e sem vídeo na
+                # sessão de mídia é o mesmo sintoma do seletor de perfil. 15/12: com o telão apagado a Fire TV segue na
+                # rede (não liga "a frio"), mas o YouTube pede o perfil igual; o play às cegas custava ~20 s
+                if SELETOR_PERFIL.search(tela) or (no_youtube and not titulo and not passou_perfil):
                     passou_perfil = True
                     log.info("Walter: YouTube pediu o perfil em %s; escolhendo o primeiro e abrindo de novo.", tv)
                     await self._tecla(tv, "ok", "input keyevent KEYCODE_DPAD_CENTER")

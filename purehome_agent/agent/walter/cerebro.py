@@ -532,8 +532,12 @@ class Cerebro:
         vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or area_aparelho or quem.area)
         if vol is not None:
             barra, valor, pct = vol
-            linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
-                          f"value={valor}. Use essa barra do painel, não teclas de volume.")
+            if barra.startswith("media_player."):
+                linhas.append(f"Decidido para este pedido: volume {pct}% = media_player.volume_set em {barra} com "
+                              f"volume_level={valor} (é o som do painel). Não use teclas de volume nem outra barra.")
+            else:
+                linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
+                              f"value={valor}. Use essa barra do painel, não teclas de volume.")
         for x in linhas:
             log.info("%s", x)
         return linhas
