@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.walter.cerebro import MAX_TOKENS, MAX_TOKENS_GRANDE, NAO_CONSEGUI, NAO_FEZ, Resposta  # noqa: E402
+from agent.walter.cerebro import MAX_TOKENS, MAX_TOKENS_GRANDE, NAO_CONSEGUI, NAO_FEZ, NAO_TOCOU, Resposta  # noqa: E402
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.ferramentas import Ferramentas  # noqa: E402
 from agent.walter.ha import ListaCompras  # noqa: E402
@@ -83,6 +83,24 @@ class TestProntoHonesto(Base):
         self.assertEqual(falso.pedidos[2]["messages"][-1]["content"][0]["text"], NAO_FEZ)
         self.assertIn(("switch", "turn_on"), self.mudou())
         await self.esperar()
+
+    async def test_ja_esta_tocando_sem_fazer_e_cobrado(self) -> None:
+        # 15/12: o telão foi desligado por outro aparelho e esta conversa ainda achava que o vídeo tocava
+        cer, falso = await self.cerebro([
+            msg([texto("O show já está tocando no YouTube.")]),
+            msg([uso("t2", "acoes_executar", {"passos": PASSOS, "confirmado": False})], "tool_use"),
+            msg([texto("Já estou ligando o painel.")]),
+        ])
+        r = await cer.conversar("c1", "liga o show no youtube, volume médio", [LUZ])
+        self.assertEqual(r.texto, "Já estou ligando o painel.")
+        self.assertEqual(falso.pedidos[1]["messages"][-1]["content"][0]["text"], NAO_TOCOU)
+        self.assertIn(("switch", "turn_on"), self.mudou())
+        await self.esperar()
+
+    async def test_pergunta_sobre_video_nao_e_cobrada(self) -> None:
+        cer, _ = await self.cerebro([msg([texto("Quer o show ao vivo ou o clipe?")])])
+        r = await cer.conversar("c1", "põe o show no youtube", [LUZ])
+        self.assertEqual(r.texto, "Quer o show ao vivo ou o clipe?")
 
     async def test_insiste_sem_fazer(self) -> None:
         cer, _ = await self.cerebro([msg([BUSCA], "tool_use"), msg([texto("Pronto.")]), msg([texto("Liguei tudo.")])])

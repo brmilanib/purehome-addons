@@ -39,7 +39,7 @@ from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
-from .mapa import LUZES_PEDIDO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
+from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .rapido import CONSULTA, Decisao, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
@@ -62,6 +62,13 @@ DISSE_QUE_FEZ = re.compile(r"^\W*(pronto|feito|prontinho)\b|\b(liguei|desliguei|
 NAO_FEZ = ("[aviso do sistema] Nenhuma ação foi executada neste pedido, mas a sua resposta diz que foi feita. "
            "Use as ferramentas agora para fazer o que a pessoa pediu (mapa_buscar e depois acoes_executar, "
            "atalho_executar ou servico_chamar), ou diga com honestidade o que não conseguiu fazer.")
+# 15/12, 14:13: "liga o Vintage Culture no YouTube" respondeu "já está tocando" sem fazer nada; o telão tinha sido
+# desligado um minuto antes por outro aparelho, e esta conversa não sabia. Pedido de tocar sempre executa.
+PEDE_TOCAR = re.compile(r"\b(liga|ligar|coloca|colocar|poe|por|bota|botar|toca|tocar|abre|abrir|passa|passar)\b")
+NAO_TOCOU = ("[aviso do sistema] A pessoa pediu para tocar um vídeo e nenhuma ação foi executada neste pedido. "
+             "O que a conversa diz sobre o aparelho pode estar velho: ele pode ter sido desligado por outro aparelho "
+             "ou pelo controle. Execute o pedido agora, do mesmo jeito de um pedido novo (ligar o aparelho, abrir o "
+             "vídeo e o volume pedido), ou diga com honestidade o que não conseguiu fazer.")
 NAO_CONSEGUI = "Não consegui fazer isso agora. Pode tentar de novo, talvez em partes?"
 NAO_PEGUEI = "Não peguei essa, pode repetir?"
 ENROLEI = "Desculpe, me enrolei com esse pedido. Pode falar de outro jeito?"
@@ -705,12 +712,14 @@ class Cerebro:
                 if not texto:
                     log.warning("Resposta do Claude sem texto (stop_reason %s).", msg.stop_reason)
                     return self._final(s, "Feito." if s.acoes_turno else NAO_CONSEGUI)
-                if s.acoes_turno == 0 and DISSE_QUE_FEZ.search(texto):
+                disse = DISSE_QUE_FEZ.search(texto)
+                if s.acoes_turno == 0 and (disse or (pede_video(s.comando) and "?" not in texto)):
                     if not s.cobrado and s.rodadas < MAX_RODADAS:
                         log.warning("O Claude disse que fez sem executar nada (%r); pedindo para executar.", texto[:120])
                         s.cobrado = True
                         self.banco.registrar_falha("disse_sem_fazer", s.comando, texto[:300], pessoa_id=s.quem.pessoa_id)
-                        s.mensagens.append({"role": "user", "content": [{"type": "text", "text": NAO_FEZ}]})
+                        s.mensagens.append({"role": "user", "content": [{"type": "text",
+                                                                         "text": NAO_FEZ if disse else NAO_TOCOU}]})
                         continue
                     log.warning("O Claude insistiu que fez sem executar nada (%r).", texto[:120])
                     return self._final(s, NAO_CONSEGUI)
@@ -1004,6 +1013,12 @@ def mensagens_para_envio(mensagens: list[dict[str, Any]]) -> list[dict[str, Any]
 def _normalizar(texto: str) -> str:
     t = unicodedata.normalize("NFKD", texto.lower())
     return "".join(c for c in t if not unicodedata.combining(c)).strip()
+
+
+def pede_video(comando: str) -> bool:
+    """Pedido para tocar vídeo/YouTube (não uma pergunta sobre o que está tocando)."""
+    t = normalizar(comando)
+    return bool(VIDEO.search(t) and PEDE_TOCAR.search(t))
 
 
 def mandou_parar(comando: str) -> bool:
