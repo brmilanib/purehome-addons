@@ -297,6 +297,14 @@ def desliga_tudo_sem_pedir(ferramenta: str, falado: str) -> bool:
     return "tudo" in nome and bool(nome & _DESLIGAM) and not _DISSE_TUDO.search(normalizar(falado))
 
 
+def combinado_do_script(ferramenta: str, combinado: str) -> bool:
+    """O combinado fala deste script? Todas as palavras do nome ("fechar", "loja") precisam estar no texto."""
+    if not ferramenta.startswith("script__"):
+        return False
+    nome = {p for p in _ditas(ferramenta[len("script__"):]) if len(p) > 2}
+    return bool(nome) and nome <= _ditas(combinado)
+
+
 def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     """A pessoa disse o que o script mexe? (1.16.2) "Pode fechar, já saí" não cita "fechar_loja": falta "loja".
 

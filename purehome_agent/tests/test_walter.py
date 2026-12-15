@@ -298,6 +298,22 @@ class TestCerebro(Base):
         # a resposta do modelo volta inteira no histórico (inclusive o bloco tool_use)
         self.assertEqual(falso.pedidos[1]["messages"][1]["content"][0]["type"], "tool_use")
 
+    async def test_combinado_do_script_volta_com_o_resultado(self) -> None:
+        # 15/12: "desligar a diretoria e fechar a loja" rodou o script e pulou o backlight combinado na véspera
+        self.banco.lembrar("Ao fechar a loja (script Fechar loja), também desligar o backlight da loja.", "gatilho", None)
+        self.banco.lembrar("O letreiro da loja fica aceso.", "preferencia", None)
+        cer, falso = await self.cerebro([
+            msg([uso("t1", "script__fechar_loja", {})], "tool_use"),
+            msg([texto("Fechando a loja.")]),
+        ])
+        r = await cer.conversar("c1", "pode fechar a loja", [{"name": "script__fechar_loja", "description": "",
+                                                              "input_schema": {"type": "object", "properties": {}}}])
+        assert isinstance(r, PedidoFerramentas)
+        await cer.continuar(r.rodada, [{"id": "t1", "conteudo": {"success": True}, "erro": False}])
+        bloco = falso.pedidos[1]["messages"][-1]["content"][0]["content"]
+        self.assertIn("também desligar o backlight", bloco)
+        self.assertNotIn("letreiro", bloco)  # combinado que não fala de fechar a loja não entra
+
     async def test_ferramenta_do_ha_volta_para_a_integracao(self) -> None:
         cer, falso = await self.cerebro([
             msg([texto("Já vou ligar."), uso("t1", "HassTurnOn", {"name": "escritório"}),

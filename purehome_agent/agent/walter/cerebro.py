@@ -42,7 +42,7 @@ from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, suge
 from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
-from .rapido import CONSULTA, Decisao, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
+from .rapido import CONSULTA, Decisao, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -636,8 +636,17 @@ class Cerebro:
             tid = str(r.get("id"))
             if tid in s.pendente_ordem:
                 erro = bool(r.get("erro"))
-                s.pendente_resultados[tid] = _tool_result(tid, r.get("conteudo", ""), erro)
                 nome = s.pendente_nomes.get(tid, "?")
+                conteudo = r.get("conteudo", "")
+                # 15/12: "desliga a diretoria e fecha a loja" rodou o script e pulou o combinado "ao fechar a loja,
+                # desligar também o backlight", que estava no contexto. O combinado volta junto com o resultado.
+                devidos = [] if erro else [m.texto for m in self.banco.combinados(s.quem.pessoa_id)
+                                           if combinado_do_script(nome, m.texto)]
+                if devidos:
+                    log.info("Combinado lembrado junto com %s: %s", nome, _curto(" | ".join(devidos), 200))
+                    conteudo = (_curto(conteudo, 2000) + "\n[combinado desta casa para este script, cumpra agora se ainda "
+                                "não fez neste pedido] " + " | ".join(devidos))
+                s.pendente_resultados[tid] = _tool_result(tid, conteudo, erro)
                 log.info("Ferramenta do HA %s -> %s%s", nome, _curto(r.get("conteudo", ""), 200),
                          " (erro)" if erro else "")
                 s.ha_feitas.append((nome, s.pendente_args.get(tid, {}), erro))
