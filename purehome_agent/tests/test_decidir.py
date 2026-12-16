@@ -123,6 +123,24 @@ class TestDecidir(Base):
         self.assertEqual(self.mapa.decidir_volume("volume em 90 por cento", "Estúdio")[1], 0.6)  # teto do cartão
         self.assertEqual(self.mapa.decidir_volume("volume baixinho")[0], "media_player.denon")
 
+    def test_reclamacao_de_volume_nao_vira_nivel(self) -> None:
+        # 16/12: "Acha o som um pouquinho alto?" (era "abaixa o som") mandou o volume para 75% e ele aumentou
+        self._barra()
+        for frase in ("Acha o som um pouquinho alto?", "o som tá alto", "põe o som mais alto", "o volume está muito baixo"):
+            self.assertIsNone(self.mapa.decidir_volume(frase), frase)
+        self.assertIsNotNone(self.mapa.decidir_volume("deixa o volume baixinho"))
+
+    async def test_volume_relativo_vai_no_receiver_do_cartao(self) -> None:
+        # 16/12: "abaixe um pouquinho o volume do telão" mexeu na barra do Fire TV (65→55) com o Denon em 35%: dois números
+        self._barra()
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        cer = await self._cerebro()
+        linhas = cer.decisoes(Quem(), "abaixe um pouquinho o volume")
+        self.assertTrue(any("media_player.denon" in x and "no máximo 60%" in x for x in linhas), linhas)
+        self.assertFalse(cer.decisoes(Quem(), "apaga a luz"))
+
     def test_receiver_lido_do_cartao(self) -> None:
         from agent.walter.mapa import receivers_dos_cartoes
         cfg = {"views": [{"title": "Diretoria", "cards": [

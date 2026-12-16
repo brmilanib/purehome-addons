@@ -392,7 +392,8 @@ class Cerebro:
         mapa = self.ferramentas.mapa
         if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume)
                 mapa.decidir_youtube(comando, s.quem.area) is not None
-                or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None):
+                or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None
+                or mapa.receiver_do_pedido(comando, mapa.comodo_citado(comando) or s.quem.area) is not None):
             log.info("Rápido: YouTube ou volume, o código já escolhe o aparelho; segue pelo Claude")
             return None
         # só o que vale para a casa toda: apelidos, correções e combinados que qualquer pessoa ensinou
@@ -529,7 +530,16 @@ class Cerebro:
             if comodo:
                 linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
-        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or area_aparelho or quem.area)
+        onde_som = mapa.comodo_citado(comando) or area_aparelho or quem.area
+        vol = mapa.decidir_volume(comando, onde_som)
+        rec = mapa.receiver_do_pedido(comando, onde_som) if vol is None else None
+        if rec is not None:  # 16/12: um volume só por cômodo, o do cartão; a barra antiga do Fire TV tinha outro número
+            teto = round(rec.extra["volume_max_painel"] * 100)
+            linhas.append(f"Decidido para este pedido: o volume aqui é o de {rec.entity_id} (o som do painel, de 0 a 100%, "
+                          f"no máximo {teto}%). Para aumentar ou baixar, veja o volume atual e use media_player.volume_set "
+                          f"nele, 10 pontos por vez (5 em \"um pouquinho\"); fale o número em por cento. \"Tá alto\" ou "
+                          f"\"muito alto\" é reclamação: baixe. \"Tá baixo\": aumente. Sem dar para saber, pergunte. "
+                          f"Não use outra barra nem teclas de volume.")
         if vol is not None:
             barra, valor, pct = vol
             if barra.startswith("media_player."):
