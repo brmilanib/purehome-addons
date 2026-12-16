@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.16.24
+
+- **"O som tá alto" não aumenta mais o som.** A frase "acha o som um pouquinho alto" (era "abaixa o som", mal ouvida)
+  fez o volume ir para o nível "alto". Agora "tá alto", "muito alto", "mais alto", "um pouco baixo" e parecidas não
+  viram um nível fixo: reclamação de som alto baixa, de som baixo aumenta, e sem dar para saber o Walter pergunta.
+- **Um volume só por cômodo.** Onde o cartão do painel tem um receiver, "aumenta" e "abaixa" mexem nele, 10 pontos por
+  vez (5 em "um pouquinho"), e o Walter fala o mesmo número que aparece na barra do cartão, de 0 a 100%. Antes, pedidos
+  sem número iam para a barra antiga do Fire TV, que tem outro número.
+
 ## 1.16.23
 
 - **Memória fixa (passo 1 da memória da casa).** O que mandaram mudar na casa fica numa categoria própria (`mudanca`):

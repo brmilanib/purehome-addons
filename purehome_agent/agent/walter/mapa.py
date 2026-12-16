@@ -48,6 +48,8 @@ TECLA_PLAY = re.compile(r"^(input keyevent )?(KEYCODE_)?(MEDIA_)?(PLAY_PAUSE|PLA
                         re.IGNORECASE)
 VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
 LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
+# 16/12: "o som tá um pouquinho alto" é reclamação e "mais alto" é um degrau; nenhum dos dois é o nível "alto" (75%)
+VOLUME_RELATIVO = re.compile(r"\b(ta|tava|esta|estava|ficou|acha|acho|muito|demais|mais|menos|pouco|pouquinho)\b")
 NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
 _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
               "abrir", "fire"}
@@ -462,7 +464,8 @@ class MapaCasa:
         if not re.search(r"\bvolume\b|\bsom\b", t):
             return None
         n = re.search(r"\b(\d{1,3})\s*(%|por cento)", t)
-        pct = int(n.group(1)) if n else next((p for r, p in NIVEIS_VOLUME if re.search(r, t)), None)
+        pct = int(n.group(1)) if n else (None if VOLUME_RELATIVO.search(t) else
+                                         next((p for r, p in NIVEIS_VOLUME if re.search(r, t)), None))
         barra = self.barra_volume(area) if pct is not None else None
         if barra is None:
             return None
@@ -472,6 +475,13 @@ class MapaCasa:
         passo = float(barra.extra.get("step") or 1)
         valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo
         return barra.entity_id, (int(valor) if valor == int(valor) else round(valor, 2)), min(pct, 100)
+
+    def receiver_do_pedido(self, texto: str, area: str = "") -> Entidade | None:
+        """Pedido de volume sem nível ("abaixa um pouco o som") onde o som é o receiver de um cartão: é nele que se mexe."""
+        if not re.search(r"\bvolume\b|\bsom\b", normalizar(texto)):
+            return None
+        b = self.barra_volume(area)
+        return b if b is not None and b.entity_id.startswith("media_player.") else None
 
     def comodo_citado(self, texto: str) -> str:
         t = normalizar(texto)
