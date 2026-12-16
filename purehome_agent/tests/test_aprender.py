@@ -91,6 +91,12 @@ class TestAprender(Base):
         self.assertIn("Mudanças que já foram pedidas e feitas nesta casa", ctx)
         self.assertEqual(ctx.count("também desliga Backlight"), 1)  # só no bloco fixo, não repetida nas recentes
 
+    def test_mudanca_de_uma_pessoa_nao_vira_memoria_fixa_de_todos(self) -> None:
+        # o modelo pode gravar "mudanca" com escopo pessoa; o bloco fixo entra no contexto de todo mundo
+        casa = self.banco.lembrar("A cena Fechar loja também desliga Backlight (incluído por voz).", "mudanca", None)
+        self.banco.lembrar("Desligar a TV junto com a luz do quarto.", "mudanca", 7)
+        self.assertEqual([x.id for x in self.banco.mudancas()], [casa.id])
+
     def test_inclusao_antiga_vira_mudanca(self) -> None:
         from agent.walter.banco import Banco
         m = self.banco.lembrar("A cena Fechar loja também desliga Backlight (incluído por voz).", "fato", None)

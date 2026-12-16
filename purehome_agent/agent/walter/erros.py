@@ -30,16 +30,25 @@ _CORRECAO = re.compile(
     r"|\bnao\s+pedi\s+(?:isso|esse|essa)\b"
     r"|\bnao\s+e\s+(?:esse|essa|isso)\s+(?:nao|que)\b")
 _PONTUACAO = re.compile(r"[^\w\s]")
+# casos reais de 15/12: "Meu Deus, ele tá burro" (o Walter chutou uma ação) e "Não, eu quero que apague as luzes brancas"
+_RECLAMACAO = re.compile(r"\b(?:ele|voce|vc|walter)\s+(?:ta|esta|e|ficou)\s+(?:muito\s+|meio\s+)?burr[oa]\b"
+                         r"|\bque\s+burr[oa]\b")
+_NAO_EU_QUERO = re.compile(r"^(?:walter\s+)?nao\s+eu\s+(?:quero|queria|pedi|falei|disse)\b")
 
 
-def e_correcao(comando: str) -> bool:
+def e_correcao(comando: str, resposta_anterior: str = "") -> bool:
+    """Sem a resposta anterior, na dúvida conta (só tira do atalho). "Não, eu quero..." depois de uma pergunta do
+    Walter é resposta, não correção: não recusa a frase anterior nem registra falha."""
     t = " ".join(_PONTUACAO.sub(" ", normalizar(comando)).split())
-    return bool(_CORRECAO.search(t))
+    if _CORRECAO.search(t) or _RECLAMACAO.search(t):
+        return True
+    return bool(_NAO_EU_QUERO.search(t)) and not resposta_anterior.rstrip().endswith("?")
 
 
 AVISO_CORRECAO = ("Decidido para este pedido: a pessoa disse que o pedido anterior (\"{pedido}\") não saiu como ela "
                   "queria; já ficou registrado para a PureHome melhorar. Peça desculpas em poucas palavras e faça o "
-                  "certo se ela disse o que queria; senão pergunte o que era.")
+                  "certo se ela disse o que queria; senão pergunte o que era. Reclamação não é \"sim\" para uma "
+                  "pergunta sua: não execute nada sem ela dizer o quê.")
 
 
 def relatorio(banco: Banco, agora: datetime | None = None, dias: int = DIAS_RELATORIO) -> dict[str, Any]:
