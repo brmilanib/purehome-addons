@@ -74,6 +74,9 @@ class MapaFalso:
     def receiver_do_pedido(self, *_a: Any) -> None:
         return None
 
+    def telas_youtube(self, *_a: Any) -> list[str]:
+        return []
+
     def comodo_citado(self, _t: str) -> str:
         return ""
 
