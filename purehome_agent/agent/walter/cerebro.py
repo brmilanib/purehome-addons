@@ -77,6 +77,8 @@ NAO_DISSE_TUDO = ("Não executei: \"{nome}\" desliga o lugar inteiro e a pessoa 
                   "Não desligue o lugar por outro caminho. Pergunte em uma frase curta, por exemplo \"Desligo tudo aí, "
                   "ou só uma coisa?\", e só execute depois da resposta.")
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
+RECENTES_MAX = 12        # pedidos de qualquer aparelho que outra conversa pode ver (16/12)
+RECENTES_S = 1800        # e por quanto tempo valem
 FALADO_MENSAGENS = 8     # mensagens de antes deste pedido que contam como "o que se falava"
 NAO_DISSE = ("Não executei: a pessoa não falou em \"{nome}\" nesta conversa, e isso mexe em mais do que ela pediu. "
              "Se o pedido dela combina com algo que acabou de ser mexido (ex.: o portão que abriu agora há pouco), faça "
@@ -171,6 +173,7 @@ class _Sessao:
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
     outras_feitas: list[str] = field(default_factory=list)  # o que a casa e as ferramentas próprias fizeram (histórico)
+    recente_visto: int = 0                # último pedido de outro aparelho que já entrou nesta conversa
 
 
 class ErroCerebro(Exception):
@@ -199,6 +202,9 @@ class Cerebro:
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
         # cada pedido respondido, à espera de ir para o portal (1.16.3): é com esse histórico que o agente é calibrado
         self.diario: list[dict[str, Any]] = []
+        # 16/12: o que o Walter fez há pouco, por qualquer aparelho. A casa é uma só: "por que tá tocando Queen?" no Mac
+        # tem de saber que foi o tablet que pôs e por quê. shortcut: só na memória, some se o add-on reiniciar
+        self.recentes: list[dict[str, Any]] = []
         self.casa = Casa()       # tabela da casa: acha o aparelho sem modelo e pergunta na dúvida (1.14.0)
         # o que o Walter acabou de mandar: o aparelho leva um instante para avisar o HA, e nesse meio tempo o estado
         # lido ainda é o antigo ("liguei" seguido de "está ligado?" respondia "desligado") (1.15.0)
@@ -391,7 +397,7 @@ class Cerebro:
             return None
         mapa = self.ferramentas.mapa
         if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume)
-                mapa.decidir_youtube(comando, s.quem.area) is not None
+                mapa.decidir_youtube(comando, s.quem.area) is not None or mapa.telas_youtube(comando, s.quem.area)
                 or mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area) is not None
                 or mapa.receiver_do_pedido(comando, mapa.comodo_citado(comando) or s.quem.area) is not None):
             log.info("Rápido: YouTube ou volume, o código já escolhe o aparelho; segue pelo Claude")
@@ -524,6 +530,10 @@ class Cerebro:
             desc, area_aparelho = yt
             linhas.append(f"Decidido para este pedido: tocar em {desc}"
                           f"{' — cômodo ' + area_aparelho if area_aparelho else ''}. Não pergunte em qual aparelho.")
+        telas = mapa.telas_youtube(comando, quem.area) if yt is None else []
+        if telas:
+            linhas.append("Decidido para este pedido: mais de uma tela serve aqui: " + "; ".join(telas) + ". Veja "
+                          "qual TV está ligada agora e use essa. Se nenhuma estiver ligada, pergunte em qual (diga os nomes).")
         t = normalizar(comando)
         if LUZES_PEDIDO.search(t) and not mapa.comodo_citado(comando):
             comodo = quem.area if quem.area in mapa.mapa.areas else (area_aparelho or quem.area)
@@ -596,6 +606,9 @@ class Cerebro:
         if mapa and mapa != s.ultimo_mapa:
             partes.append(mapa)
             s.ultimo_mapa = mapa
+        recentes = self._texto_recentes(s)
+        if recentes:
+            partes.append(recentes)
         ex = s.quem.ultima_sequencia
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
@@ -913,6 +926,28 @@ class Cerebro:
             self.veloz = False
         return await self.cliente.messages.create(**args)
 
+    def _anotar_recente(self, s: _Sessao, texto: str) -> None:
+        pessoa = self.banco.pessoa(s.quem.pessoa_id)
+        quem = pessoa.chamar if pessoa else s.quem.ha_user_nome
+        onde = (s.quem.dispositivo or "outro aparelho") + (f" ({s.quem.area})" if s.quem.area else "")
+        n = (self.recentes[-1]["n"] + 1) if self.recentes else 1
+        self.recentes.append({"n": n, "t": time.monotonic(), "conversa": s.conversa_id,
+                              "linha": f"{datetime.now().strftime('%H:%M')}, {(quem + ' pelo ') if quem else ''}{onde}: "
+                                       f"pediu \"{s.comando[:160]}\"; o Walter respondeu \"{texto[:220]}\""})
+        del self.recentes[:-RECENTES_MAX]
+
+    def _texto_recentes(self, s: _Sessao) -> str:
+        """Pedidos de outros aparelhos que esta conversa ainda não viu (últimos RECENTES_S segundos)."""
+        agora = time.monotonic()
+        novos = [r for r in self.recentes if r["n"] > s.recente_visto and r["conversa"] != s.conversa_id
+                 and agora - r["t"] <= RECENTES_S]
+        if self.recentes:
+            s.recente_visto = self.recentes[-1]["n"]
+        if not novos:
+            return ""
+        return ("O que o Walter fez há pouco nesta casa por outros aparelhos (é você mesmo, a casa é uma só; use para "
+                "responder quem pôs, o que e por quê):\n" + "\n".join("- " + r["linha"] for r in novos))
+
     def _final(self, s: _Sessao, texto: str) -> Resposta:
         texto = texto.strip()
         if s.acoes_turno:
@@ -922,6 +957,8 @@ class Cerebro:
             self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
         if s.comando and not e_correcao(s.comando):
             self.ultimos[s.quem.dispositivo or s.conversa_id] = (s.comando, texto, time.monotonic())
+        if s.comando and s.acoes_turno:  # só o que mudou a casa: combinado pessoal ("quando eu disser…") fica fora
+            self._anotar_recente(s, texto)
         # um comando simples, primeiro da conversa, que o Claude resolveu com uma única ferramenta do Assist e nada
         # mais: da próxima vez a mesma frase vai direto (1.13.0)
         if (self.rapido is not None and s.turnos == 1 and len(s.ha_feitas) == 1 and not s.ha_feitas[0][2]

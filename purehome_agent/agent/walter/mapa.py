@@ -422,12 +422,21 @@ class MapaCasa:
     def decidir_youtube(self, texto: str, area_pedido: str = "") -> tuple[str, str] | None:
         """Pedido de vídeo/YouTube sem lugar: escolhe o destino sem depender do modelo. Devolve (descrição, cômodo)
         quando há um só preferido (ou um só no cômodo do pedido); None se a pessoa citou um lugar ou ficou ambíguo."""
+        d = self._destinos_youtube(texto, area_pedido)
+        return d[0] if len(d) == 1 else None
+
+    def telas_youtube(self, texto: str, area_pedido: str = "") -> list[str]:
+        """Duas telas ou mais servem para o pedido (a TV do cômodo e o script do telão): as descrições delas."""
+        d = self._destinos_youtube(texto, area_pedido)
+        return [x for x, _ in d] if len(d) > 1 else []
+
+    def _destinos_youtube(self, texto: str, area_pedido: str) -> list[tuple[str, str]]:
         t = normalizar(texto)
         if not VIDEO.search(t):
-            return None
+            return []
         preferidos = self._preferidos_youtube()
         if not preferidos:
-            return None
+            return []
         # citou um lugar ou aparelho (nome de cômodo ou de qualquer TV com YouTube)? quem decide é o modelo
         tvs = [e for e in self.mapa.entidades.values() if e.entity_id.startswith("media_player.")]
         nomes = {w for e in tvs for w in normalizar(f"{e.nome} {e.aparelho} {' '.join(e.apelidos)}").split()
@@ -435,13 +444,17 @@ class MapaCasa:
         nomes |= {w for _, _, ws in preferidos for w in ws}
         nomes |= {w for a in self.mapa.areas for w in normalizar(a).split() if len(w) > 2}
         if any(re.search(rf"\b{re.escape(w)}\b", t) for w in nomes):
-            return None
+            return []
         preferidos.sort(key=lambda p: "media_player." in p[0])  # botão/script que liga o aparelho vem primeiro
         areas = {area for _, area, _ in preferidos}
         if len(preferidos) == 1 or len(areas) == 1:
-            return preferidos[0][0], preferidos[0][1]
+            return [preferidos[0][:2]]
         no_comodo = [p for p in preferidos if area_pedido and p[1] == area_pedido]
-        return (no_comodo[0][0], no_comodo[0][1]) if len({p[1] for p in no_comodo}) == 1 and no_comodo else None
+        if not no_comodo:
+            return []
+        # 16/12: "show aí no YouTube" na Diretoria foi para a TV LG desligada; o script do telão não tem cômodo e
+        # também serve ali. Com as duas, quem decide é qual está ligada
+        return [no_comodo[0][:2]] + [p[:2] for p in preferidos if not p[1]]
 
     def barra_volume(self, area: str = "") -> Entidade | None:
         """Barra de volume que está num painel: a do cômodo, ou a única. O receiver de um cartão (o do telão) vem antes:

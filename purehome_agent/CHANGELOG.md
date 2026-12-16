@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.25
+
+- **A casa é uma só.** O que o Walter fez há pouco (últimos 30 minutos) por um aparelho entra na conversa de qualquer
+  outro: quem pediu, de onde, o que pediu e o que ele respondeu. "Por que tá tocando Queen?" no Mac agora sabe que foi
+  pedido no tablet e por que ele escolheu. Entram só os pedidos que mudaram algo na casa; combinado pessoal ("quando eu
+  disser...") não aparece para os outros. Fica só na memória do add-on e some quando ele reinicia.
+- **Duas telas no mesmo cômodo.** "Coloca um show aí no YouTube" na Diretoria ia sempre para a TV LG, mesmo desligada,
+  porque o script do telão não tem cômodo. Quando a TV do cômodo e o telão servem e a pessoa não disse qual, o Walter
+  usa a que está ligada e, com as duas desligadas, pergunta em qual.
+- **TV desligada liga antes de abrir o YouTube.** A TV LG desligada recusava a troca para o YouTube (erro 500) e o show
+  não abria. Agora o add-on liga a TV, espera ela responder e só então abre o app.
+
 ## 1.16.24
 
 - **"O som tá alto" não aumenta mais o som.** A frase "acha o som um pouquinho alto" (era "abaixa o som", mal ouvida)

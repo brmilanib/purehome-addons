@@ -321,6 +321,22 @@ class Acoes:
                 return True
         return False
 
+    async def _ligar_tv(self, p: Passo, ex: Execucao) -> None:
+        """16/12: a TV LG desligada ("off", não "unavailable") recusou o select_source com erro 500 e o YouTube não
+        abriu. TV desligada recebe media_player.turn_on antes e o add-on espera ela ligar."""
+        if p.dominio != "media_player" or p.servico not in ("select_source", "play_media"):
+            return
+        for e in p.entidades:
+            if ((await self.ha.estado(e)) or {}).get("state") != "off":
+                continue
+            log.info("Walter: %s desligada; ligando antes de abrir.", e)
+            await self.ha.servico("media_player", "turn_on", {"entity_id": e})
+            ex.precisou_ligar.add(e)
+            fim = time.monotonic() + ESPERA_LIGAR_S
+            while time.monotonic() < fim and ((await self.ha.estado(e)) or {}).get("state") == "off":
+                await asyncio.sleep(CONSULTA_S)
+            await asyncio.sleep(CONSULTA_S)  # ligou: o sistema da TV leva um instante para aceitar abrir app
+
     async def executar(self, ex: Execucao) -> Execucao:
         abriu_video: set[str] = set()  # TVs em que a busca virou o link do vídeo
         try:
@@ -343,6 +359,7 @@ class Acoes:
                         return ex
                     if voltou:
                         ex.precisou_ligar.add(e)
+                await self._ligar_tv(p, ex)
                 alvo = self._alvo_youtube(p)
                 antes = await self.titulo_atual(alvo[0], alvo[1]) if alvo else ""
                 await self.ha.servico(p.dominio, p.servico, p.dados)
@@ -400,6 +417,8 @@ class Acoes:
             try:
                 if await self._indisponivel(e):
                     ex.precisou_ligar.add(e)
+                elif e.startswith("media_player.") and ((await self.ha.estado(e)) or {}).get("state") == "off":
+                    demorada = True  # TV desligada: ligar antes leva até ESPERA_LIGAR_S
             except HAErro:
                 demorada = True
         return demorada or bool(ex.precisou_ligar)
