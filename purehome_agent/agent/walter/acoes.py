@@ -41,6 +41,9 @@ COMANDO_MIDIA = 'dumpsys media_session | grep -E "package=|state=PlaybackState|d
 COMANDO_TELA = "uiautomator dump /dev/tty"
 TENTATIVAS_TOCAR = 4
 ESPERA_PERFIL_S = 3.0
+ESPERA_ACORDAR_S = 10.0   # Fire TV saindo do descanso (telão acabou de ligar): sem janela em foco por uns segundos
+ACORDAR_MAX = 2
+FOCO_NULO = re.compile(r"mCurrentFocus=null")
 # tela de escolher a conta do YouTube (aparece quando o app abre a frio)
 # outros diálogos que aparecem logo depois de ligar a TV e saem com OK (ex.: Fire TV sem controle pareado)
 AVISO_OK = re.compile(r"detectar o seu controle|detectar seu controle|controle remoto nao|couldn.?t detect your remote|"
@@ -237,7 +240,7 @@ class Acoes:
             return False, "a TV não ligou (a integração continua indisponível no Home Assistant)"
         frio = frio or bool(voltou)  # acabou de ligar: o YouTube abre pedindo o perfil
         apertou_play = passou_perfil = False
-        reabriu = 0
+        reabriu = acordou = 0
 
         def no_app(foco: str) -> bool:
             return app.lower() in foco.lower() or "youtube" in foco.lower()
@@ -245,6 +248,16 @@ class Acoes:
             await asyncio.sleep(CONFERIR_APP_S)
             try:
                 foco = await self._adb(tv, COMANDO_FOCO)
+                if FOCO_NULO.search(foco) and acordou < ACORDAR_MAX:
+                    # 17/12, 10:56: o telão acabou de ligar e o Fire TV ainda acordava (nenhuma janela em foco); isso
+                    # contava como "outra tela na frente" e ele desistia antes da tela do perfil
+                    acordou += 1
+                    log.info("Walter: %s ainda acordando (sem tela em foco); acordando e abrindo de novo.", tv)
+                    await self.ha.servico("androidtv", "adb_command",
+                                          {"entity_id": tv, "command": "input keyevent KEYCODE_WAKEUP"})
+                    await asyncio.sleep(ESPERA_ACORDAR_S)
+                    await self.ha.servico(passo.dominio, passo.servico, passo.dados)
+                    continue
                 if "ResolverActivity" in foco or "ChooserActivity" in foco:
                     return False, "a TV ficou na tela 'Abrir com' em vez de abrir o YouTube"
                 estado, titulo = self.sessao_de_midia(await self._adb(tv, COMANDO_MIDIA), app)

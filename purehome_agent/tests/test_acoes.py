@@ -124,7 +124,12 @@ class HACasa(HAFalso):
             self.midia = 3
         if not self.responde_foco:
             return
-        if cmd.startswith("dumpsys window"):
+        if cmd == "input keyevent KEYCODE_WAKEUP":
+            self.dormindo = 0
+        if cmd.startswith("dumpsys window") and getattr(self, "dormindo", 0):
+            self.dormindo -= 1  # acordando: sem janela em foco por um tempo
+            at["adb_response"] = "  mCurrentFocus=null"
+        elif cmd.startswith("dumpsys window"):
             at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
         elif cmd.startswith("dumpsys media_session"):
             at["adb_response"] = (
@@ -165,9 +170,9 @@ class WSCasa(WSFalso):
 
 
 def _rapido(teste: unittest.TestCase) -> None:
-    nomes = ("ESPERA_LIGAR_S", "ESPERA_RECARGA_S", "CONSULTA_S", "CONFERIR_APP_S", "ESPERA_PERFIL_S")
+    nomes = ("ESPERA_LIGAR_S", "ESPERA_RECARGA_S", "CONSULTA_S", "CONFERIR_APP_S", "ESPERA_PERFIL_S", "ESPERA_ACORDAR_S")
     antigos = {n: getattr(acoes, n) for n in nomes}
-    for n, v in zip(nomes, (0.03, 0.03, 0.01, 0.0, 0.0)):
+    for n, v in zip(nomes, (0.03, 0.03, 0.01, 0.0, 0.0, 0.0)):
         setattr(acoes, n, v)
 
     def voltar() -> None:
@@ -446,6 +451,19 @@ class TestAcoes(Base):
         await self.esperar_fundo()
         self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
         self.assertEqual(ha.teclas, ["ok"])
+
+    async def test_fire_tv_acordando_nao_desiste(self) -> None:
+        # 17/12: telão acabou de ligar; o Fire TV respondia "mCurrentFocus=null" e o Walter desistia antes do perfil
+        ha = HACasa(tv_disponivel=True)
+        ha.frio, ha.dormindo = True, 99
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        self.assertEqual(ha.teclas, ["ok"])  # passou da tela da conta
+        acordar = [d for dm, s, d in ha.chamadas if d.get("command") == "input keyevent KEYCODE_WAKEUP"]
+        self.assertEqual(len(acordar), 1)
 
     async def test_video_parado_recebe_play(self) -> None:
         ha = HACasa(tv_disponivel=True)

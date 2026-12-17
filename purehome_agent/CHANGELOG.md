@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.26
+
+- **Telão ligando não para mais na tela da conta do YouTube.** Logo depois de ligar o telão, o Fire TV ainda está
+  acordando e não tem nenhuma tela em foco. O Walter entendia isso como "outra tela na frente do YouTube", tentava
+  duas vezes e desistia antes de passar da tela "Quem está assistindo?". Agora ele acorda o Fire TV, espera 10
+  segundos, abre o vídeo de novo e segue até o perfil e o vídeo tocando.
+
 ## 1.16.25
 
 - **A casa é uma só.** O que o Walter fez há pouco (últimos 30 minutos) por um aparelho entra na conversa de qualquer
