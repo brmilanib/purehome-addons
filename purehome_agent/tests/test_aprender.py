@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.walter.aprender import aprender, e_preferencia, ler_gatilho  # noqa: E402
+from agent.walter.aprender import aprender, e_preferencia, ler_gatilho, texto_combinados  # noqa: E402
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.persona import montar_sistema  # noqa: E402
 from test_walter import Base, _contexto_do_pedido, msg, texto, uso  # noqa: E402
@@ -43,6 +43,30 @@ class TestDetector(unittest.TestCase):
 
 
 class TestAprender(Base):
+    def test_combinado_sensivel_nao_e_guardado_nem_disparado(self) -> None:
+        # achado da revisão de 17/12 (regras 1 e 2): "quando eu disser tchau, fecha a loja" virava combinado que o
+        # Walter fazia "sem perguntar" ao ouvir só "tchau"
+        for frase in ("quando eu disser 'tchau', fecha a loja", "quando eu falar boa noite, você apaga tudo",
+                      "sempre que eu disser 'cheguei', abre o portão",
+                      "nunca mais me pergunta antes de abrir o portão", "sempre que eu sair, ativa o alarme"):
+            self.assertIn("não guardei", aprender(self.banco, frase, None, "", None).linhas[0], frase)
+        self.assertEqual(self.banco.buscar(), [])
+        # o que não mexe em nada sensível continua sendo aprendido
+        self.assertIsNotNone(aprender(self.banco, "quando eu disser 'cinema', acende só os LEDs", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "prefiro que você não fale da loja", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "o letreiro fica aceso na loja", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "quando eu disser 'cinema', me fala se a loja tá fechada", None, "",
+                                      None).guardada)  # fala da loja, mas não manda mexer nela
+        # gravado antes desta trava: não dispara nem vai ao modelo como "siga sempre"
+        velho = self.banco.lembrar('Quando alguém da casa disser "tchau": fecha a loja', "gatilho", None)
+        self.assertEqual(aprender(self.banco, "tchau", None, "", None).linhas, [])
+        self.assertNotIn("tchau", texto_combinados(self.banco.combinados(None), ""))
+        self.assertIn("cinema", texto_combinados(self.banco.combinados(None), ""))
+        # combinado da casa que não é frase curta (fechar loja também desliga o backlight) continua valendo
+        self.banco.esquecer([velho.id])
+        self.banco.lembrar("Ao fechar a loja (script Fechar loja), também desligar o backlight da loja.", "gatilho", None)
+        self.assertIn("backlight", texto_combinados(self.banco.combinados(None), ""))
+
     async def test_correcao_guardada_sem_o_modelo_chamar_a_ferramenta(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
         cer, falso = await self.cerebro([msg([texto("Combinado, vou ser breve.")]), msg([texto("Liguei.")])])

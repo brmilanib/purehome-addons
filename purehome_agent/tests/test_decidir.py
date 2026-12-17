@@ -141,6 +141,26 @@ class TestDecidir(Base):
         self.assertTrue(any("media_player.denon" in x and "no máximo 60%" in x for x in linhas), linhas)
         self.assertFalse(cer.decisoes(Quem(), "apaga a luz"))
 
+    async def test_volume_atual_vai_lido_no_contexto(self) -> None:
+        # 16/12, 18:05: "Mas por que você escolheu isso aí? Aumenta um pouco o som." — o modelo pediu o estado pelo
+        # nome, o Home Assistant deu erro e ele subiu sem saber de onde; agora o código já manda o número lido
+        self._barra()
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        self.ha.entidades.append({"entity_id": "media_player.denon", "state": "on",
+                                  "attributes": {"volume_level": 0.43}})
+        cer = await self._cerebro()
+        frase = "Mas por que você escolheu isso aí? Aumenta um pouco o som."
+        self.assertEqual(await cer._volume_agora(Quem(), frase), 43)
+        linhas = cer.decisoes(Quem(), frase, 43)
+        self.assertTrue(any("media_player.denon" in x and "o volume agora é 43% (já lido, não consulte)" in x
+                            for x in linhas), linhas)
+        self.assertIsNone(await cer._volume_agora(Quem(), "apaga a luz"))
+        self.assertIsNone(await cer._volume_agora(Quem(), "põe o volume em 30%"))  # com número o código já decide
+        self.ha.entidades[-1]["attributes"] = {}  # receiver desligado: sem número, nada inventado
+        self.assertIsNone(await cer._volume_agora(Quem(), "aumenta um pouco o som"))
+
     def test_receiver_lido_do_cartao(self) -> None:
         from agent.walter.mapa import receivers_dos_cartoes
         cfg = {"views": [{"title": "Diretoria", "cards": [
