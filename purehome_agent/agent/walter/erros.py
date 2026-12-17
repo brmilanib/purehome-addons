@@ -22,13 +22,18 @@ DIAS_RELATORIO = 7
 DIAS_GUARDAR = 90
 SENSOR = "sensor.walter_aprendizado"
 
-# "não era isso", "não foi isso que eu pedi", "errou", "tá errado", "você entendeu errado", "não é esse"
+# "não era isso", "não foi isso que eu pedi", "errou", "tá errado", "você entendeu errado", "não é esse", "faltou..."
 _CORRECAO = re.compile(
     r"\bnao\s+(?:era|foi|e)\s+(?:isso|esse|essa|assim|o\s+que\s+eu\s+(?:pedi|falei|disse|queria))\b"
     r"|\b(?:voce|vc)\s+(?:errou|entendeu\s+errado|fez\s+errado|se\s+confundiu)\b"
     r"|^(?:errou|errado|ta\s+errado|esta\s+errado|nada\s+a\s+ver)\b"
     r"|\bnao\s+pedi\s+(?:isso|esse|essa)\b"
-    r"|\bnao\s+e\s+(?:esse|essa|isso)\s+(?:nao|que)\b")
+    r"|\bnao\s+e\s+(?:esse|essa|isso)\s+(?:nao|que)\b"
+    # ficou faltando (14/12): "faltou desligar o backlight. Você não desligou.", "você esqueceu de apagar a luz"
+    r"|\bfaltou\s+(?:voce\s+|vc\s+)?(?:ligar|desligar|acender|apagar|abrir|fechar|baixar|subir|tocar|colocar|"
+    r"parar|mudar)\b"
+    r"|\b(?:voce|vc)\s+(?:nao\s+(?:ligou|desligou|acendeu|apagou|abriu|fechou|baixou|subiu|tocou|colocou|parou|"
+    r"mudou)|esqueceu\s+de)\b")
 _PONTUACAO = re.compile(r"[^\w\s]")
 
 
