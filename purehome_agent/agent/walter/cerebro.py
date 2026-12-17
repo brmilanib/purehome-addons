@@ -384,11 +384,33 @@ class Cerebro:
 
     async def _pelo_claude(self, conversa_id: str, s: _Sessao, comando: str,
                            prompt_ha: str) -> Resposta | PedidoFerramentas:
+        vol = await self._volume_agora(s.quem, comando)
         s.mensagens.append({"role": "user", "content": [
-            {"type": "text", "text": self._contexto(s, prompt_ha, comando)},
+            {"type": "text", "text": self._contexto(s, prompt_ha, comando, vol)},
             {"type": "text", "text": comando},
         ]})
         return await self._laco(conversa_id, s)
+
+    def _receiver(self, quem: Quem, comando: str) -> Any:
+        """Receiver do cartão para "aumenta"/"abaixa" sem número; o mesmo que decisoes() escolhe."""
+        mapa = self.ferramentas.mapa
+        if mapa is None:
+            return None
+        yt = mapa.decidir_youtube(comando, quem.area)
+        onde = mapa.comodo_citado(comando) or (yt[1] if yt else "") or quem.area
+        return mapa.receiver_do_pedido(comando, onde) if mapa.decidir_volume(comando, onde) is None else None
+
+    async def _volume_agora(self, quem: Quem, comando: str) -> int | None:
+        """Volume do receiver, lido agora, em %. 16/12: "aumenta um pouco o som" fazia o modelo pedir o estado pelo
+        nome ("Receiver Denon"), o Home Assistant respondia erro (3 vezes no dia) e ele subia sem saber de onde."""
+        rec = self._receiver(quem, comando)
+        if rec is None:
+            return None
+        try:
+            v = ((await self.ferramentas.mapa.ha.estado(rec.entity_id) or {}).get("attributes") or {}).get("volume_level")
+        except Exception:  # noqa: BLE001 - sem a leitura, o modelo consulta como antes
+            return None
+        return round(v * 100) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
     async def _tentar_rapido(self, conversa_id: str, s: _Sessao, comando: str, prompt_ha: str) -> PedidoFerramentas | None:
         """Comando simples: uma ferramenta do Assist decidida pelo caminho rápido, sem passar pelo Claude (1.12.0)."""
@@ -518,7 +540,7 @@ class Cerebro:
         quem.dispositivo = str(dispositivo.get("nome") or quem.dispositivo)
         quem.area = str(dispositivo.get("area") or quem.area)
 
-    def decisoes(self, quem: Quem, comando: str) -> list[str]:
+    def decisoes(self, quem: Quem, comando: str, volume_agora: int | None = None) -> list[str]:
         """Escolhas tomadas no código para este pedido, para não depender do modelo: aparelho do YouTube quando a
         pessoa não disse onde, e cômodo das luzes quando ela não disse qual."""
         mapa = self.ferramentas.mapa
@@ -542,11 +564,13 @@ class Cerebro:
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
         onde_som = mapa.comodo_citado(comando) or area_aparelho or quem.area
         vol = mapa.decidir_volume(comando, onde_som)
-        rec = mapa.receiver_do_pedido(comando, onde_som) if vol is None else None
+        rec = self._receiver(quem, comando)
         if rec is not None:  # 16/12: um volume só por cômodo, o do cartão; a barra antiga do Fire TV tinha outro número
             teto = round(rec.extra["volume_max_painel"] * 100)
+            atual = (f"o volume agora é {volume_agora}% (já lido, não consulte)" if volume_agora is not None
+                     else "veja o volume atual")
             linhas.append(f"Decidido para este pedido: o volume aqui é o de {rec.entity_id} (o som do painel, de 0 a 100%, "
-                          f"no máximo {teto}%). Para aumentar ou baixar, veja o volume atual e use media_player.volume_set "
+                          f"no máximo {teto}%). Para aumentar ou baixar, {atual} e use media_player.volume_set "
                           f"nele, 10 pontos por vez (5 em \"um pouquinho\"); fale o número em por cento. \"Tá alto\" ou "
                           f"\"muito alto\" é reclamação: baixe. \"Tá baixo\": aumente. Sem dar para saber, pergunte. "
                           f"Não use outra barra nem teclas de volume.")
@@ -562,7 +586,7 @@ class Cerebro:
             log.info("%s", x)
         return linhas
 
-    def _contexto(self, s: _Sessao, prompt_ha: str, comando: str = "") -> str:
+    def _contexto(self, s: _Sessao, prompt_ha: str, comando: str = "", volume_agora: int | None = None) -> str:
         """Bloco de contexto do turno: hora sempre; o resto só quando mudou desde o último turno."""
         pessoas = self.banco.pessoas()
         pessoa = self.banco.pessoa(s.quem.pessoa_id)
@@ -624,7 +648,7 @@ class Cerebro:
                 log.info("Pedido corrigido pela pessoa: %r -> %r", anterior[0][:120], comando[:120])
         for x in ap.linhas:
             log.info("%s", x)
-        partes += ap.linhas + self.decisoes(s.quem, comando)
+        partes += ap.linhas + self.decisoes(s.quem, comando, volume_agora)
         if s.turnos == 1 and not s.quem.modo_conhecer and self.ferramentas.mapa is not None:
             try:
                 sug = sugestao_para_oferecer(self.banco, s.quem.pessoa_id, bool(s.quem.ha_user_id and s.quem.ha_admin),
