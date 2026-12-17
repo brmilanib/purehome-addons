@@ -334,6 +334,29 @@ class Acoes:
                 return True
         return False
 
+    async def esperar_acordar(self, tv: str) -> None:
+        """17/12: Fire TV/Android TV demora a acordar depois que o telão liga, e nesse meio tempo não tem tela em foco.
+        Confere antes de abrir o vídeo: dormindo, manda acordar e espera responder (vale para qualquer casa)."""
+        if await self._indisponivel(tv):
+            return  # desligado na tomada: quem espera é o preparar
+        fim, acordou = time.monotonic() + ESPERA_ACORDAR_S * 3, False
+        while True:
+            try:
+                foco = await self._adb(tv, COMANDO_FOCO)
+            except HAErro:
+                return
+            if not FOCO_NULO.search(foco):
+                return
+            if not acordou:
+                log.info("Walter: %s ainda dormindo; acordando antes de abrir.", tv)
+                await self.ha.servico("androidtv", "adb_command",
+                                      {"entity_id": tv, "command": "input keyevent KEYCODE_WAKEUP"})
+                acordou = True
+            if time.monotonic() >= fim:
+                log.warning("Walter: %s não acordou em %.0f s; abrindo assim mesmo.", tv, ESPERA_ACORDAR_S * 3)
+                return
+            await asyncio.sleep(CONSULTA_S)
+
     async def _ligar_tv(self, p: Passo, ex: Execucao) -> None:
         """16/12: a TV LG desligada ("off", não "unavailable") recusou o select_source com erro 500 e o YouTube não
         abriu. TV desligada recebe media_player.turn_on antes e o add-on espera ela ligar."""
@@ -374,6 +397,8 @@ class Acoes:
                         ex.precisou_ligar.add(e)
                 await self._ligar_tv(p, ex)
                 alvo = self._alvo_youtube(p)
+                if alvo:
+                    await self.esperar_acordar(alvo[0])
                 antes = await self.titulo_atual(alvo[0], alvo[1]) if alvo else ""
                 await self.ha.servico(p.dominio, p.servico, p.dados)
                 ex.feitos += 1

@@ -462,8 +462,10 @@ class TestAcoes(Base):
         await self.esperar_fundo()
         self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
         self.assertEqual(ha.teclas, ["ok"])  # passou da tela da conta
-        acordar = [d for dm, s, d in ha.chamadas if d.get("command") == "input keyevent KEYCODE_WAKEUP"]
-        self.assertEqual(len(acordar), 1)
+        cmds = [str(d.get("command", "")) for dm, s, d in ha.chamadas if dm == "androidtv"]
+        self.assertEqual(cmds.count("input keyevent KEYCODE_WAKEUP"), 1)
+        primeiro_video = next(i for i, c in enumerate(cmds) if c.startswith("am start"))
+        self.assertLess(cmds.index("input keyevent KEYCODE_WAKEUP"), primeiro_video, cmds)  # confere e acorda antes de abrir
 
     async def test_video_parado_recebe_play(self) -> None:
         ha = HACasa(tv_disponivel=True)

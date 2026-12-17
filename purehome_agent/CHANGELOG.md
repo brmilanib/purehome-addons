@@ -6,6 +6,9 @@
   acordando e não tem nenhuma tela em foco. O Walter entendia isso como "outra tela na frente do YouTube", tentava
   duas vezes e desistia antes de passar da tela "Quem está assistindo?". Agora ele acorda o Fire TV, espera 10
   segundos, abre o vídeo de novo e segue até o perfil e o vídeo tocando.
+- **Confere antes de abrir.** Em qualquer casa com Fire TV ou Android TV, antes de abrir o vídeo o Walter pergunta à
+  TV se ela já acordou. Dormindo, ele manda acordar e espera ela responder (até 30 segundos); só então abre o vídeo.
+  A recuperação acima fica como segunda proteção.
 
 ## 1.16.25
 
