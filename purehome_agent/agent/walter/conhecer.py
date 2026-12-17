@@ -10,6 +10,8 @@ from .voz import EstadoVoz
 MODOS = ("primeira_vez", "de_novo", "nova_pessoa")
 PERGUNTA_GUARDAR = "Posso guardar o que aprendi para lembrar de você?"
 DIAS_SEM_INSISTIR = 7  # depois de um "agora não", só volta a oferecer depois disso
+# oferta ignorada não é "agora não": em 10/12 a loja ouviu "ainda não te conheço" umas dez vezes no mesmo dia
+HORAS_ENTRE_OFERTAS = 4
 
 ROTEIRO = """\
 Primeiro contato ({modo}) começou. Converse de forma curta e natural, por voz, UMA pergunta por vez, sempre \
