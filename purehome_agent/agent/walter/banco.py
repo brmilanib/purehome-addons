@@ -244,8 +244,10 @@ class Banco:
         """Memória fixa da casa: o que mandaram mudar. Fora do limite das lembranças recentes.
         shortcut: corta nas 200 mais novas; passar disso pede compilar por cena/cômodo."""
         with self._lock:
-            linhas = self._con.execute("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 "
-                                       "AND categoria = 'mudanca' ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
+            # só da casa: a de uma pessoa (o modelo pode gravar assim) não vale "para sempre" para todos
+            sql = self._escopo("SELECT id, categoria, texto, atualizado, pessoa_id FROM memoria WHERE ativo = 1 "
+                               "AND categoria = 'mudanca'", [], "casa", None)
+            linhas = self._con.execute(sql + " ORDER BY id DESC LIMIT ?", (limite,)).fetchall()
         return [Lembranca(*linha) for linha in reversed(linhas)]
 
     def esquecer(self, ids: list[int], pessoa_id: int | None = None) -> int:

@@ -613,9 +613,9 @@ class Cerebro:
         if ex is not None and getattr(ex, "em_fundo", False) and ex.terminou and not ex.relatado:
             ex.relatado = True
             partes.append("Resultado do pedido anterior que rodou em segundo plano: " + self.ferramentas.acoes.relatorio(ex))
-        if e_correcao(comando):
-            anterior = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
-            if anterior and time.monotonic() - anterior[2] <= CORRECAO_JANELA_S:
+        anterior = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
+        if anterior and e_correcao(comando, anterior[1]):
+            if time.monotonic() - anterior[2] <= CORRECAO_JANELA_S:
                 if self.rapido is not None:  # "não era isso": a frase anterior fica com o Claude daqui em diante
                     self.rapido.recusar(anterior[0], s.quem.area)
                 self.banco.registrar_falha("corrigido", anterior[0], f"resposta: {anterior[1]} | correção: {comando}",
@@ -955,7 +955,9 @@ class Cerebro:
             self._registrar_habito(s)
         if texto in (NAO_CONSEGUI, ENROLEI):
             self.banco.registrar_falha("nao_conseguiu", s.comando, texto, pessoa_id=s.quem.pessoa_id)
-        if s.comando and not e_correcao(s.comando):
+        ant = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
+        correcao = bool(s.comando) and e_correcao(s.comando, ant[1] if ant else "")
+        if s.comando and not correcao:
             self.ultimos[s.quem.dispositivo or s.conversa_id] = (s.comando, texto, time.monotonic())
         if s.comando and s.acoes_turno:  # só o que mudou a casa: combinado pessoal ("quando eu disser…") fica fora
             self._anotar_recente(s, texto)
@@ -972,7 +974,7 @@ class Cerebro:
                 "rota": {"modelo": "rapido", "memória": "memoria"}.get(origem, "claude"),
                 "ferramentas": ([feito] if feito else []) + [
                     f"{n} {json.dumps(a, ensure_ascii=False)}{' (erro)' if e else ''}"[:400] for n, a, e in s.ha_feitas][:19] + s.outras_feitas[:10],
-                "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": e_correcao(s.comando)})
+                "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": correcao})
             del self.diario[:-MAX_DIARIO]  # portal fora por muito tempo: ficam os mais novos
         s.pelo_rapido = None
         s.outras_feitas = []
