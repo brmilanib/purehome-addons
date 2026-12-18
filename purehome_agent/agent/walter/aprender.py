@@ -28,7 +28,8 @@ PREFERENCIA = re.compile(
     r"|\b(?:sempre|toda\s+vez)\s+que\s+(?:eu|for|tiver|a\s+gente)\b")
 # "Não, o letreiro pode acender. Esse fica aceso." (08/12): o aparelho que fica de fora quando apagam o resto.
 # Só aceso/ligado: memória nunca guarda portão, porta ou fechadura "aberto".
-FICA_ACESO = re.compile(r"\b(?:esse|essa|este|esta|ele|ela|[oa]\s+\w+)\s+fica\s+(?:sempre\s+)?(?:acesa?|aceso|ligad[oa])\b")
+# "o letreiro da loja fica aceso": o aparelho pode vir com o lugar ("da loja", "do banheiro")
+FICA_ACESO = re.compile(r"\b(?:esse|essa|este|esta|ele|ela|[oa]\s+\w+(?:\s+d[aoe]s?\s+\w+)?)\s+fica\s+(?:sempre\s+)?(?:acesa?|aceso|ligad[oa])\b")
 # "a luz fica acesa até eu voltar" é pedido para agora, não gosto duradouro
 _POR_ENQUANTO = re.compile(r"\b(?:ate|enquanto|agora|hoje|por\s+enquanto|mais\s+um\s+pouco)\b")
 # nunca vira gosto guardado: a mesma lista das travas (mapa.SENSIVEIS_NOMES), mais porta, cerca, trava, cadeado...
