@@ -141,6 +141,36 @@ class TestDecidir(Base):
         self.assertTrue(any("media_player.denon" in x and "no máximo 60%" in x for x in linhas), linhas)
         self.assertFalse(cer.decisoes(Quem(), "apaga a luz"))
 
+    async def test_aumentar_com_numero_e_quanto_muda(self) -> None:
+        # 18/12: "Aumenta o volume no 5%" com o som em ~30% foi para 5% (a pessoa corrigiu); "Aumenta o som do telão
+        # em 50%" foi para 50%. Com verbo de subir ou baixar, o número é quanto mudar; "pra 50" é o valor final
+        d = self.mapa.delta_volume
+        self.assertEqual(d("Gostei, gostei do vídeo. Parabéns. Aumenta o volume no 5%."), 5)
+        self.assertEqual(d("Aumenta o som do telão em 50%."), 50)
+        self.assertEqual(d("baixa o volume 10 pontos"), -10)
+        self.assertEqual(d("abaixa o som em 5 por cento"), -5)
+        self.assertEqual(d("sobe o som uns 10%"), 10)
+        for frase in ("aumenta o volume pra 50%", "aumenta o som para 40 por cento", "sobe o volume até 30%",
+                      "volume em 30 por cento", "aumenta o volume", "coloca o volume em 50%",
+                      "volume 20% no descanso de tela", "fala sobre o som 50%", "aumenta o volume pra uns 50%",
+                      "sobe o som pra tipo 40%", "abaixa o som dos 50% pra 30%",
+                      "aumentou demais o volume, deixa em 20%", "aumenta a luz e põe o volume em 30%"):
+            self.assertIsNone(d(frase), frase)
+        self._barra()
+        cer = await self._cerebro()
+        linhas = cer.decisoes(Quem(area="Estúdio"), "Aumenta o volume no 5%.")  # casa sem receiver: a barra do painel
+        self.assertTrue(any("exatamente +5 pontos" in x and "input_number.volume_telao" in x for x in linhas), linhas)
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        self.assertIsNone(self.mapa.decidir_volume("Aumenta o volume no 5%.", "Estúdio"))  # não decide 5% fixo
+        self.assertEqual(self.mapa.decidir_volume("aumenta o volume pra 50%", "Estúdio")[2], 50)
+        linhas = cer.decisoes(Quem(), "Aumenta o volume no 5%.")
+        self.assertTrue(any("exatamente +5 pontos" in x for x in linhas), linhas)
+        self.assertFalse(any("volume 5%" in x for x in linhas), linhas)
+        linhas = cer.decisoes(Quem(), "Aumenta o som do telão em 50%.")
+        self.assertTrue(any("antes pergunte" in x for x in linhas), linhas)  # salto grande: pergunta
+
     def test_receiver_lido_do_cartao(self) -> None:
         from agent.walter.mapa import receivers_dos_cartoes
         cfg = {"views": [{"title": "Diretoria", "cards": [

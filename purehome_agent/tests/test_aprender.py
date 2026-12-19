@@ -147,6 +147,18 @@ class TestAprender(Base):
         ap = aprender(self.banco, "esquece isso", bruno.id, "Bruno", m.id)
         self.assertNotIn("samba", ap.linhas[0])
 
+    async def test_apaga_sozinho_e_luz_nao_esquecer(self) -> None:
+        # achado da revisão de 18/12: "apaga aí" (pedido de luz) caía no "esquece isso" e apontava a última lembrança
+        m = self.banco.lembrar("O portão é o da esquerda", "fato")
+        for frase in ("Apaga aí.", "apaga", "Apague isso", "pode apagar aí"):
+            ap = aprender(self.banco, frase, None, "", m.id)
+            self.assertFalse(any("esquerda" in x or "esqueça" in x for x in ap.linhas), (frase, ap.linhas))
+        for frase in ("apaga o que eu disse", "Apaga isso da memória", "esquece aí", "desconsidera isso",
+                      "pode apagar o que eu disse", "apaga isso aí da tua memória", "apaga da memória o que eu falei",
+                      "apaga essa lembrança"):
+            ap = aprender(self.banco, frase, None, "", m.id)
+            self.assertTrue(any("esquerda" in x for x in ap.linhas), (frase, ap.linhas))
+
     async def test_o_que_voce_sabe_de_mim(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno")
         ana = self.banco.salvar_pessoa("Ana")

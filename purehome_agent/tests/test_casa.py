@@ -71,6 +71,9 @@ class MapaFalso:
     def decidir_volume(self, *_a: Any) -> None:
         return None
 
+    def delta_volume(self, *_a: Any) -> None:
+        return None
+
     def receiver_do_pedido(self, *_a: Any) -> None:
         return None
 
