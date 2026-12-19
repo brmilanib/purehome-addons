@@ -51,6 +51,7 @@ MAX_RODADAS = 8          # idas e vindas com o modelo por frase
 SESSAO_TTL_S = 15 * 60   # conversa esquecida após 15 min parada
 MAX_MENSAGENS = 40       # acima disso a conversa recomeça (frases de voz são curtas)
 MAX_TOKENS = 4096
+SALTO_VOLUME_PERGUNTA = 20  # "aumenta o som em 50%": mudar mais que isso de uma vez, pergunta antes
 MAX_TOKENS_GRANDE = 12000  # resposta cortada (pedido composto com thinking): repete uma vez com mais espaço
 # ferramentas próprias que só leem (não contam como "fez alguma coisa")
 SO_LEITURA = frozenset({"mapa_buscar", "luzes_comodo", "memoria_buscar", "compras_ler", "tempo_previsao"})
@@ -545,11 +546,27 @@ class Cerebro:
         rec = mapa.receiver_do_pedido(comando, onde_som) if vol is None else None
         if rec is not None:  # 16/12: um volume só por cômodo, o do cartão; a barra antiga do Fire TV tinha outro número
             teto = round(rec.extra["volume_max_painel"] * 100)
+            delta = mapa.delta_volume(comando)
+            # 18/12: "aumenta o volume no 5%" virou volume 5%; com número, o pedido diz quanto mudar
+            if delta is None:
+                passo = "10 pontos por vez (5 em \"um pouquinho\")"
+            else:
+                passo = (f"exatamente {delta:+d} pontos a partir do volume atual (é quanto mudar, não o valor final)")
+                if abs(delta) > SALTO_VOLUME_PERGUNTA:
+                    passo += (f"; mais de {SALTO_VOLUME_PERGUNTA} pontos de uma vez: antes pergunte se é para ficar em "
+                              f"{abs(delta)}% ou mudar {abs(delta)} pontos")
             linhas.append(f"Decidido para este pedido: o volume aqui é o de {rec.entity_id} (o som do painel, de 0 a 100%, "
                           f"no máximo {teto}%). Para aumentar ou baixar, veja o volume atual e use media_player.volume_set "
-                          f"nele, 10 pontos por vez (5 em \"um pouquinho\"); fale o número em por cento. \"Tá alto\" ou "
+                          f"nele, {passo}; fale o número em por cento. \"Tá alto\" ou "
                           f"\"muito alto\" é reclamação: baixe. \"Tá baixo\": aumente. Sem dar para saber, pergunte. "
                           f"Não use outra barra nem teclas de volume.")
+        delta = mapa.delta_volume(comando) if rec is None else None
+        barra_delta = mapa.barra_volume(onde_som) if delta is not None else None
+        if barra_delta is not None:  # 18/12: casa sem receiver no cartão também muda pela diferença, não pelo número
+            linhas.append(f"Decidido para este pedido: mudar o volume em exatamente {delta:+d} pontos a partir do valor "
+                          f"atual de {barra_delta.entity_id} (leia antes; é quanto mudar, não o valor final)."
+                          + (f" Mais de {SALTO_VOLUME_PERGUNTA} pontos de uma vez: antes pergunte se é para ficar em "
+                             f"{abs(delta)}% ou mudar {abs(delta)} pontos." if abs(delta) > SALTO_VOLUME_PERGUNTA else ""))
         if vol is not None:
             barra, valor, pct = vol
             if barra.startswith("media_player."):

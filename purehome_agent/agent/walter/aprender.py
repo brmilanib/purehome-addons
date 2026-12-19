@@ -47,9 +47,15 @@ _LER_GATILHO = re.compile(r'disser "(?P<frase>[^"]+)": (?P<acao>.+)$')
 
 O_QUE_SABE = re.compile(r"\bo\s+que\s+(?:voce|vc|tu)\s+(?:ja\s+)?(?:sabe|lembra|conhece|guardou|aprendeu)\s+"
                         r"(?:de|sobre|a\s+respeito\s+de)\s+mim\b")
-ESQUECE_ISSO = re.compile(r"^(?:(?:pode|por\s+favor)\s+)?(?:esquece|esqueca|esquecer|apaga|apague|desconsidera)"
-                          r"(?:\s+(?:isso|isto|essa|esse|o\s+que\s+eu\s+(?:te\s+)?(?:disse|falei)|o\s+que\s+eu\s+acabei"
-                          r"\s+de\s+(?:dizer|falar)|ai|a[ií]))?(?:\s+por\s+favor)?$")
+_O_QUE_EU_DISSE = r"o\s+que\s+eu\s+(?:te\s+)?(?:disse|falei)|o\s+que\s+eu\s+acabei\s+de\s+(?:dizer|falar)"
+# "apaga"/"apaga aí" sozinho é pedido de luz (achado da revisão de 18/12: apagava a última lembrança). Apagar só é
+# esquecer com o que apagar dito: "apaga o que eu disse", "apaga isso da memória"
+ESQUECE_ISSO = re.compile(r"^(?:(?:pode|por\s+favor)\s+)?(?:"
+                          r"(?:esquece|esqueca|esquecer|desconsidera)(?:\s+(?:isso|isto|essa|esse|" + _O_QUE_EU_DISSE +
+                          r"|ai|a[ií]))?"
+                          r"|(?:apaga|apague|apagar)\s+(?:" + _O_QUE_EU_DISSE + r"|essa\s+lembranca"
+                          r"|(?:(?:isso|isto|essa|esse)\s+(?:ai\s+)?)?da\s+(?:sua\s+|tua\s+)?memoria(?:\s+.+)?)"
+                          r")(?:\s+por\s+favor)?$")
 _PONTUACAO = re.compile(r"[^\w\s]")
 
 
