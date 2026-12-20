@@ -797,7 +797,7 @@ class Cerebro:
                         log.info("Ferramenta do HA barrada (abrir sem certeza): %s %s", b.name, _curto(args, 300))
                         resultados[b.id] = _tool_result(b.id, aviso_abrir, False)
                         continue
-                    if not script_citado(b.name, self._falado(s), self._ensinado()):
+                    if not script_citado(b.name, self._falado(s), self._ensinado(), s.comando):
                         # "pode fechar, já saí" não é "fechar a loja": na dúvida ele pergunta (1.16.2)
                         log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
                         aviso = NAO_DISSE_TUDO if desliga_tudo_sem_pedir(b.name, self._falado(s)) else NAO_DISSE

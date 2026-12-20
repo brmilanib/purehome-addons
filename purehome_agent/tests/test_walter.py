@@ -685,6 +685,7 @@ class TestConhecerACasa(Base):
         ctx = _contexto_do_pedido(falso.pedidos[0])
         self.assertIn("Quem está falando: Bruno", ctx)
         self.assertIn("Gosta de jazz", ctx)
+        self.assertIn("não diga o nome em toda resposta", ctx)  # 19/12: as 8 respostas do dia começavam com o nome
         self.assertIn('"Walter Mac mini" (área: Escritório)', ctx)
         self.assertNotIn("ainda não conhece ninguém", ctx)
         with self.banco._lock:

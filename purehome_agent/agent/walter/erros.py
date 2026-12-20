@@ -28,7 +28,10 @@ _CORRECAO = re.compile(
     r"|\b(?:voce|vc)\s+(?:errou|entendeu\s+errado|fez\s+errado|se\s+confundiu)\b"
     r"|^(?:errou|errado|ta\s+errado|esta\s+errado|nada\s+a\s+ver)\b"
     r"|\bnao\s+pedi\s+(?:isso|esse|essa)\b"
-    r"|\bnao\s+e\s+(?:esse|essa|isso)\s+(?:nao|que)\b")
+    r"|\bnao\s+e\s+(?:esse|essa|isso)\s+(?:nao|que)\b"
+    # 19/12: "Eu falei pra você desligar o ar-condicionado da loja só." e "Você ligou o ar de novo."
+    r"|\b(?:falei|disse|pedi)\s+(?:pra|para)\s+(?:(?:voce|vc)\s+)?\w+(?:\s+\w+){0,6}\s+so\b"
+    r"|\b(?:ligou|religou|desligou|acendeu|apagou|abriu|fechou|aumentou|baixou)\b(?:\s+\w+){0,4}\s+de\s+novo\b")
 _PONTUACAO = re.compile(r"[^\w\s]")
 
 
