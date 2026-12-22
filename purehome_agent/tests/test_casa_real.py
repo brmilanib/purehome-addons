@@ -62,7 +62,7 @@ PEDESTRES, ROLO, ROLO_FECHA = "script.abrir_portao_pedestres", "script.abrir_por
 E_LOJA = [("já vou embora", "É para fechar a loja?")]
 
 FINS = ("pro entregador", "pro cliente", "pros clientes", "pra cliente", "pras visitas", "viu", "valeu", "beleza", "ali",
-        "então", "faz favor", "novamente", "agorinha")
+        "então", "faz favor", "novamente", "agorinha", "lá de fora", "aí na frente", "lá da rua", "da frente")
 
 # (frase, o que o modelo escolhe) que roda de primeira. "-" na frente: fecha ou desliga, em vez de abrir ou ligar
 RODA: tuple[tuple[str, list[str]], ...] = (
@@ -117,7 +117,7 @@ SO_PARTE = ("só as cortinas", "só a porta e a cortina", "só a porta aí", "a 
             "só a metade", "somente a porta de rolo", "tirando a porta", "exceto a porta")
 COM_HORA = ("hoje às seis", "às 18", "hoje à noite", "amanhã", "mais tarde", "daqui a pouco", "depois das seis",
             "em dez minutos", "quando eu sair", "às 22h", "às 18h30", "às 18:30", "às 22 horas", "daqui 10 minutos",
-            "daqui dez minutos", "daqui uma hora", "em 5 min", "em 1 hora", "em meia hora", "pelas 10", "pelas dez",
+            "daqui dez minutos", "daqui uma hora", "em 5 min", "em um minutinho", "em 1 hora", "em meia hora", "pelas 10", "pelas dez",
             "a partir das 22", "a partir das dez", "logo mais", "no fim do dia")
 SIM = ("é", "É.", "quero", "pode ser", "claro que sim", "sim senhor", "sim, senhora", "é sim", "quero sim")
 

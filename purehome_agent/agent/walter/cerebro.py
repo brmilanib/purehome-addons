@@ -176,7 +176,8 @@ _SEM_OBJETO = frozenset(_singular(p) for p in ("ele ela isso daqui por favor log
                                                "somente apenas que para pra pro quando porque pois quer "
                                                "consegue gente estou cheguei esta fica "
                                                "rapido rapidinho devagar urgente tambem todo toda inteiro inteira ate "
-                                               "metade bem hoje viu valeu beleza ali entao faz novamente agorinha").split())
+                                               "metade bem hoje viu valeu beleza ali entao faz novamente agorinha "
+                                               "fora frente rua entrada").split())
 # o que vem depois disto não é a coisa que o verbo manda mexer: "abre o portão pro entregador", "que eu cheguei"
 _FIM_DO_OBJETO = re.compile(r" (?:que\b|porque\b|pois\b|quando\b|se\b|p(?:a)?r[ao]s?\b(?! (?:mim|a gente|nos)\b))")
 _NOME_SOLTO = re.compile(r"(?:mas )?(?:(?:so|somente|apenas?) )?([ao](?: d[aeo])? \w+(?: d[aeo] \w+)*)"
@@ -192,7 +193,7 @@ _OUTRA_HORA = re.compile(
     r"\b(?:as|pelas) (?:\d+(?:h\w*)?|uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\b(?! port)|"
     r"\bao meio.dia\b|\ba meia.noite\b|\b(?:a|de) (?:noite|tarde)\b|(?<!\bate )\b(?:amanha|mais tarde)\b|\blogo mais\b|"
     r"\b(?:depois|a partir) d[ao]s?\b|\bno fi(?:m|nal) d[ao] (?:dia|tarde|noite|expediente)\b|\bdaqui (?:a\b|\d)|"
-    r"\b(?:em|daqui) (?:\w+ ){0,2}\d*(?:segundo|minuto|min\b|hora|h\b)|"
+    r"\b(?:em|daqui) (?:\w+ ){0,2}\d*(?:segund|minut|min\b|hora|h\b)|"
     r"\b(?:quando|sempre que|(?:toda|cada) vez|assim que|se eu|que horas|quem|acab\w+ de)\b|"
     r"\b(?:cena|script|botao|rotina) (?:(?:de|para|pra|a|o) )*(?:abr|fech|encerr)")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
