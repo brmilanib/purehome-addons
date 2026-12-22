@@ -42,6 +42,7 @@ from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, suge
 from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
+from .reserva import ErroReserva, Reserva
 from .rapido import CONSULTA, Decisao, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
 from .persona import linha_agora, montar_sistema, texto_memoria
 
@@ -199,6 +200,7 @@ class Cerebro:
         self.rodadas: dict[str, str] = {}  # rodada -> conversa
         # último pedido respondido por aparelho (ou conversa): (pedido, resposta, quando) — para o "não era isso"
         self.ultimos: dict[str, tuple[str, str, float]] = {}
+        self.reserva: Reserva | None = None  # reserva.Reserva (OpenAI), ligada pelo módulo se houver chave (1.16.27)
         self.rapido: Any = None  # rapido.Rapido, ligado pelo módulo quando o portal está registrado (1.12.0)
         # cada pedido respondido, à espera de ir para o portal (1.16.3): é com esse histórico que o agente é calibrado
         self.diario: list[dict[str, Any]] = []
@@ -882,16 +884,18 @@ class Cerebro:
                     raise
         except anthropic.AuthenticationError as e:
             log.error("Chave da Anthropic recusada: %s", e)
-            raise ErroCerebro("Minha chave de acesso à inteligência artificial foi recusada. Avise a PureHome.") from e
+            return await self._pela_reserva(s, ferramentas, max_tokens, ErroCerebro(
+                "Minha chave de acesso à inteligência artificial foi recusada. Avise a PureHome."), e)
         except anthropic.RateLimitError as e:
             log.warning("Limite da Anthropic: %s", e)
-            raise ErroCerebro("Estou recebendo pedidos demais agora. Tente de novo em um minuto.") from e
+            return await self._pela_reserva(s, ferramentas, max_tokens, ErroCerebro(
+                "Estou recebendo pedidos demais agora. Tente de novo em um minuto."), e)
         except anthropic.APIStatusError as e:
             log.error("Erro da Anthropic (HTTP %s): %s", e.status_code, e)
-            raise ErroCerebro(NAO_PEGUEI) from e
+            return await self._pela_reserva(s, ferramentas, max_tokens, ErroCerebro(NAO_PEGUEI), e)
         except anthropic.APIConnectionError as e:
             log.error("Sem conexão com a Anthropic: %s", e)
-            raise ErroCerebro("Estou sem conexão com a internet agora.") from e
+            return await self._pela_reserva(s, ferramentas, max_tokens, ErroCerebro("Estou sem conexão com a internet agora."), e)
         u = msg.usage
         self.banco.registrar_uso(
             "claude", self.modelo + (" veloz" if getattr(u, "speed", None) == "fast" else ""), u.input_tokens or 0, u.output_tokens or 0,
@@ -899,6 +903,24 @@ class Cerebro:
             segundos=time.monotonic() - inicio, pessoa_id=s.quem.pessoa_id,
             buscas=int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0),
         )
+        return msg
+
+    async def _pela_reserva(self, s: _Sessao, ferramentas: list[dict[str, Any]], max_tokens: int,
+                            erro: ErroCerebro, causa: Exception) -> Any:
+        """22/12: o Claude recusou ou caiu (crédito acabou, fora do ar): o mesmo pedido vai para a reserva da OpenAI."""
+        if self.reserva is None:
+            raise erro from causa
+        inicio = time.monotonic()
+        try:
+            msg = await self.reserva.criar(self.sistema_fixo, ferramentas, mensagens_para_envio(s.mensagens), max_tokens)
+        except ErroReserva as e2:
+            log.error("A reserva da OpenAI também falhou: %s", e2)
+            raise erro from causa
+        log.warning("Claude indisponível; respondido pela reserva (%s).", self.reserva.modelo)
+        u = msg.usage
+        self.banco.registrar_uso("openai", self.reserva.modelo, u.input_tokens or 0, u.output_tokens or 0,
+                                 u.cache_read_input_tokens or 0, 0, segundos=time.monotonic() - inicio,
+                                 pessoa_id=s.quem.pessoa_id)
         return msg
 
     async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]],

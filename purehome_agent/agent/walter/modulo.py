@@ -24,6 +24,7 @@ from .ha import HACoreREST, HAErro, ListaCompras
 from .instalador import instalar
 from .mapa import MapaCasa
 from .rapido import Rapido
+from .reserva import Reserva
 from .servidor import criar_app
 from .voz import Voz, carregar_extrator
 
@@ -61,6 +62,9 @@ async def rodar(session: aiohttp.ClientSession, opts: OpcoesWalter | None = None
         persona=opts.persona, modelo=opts.modelo, esforco=opts.esforco, veloz=opts.resposta_veloz, instrucoes_extras=opts.instrucoes_extras,
         pesquisa_web=opts.pesquisa_web, limite_buscas_dia=opts.limite_buscas_dia,
     )
+    if opts.openai_api_key:
+        cerebro.reserva = Reserva(session, opts.openai_api_key, opts.modelo_reserva)
+        log.info("Reserva ligada: se o Claude recusar ou cair, o pedido vai para a OpenAI (%s).", cerebro.reserva.modelo)
     extrator = await asyncio.to_thread(carregar_extrator) if opts.voz_reconhecer else None
     cerebro.ferramentas.voz = Voz(banco, extrator, opts.voz_reconhecer, opts.acoes_sensiveis,
                                   "Walter" if opts.persona == "walter" else "Luna")

@@ -17,6 +17,12 @@ configuration:
   anthropic_api_key:
     name: Anthropic key
     description: Claude API key (starts with sk-ant-). Stays in this add-on only.
+  openai_api_key:
+    name: OpenAI key (fallback)
+    description: Optional. If Claude refuses or is down (for example, out of credit), the request goes to OpenAI. Stays in this add-on only.
+  modelo_reserva:
+    name: Fallback model
+    description: OpenAI model used as fallback. Empty uses the default (gpt-6.1-terra).
   modelo:
     name: Claude model
     description: Keep the default (claude-haiku-5-5) unless PureHome tells you otherwise.
