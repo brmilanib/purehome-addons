@@ -849,8 +849,12 @@ class Cerebro:
                 linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
         onde_som = mapa.comodo_citado(comando) or area_aparelho or quem.area
-        # 22/12: "não deixa o som alto" chegava ao modelo como "Decidido: volume 75%"; a mesma conferência do atalho
-        vol = None if _volume_nao_simples(t) else mapa.decidir_volume(comando, onde_som)
+        vol = mapa.decidir_volume(comando, onde_som)
+        if vol is not None and _volume_nao_simples(t):
+            # 22/12: "não deixa o som alto" chegava ao modelo como "Decidido: volume 75%"; aqui vai só o aparelho certo
+            linhas.append(f"Decidido para este pedido: o volume aqui é o de {vol[0]}. Isto diz só o aparelho; se é para "
+                          "mexer, quanto e quando, quem diz é a frase. Não use outra barra nem teclas de volume.")
+            vol = None
         rec = self._receiver(quem, comando)
         if rec is not None:  # 16/12: um volume só por cômodo, o do cartão; a barra antiga do Fire TV tinha outro número
             teto = round(rec.extra["volume_max_painel"] * 100)
