@@ -9,6 +9,7 @@
   - "Não é para abrir o portão", "abriu o portão." e "ele ficou fora da cena fechar loja" não abrem nem fecham nada.
   - "Pode fechar, só as cortinas", "menos a porta" ou "hoje às seis" não fecham a loja inteira: ele pergunta.
   - "Sim" só vale para a porta que foi perguntada. "Pode fechar" logo depois de abrir fecha a mesma porta.
+  - Combinado que abre, fecha, liga ou desliga a loja, ou "tudo", não dispara mais por uma frase curta ("tchau").
   - "Abre a porta do banheiro" não abre outra porta. Interruptor de luz com "porta" no nome não é porta.
 - **O atalho do volume só age quando a frase é só sobre volume.** "Fecha o portão, volume 30%" mudava o som e esquecia o
   portão; "corta o volume em 10%" punha em 10%; "volume 30% às oito" mudava na hora. Agora essas frases vão para o

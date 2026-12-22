@@ -67,6 +67,20 @@ class TestAprender(Base):
         self.banco.lembrar("Ao fechar a loja (script Fechar loja), também desligar o backlight da loja.", "gatilho", None)
         self.assertIn("backlight", texto_combinados(self.banco.combinados(None), ""))
 
+    def test_a_loja_so_trava_quando_e_ela_que_o_verbo_mexe(self) -> None:
+        # 22/12: "liga as luzes da loja" era recusado, e o combinado já guardado parava de valer, só pela palavra "loja"
+        for acao, guarda in (("liga as luzes da loja", True), ("liga o ar da loja", True), ("apaga o letreiro da loja", True),
+                             ("fecha a loja", False), ("desliga a loja", False), ("abre a loja", False),
+                             ("apaga a loja toda", False), ("fecha toda a loja", False), ("encerra a nossa loja", False),
+                             ("fecha logo a loja", False), ("desliga tudo da loja", False), ("abre a porta da loja", False)):
+            with self.subTest(acao):
+                a = aprender(self.banco, f"quando eu disser 'cheguei', {acao}", None, "", None)
+                self.assertEqual(a.guardada is not None, guarda)
+                self.banco.esquecer([m.id for m in self.banco.buscar()])
+                self.banco.lembrar(f'Quando alguém da casa disser "cheguei": {acao}', "gatilho", None)
+                self.assertEqual(bool(aprender(self.banco, "cheguei", None, "", None).linhas), guarda)
+                self.banco.esquecer([m.id for m in self.banco.buscar()])
+
     async def test_correcao_guardada_sem_o_modelo_chamar_a_ferramenta(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
         cer, falso = await self.cerebro([msg([texto("Combinado, vou ser breve.")]), msg([texto("Liguei.")])])

@@ -154,7 +154,8 @@ _HORA = re.compile(r"(?:(?:walter|jarvis|luna) )?(?:(?:voce )?(?:sabe|pode me di
                    r"que horas? (?:sao|e)(?: agora)?(?: (?:walter|jarvis|luna))?(?: por favor)?")
 # o "sim" que libera abrir ou fechar depois da pergunta (21/12): a resposta inteira é um sim curto. "Tá" não conta ("tá
 # burro" é reclamação, 16/12), nem "isso tá errado", "pode deixar" ou "ok, deixa fechado", nem só "Walter" ou "ai"
-_SIM = r"(?:sim|isso|pode|claro|com certeza|ok|okay|positivo|exato|exatamente|uhum|aham|por favor)"
+_SIM = (r"(?:sim(?: senhora?)?|isso|pode(?: ser)?|quero|claro(?: que sim)?|com certeza|ok|okay|positivo|exato|exatamente|"
+        r"uhum|aham|por favor)")
 _SIM_CURTO = re.compile(rf"(?:(?:e|ai|mesmo|walter) )*{_SIM}(?: (?:{_SIM}|ai|mesmo|walter))*")
 _NAO_ABRIR = re.compile(r"\b(?:nao|nunca|negativo|espera|calma|cancela|deixa\w*|depois|quando|nada|esquece)\b")
 # palavras que não dizem QUAL portão: o "sim" vale só para o alvo da pergunta
@@ -172,26 +173,27 @@ _MANDA = (("abrir", re.compile(r"(?:abr|sub|destranc|destrav|desarm|liber|levant
 _SEM_OBJETO = frozenset(_singular(p) for p in ("ele ela isso daqui por favor logo agora depois segundo minuto novo "
                                                "sozinho mesmo pra mim walter pode voce sai obrigado obrigada minha meu quero "
                                                "gentileza sim claro certeza okay positivo exato exatamente uhum aham "
-                                               "somente apenas que para pra quando porque pois quer "
+                                               "somente apenas que para pra pro quando porque pois quer "
                                                "consegue gente estou cheguei esta fica "
                                                "rapido rapidinho devagar urgente tambem todo toda inteiro inteira ate "
-                                               "metade bem hoje").split())
-# o que vem depois disto não é a coisa que o verbo manda mexer: "abre o portão para o entregador", "que eu cheguei"
-_FIM_DO_OBJETO = re.compile(r" (?:que\b|porque\b|pois\b|quando\b|se\b|p(?:a)?ra\b(?! (?:mim|a gente|nos)\b))")
+                                               "metade bem hoje viu valeu beleza ali entao faz novamente agorinha").split())
+# o que vem depois disto não é a coisa que o verbo manda mexer: "abre o portão pro entregador", "que eu cheguei"
+_FIM_DO_OBJETO = re.compile(r" (?:que\b|porque\b|pois\b|quando\b|se\b|p(?:a)?r[ao]s?\b(?! (?:mim|a gente|nos)\b))")
 _NOME_SOLTO = re.compile(r"(?:mas )?(?:(?:so|somente|apenas?) )?([ao](?: d[aeo])? \w+(?: d[aeo] \w+)*)"
                          r"(?: mesmo| por favor)*")
 # "quer que eu avise quando fechar a loja?", "quer saber que horas fecha?": o sim não é para fechar agora (22/12)
 _NAO_E_AGORA = re.compile(r"\b(?:quando|horas?|depois|antes|mais tarde|assim que|avis\w+|saber)\b")
 # 22/12: a loja inteira não é "só a porta", "menos a cortina" nem "até a metade": com restrição na frase, pergunta
-_RESTRINGE = re.compile(r"\b(?:(?:so|somente|apenas?)\b(?! (?:a (?:loja|casa|empresa)|o (?:escritorio|apartamento)|"
+_RESTRINGE = re.compile(r"\b(?:(?:so|somente|apenas?)\b(?! (?:isso|a (?:loja|casa|empresa)|o (?:escritorio|apartamento)|"
                         r"um (?:minuto|segundo|instante))\b)|menos|metade|exceto|tirando)\b")
-# o que não é para agora (22/12): outra hora ("hoje às oito", "em dez minutos"), uma condição ("quando eu mandar fechar a
-# loja") ou só o nome da cena ("ficou fora da cena fechar loja")
+# o que não é para agora (22/12): outra hora ("hoje às oito", "às 22h", "em 5 min"), uma condição ("quando eu mandar
+# fechar a loja") ou só o nome da cena ("ficou fora da cena fechar loja")
 _OUTRA_HORA = re.compile(
-    r"\bas (?:\d+|uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\b(?! port)|\bao meio.dia\b|\ba meia.noite\b|"
-    r"\b(?:a|de) (?:noite|tarde)\b|(?<!\bate )\b(?:amanha|mais tarde)\b|\bdaqui a\b|\bdepois d[ao]s?\b|"
-    r"\bem (?:\w+ ){1,2}(?:segundo|minut|hora)\w*|\b(?:quando|sempre que|(?:toda|cada) vez|assim que|se eu|que horas|quem|"
-    r"acab\w+ de)\b|"
+    r"\b(?:as|pelas) (?:\d+(?:h\w*)?|uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)\b(?! port)|"
+    r"\bao meio.dia\b|\ba meia.noite\b|\b(?:a|de) (?:noite|tarde)\b|(?<!\bate )\b(?:amanha|mais tarde)\b|\blogo mais\b|"
+    r"\b(?:depois|a partir) d[ao]s?\b|\bno fi(?:m|nal) d[ao] (?:dia|tarde|noite|expediente)\b|\bdaqui (?:a\b|\d)|"
+    r"\b(?:em|daqui) (?:\w+ ){0,2}\d*(?:segundo|minuto|min\b|hora|h\b)|"
+    r"\b(?:quando|sempre que|(?:toda|cada) vez|assim que|se eu|que horas|quem|acab\w+ de)\b|"
     r"\b(?:cena|script|botao|rotina) (?:(?:de|para|pra|a|o) )*(?:abr|fech|encerr)")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
@@ -1599,9 +1601,11 @@ def _aceitou(comando: str, sentido: str, alvo: frozenset[str]) -> bool:
     t = " ".join(re.findall(r"\w+", normalizar(comando)))
     if _NAO_ABRIR.search(t) or _OUTRA_HORA.search(t) or (alvo <= _LUGARES and _RESTRINGE.search(t)):
         return False
+    # "é" sozinho só com o acento: "e" solto é som mal ouvido, não resposta
+    sim = _SIM_CURTO.fullmatch(t) or re.fullmatch(r"é[\s.,!]*", comando.strip().lower())
     objetos = _objetos(comando, sentido)
     # "fecha tudo" é o sim da loja inteira, não o de uma porta
-    return bool(_SIM_CURTO.fullmatch(t)) or objetos is not None and not objetos - alvo - (
+    return bool(sim) or objetos is not None and not objetos - alvo - (
         {"tudo"} if alvo <= _LUGARES else set())
 
 
@@ -1622,8 +1626,9 @@ def _frase_clara(sentido: str, alvo: frozenset[str], frase: str, outras: Collect
             if proprias:
                 citou = bool(achadas & proprias - _LUGARES or achadas & proprias and achadas & tipos)
             else:
-                colado = re.findall(rf"\b(?:{'|'.join(tipos) or '$'}) +(?:(?:(?:[dn][aeo]|[ao])s?|tod[ao]|inteir[ao]|bem|ate) )*"
-                                    r"(\w+)", texto)  # "a porta inteira do banheiro" é a do banheiro
+                # "a porta inteira do banheiro" é a do banheiro, e "o portão ali da garagem" é o da garagem
+                colado = re.findall(rf"\b(?:{'|'.join(tipos) or '$'}) +(?:(?:(?:[dn][aeo]|[ao])s?|tod[ao]|inteir[ao]|bem|ate|"
+                                    r"(?:ali|ai|la)(?= [dn][aeo])) )*(\w+)", texto)
                 citou = bool(achadas) and not {*outras} & {*ditas} and not _nomes(" ".join(colado)) - {*aqui}
             # "a luz da porta" é a luz; "a porta e a luz" é a porta
             citou = citou and not any((LUZ_OU_TV.fullmatch(p) or p == "interruptor") and p not in alvo

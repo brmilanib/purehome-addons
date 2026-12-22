@@ -397,7 +397,7 @@ def abre_ou_fecha_lugar(nome: str) -> tuple[str, str] | None:
 
 def pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
     """A pessoa mandou abrir/fechar o lugar: o verbo e, logo depois, o lugar. "Fecha a porta da loja" é só a porta."""
-    pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|minha|toda|logo|essa|agora|ja|ai|"
+    pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|minha|toda|logo|essa|agora|ja|ai|aqui|"
                         rf"p(?:a)?ra (?:mim|gente|nos)|tudo [nd][ao]) )*{re.escape(lugar)}\b")
     return any(pedido.search(o_que_manda(linha).replace(" , ", " ")) for linha in falado.splitlines())
 

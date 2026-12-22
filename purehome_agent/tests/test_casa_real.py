@@ -61,6 +61,9 @@ ABRE, FECHA, CARROS = "script.abrir_portao", "script.fechar_portao", "cover.port
 PEDESTRES, ROLO, ROLO_FECHA = "script.abrir_portao_pedestres", "script.abrir_porta_rolo", "script.fechar_porta_rolo"
 E_LOJA = [("já vou embora", "É para fechar a loja?")]
 
+FINS = ("pro entregador", "pro cliente", "pros clientes", "pra cliente", "pras visitas", "viu", "valeu", "beleza", "ali",
+        "então", "faz favor", "novamente", "agorinha")
+
 # (frase, o que o modelo escolhe) que roda de primeira. "-" na frente: fecha ou desliga, em vez de abrir ou ligar
 RODA: tuple[tuple[str, list[str]], ...] = (
     *((f, [ABRE, "scene.portao_abrir"]) for f in (
@@ -88,6 +91,10 @@ RODA: tuple[tuple[str, list[str]], ...] = (
     # a hora é só do fechar: o portão abre agora (08/12)
     ("abre o portão e em 20 segundos fecha", [ABRE]),
     ("para a porta", ["scene.parar_porta"]),
+    # para quem é, e o jeito de terminar a frase, não são outra porta (22/12)
+    *((f"abre o portão {fim}", [ABRE, "scene.portao_abrir"]) for fim in FINS),
+    *((f"fecha o portão {fim}", [FECHA, "scene.portao_fechar"]) for fim in FINS),
+    *((f, [LOJA, CENA_LOJA]) for f in ("fecha aqui a loja", "fecha a loja, só isso", "fecha a loja aqui, viu")),
 )
 # pergunta uma vez, e o sim roda
 PERGUNTA: tuple[tuple[str, list[str]], ...] = (
@@ -109,7 +116,10 @@ NADA = ("Desliga o backlight. Ele ficou fora da cena fechar loja.",
 SO_PARTE = ("só as cortinas", "só a porta e a cortina", "só a porta aí", "a porta só", "menos a porta", "até a metade",
             "só a metade", "somente a porta de rolo", "tirando a porta", "exceto a porta")
 COM_HORA = ("hoje às seis", "às 18", "hoje à noite", "amanhã", "mais tarde", "daqui a pouco", "depois das seis",
-            "em dez minutos", "quando eu sair")
+            "em dez minutos", "quando eu sair", "às 22h", "às 18h30", "às 18:30", "às 22 horas", "daqui 10 minutos",
+            "daqui dez minutos", "daqui uma hora", "em 5 min", "em 1 hora", "em meia hora", "pelas 10", "pelas dez",
+            "a partir das 22", "a partir das dez", "logo mais", "no fim do dia")
+SIM = ("é", "É.", "quero", "pode ser", "claro que sim", "sim senhor", "sim, senhora", "é sim", "quero sim")
 
 
 class TestCasaReal(Base):
@@ -176,8 +186,16 @@ class TestCasaReal(Base):
                 for frase, antes in ((f"pode fechar, {parte}", E_LOJA), (parte, E_LOJA), (f"sim, {parte}", E_LOJA),
                                      (f"fecha a loja, {parte}", []), (f"fecha a loja {parte}", [])):
                     await self.confere(frase, alvo, False, antes)
-            for frase in ("pode fechar, já estou indo embora", "pode fechar", "sim", "pode fechar, só a loja"):
+            for frase in ("pode fechar, já estou indo embora", "pode fechar", "sim", "pode fechar, só a loja", *SIM):
                 await self.confere(frase, alvo, True, E_LOJA)
+
+    async def test_o_sim_curto_do_dia_a_dia(self) -> None:
+        # 22/12: "é" e "quero" depois da pergunta faziam ele perguntar de novo
+        for frase in SIM:
+            await self.confere(frase, ABRE, True, [("portão", "Quer que eu abra o portão?")])
+        for frase in ("é, mas só a porta", "é que eu já vou", "quero só a porta", "não quero", "pode ser depois", "ai", "e",
+                      "Walter", "senhor", "que sim", "quero café"):
+            await self.confere(frase, LOJA, False, E_LOJA)
 
     async def test_a_porta_so_olha_a_hora(self) -> None:
         for parte in COM_HORA:
@@ -189,6 +207,8 @@ class TestCasaReal(Base):
     async def test_porta_inteira_de_outro_lugar(self) -> None:
         for frase in ("abre a porta inteira do banheiro", "abre a porta toda de vidro"):
             await self.confere(frase, ROLO, False)
+        for frase in ("abre o portão ali da garagem", "abre o portão aí do vizinho", "fecha o portão ali da garagem"):
+            await self.confere(frase, FECHA if frase[0] == "f" else ABRE, False)
         for frase in ("abre a porta inteira", "abre a porta toda da loja"):
             await self.confere(frase, ROLO, True)
 
@@ -216,7 +236,9 @@ class TestCasaReal(Base):
 
     async def test_fechar_a_loja_marcado_para_depois(self) -> None:
         passo = {"atalho_id": "", "dominio": "scene", "servico": "turn_on", "entity_id": CENA_LOJA, "dados_json": "{}"}
-        for frase, marcados in (("fecha a loja daqui a dez minutos", 1), ("fecha a loja daqui a dez minutos, só a porta", 0)):
+        for frase, marcados in (("fecha a loja daqui a dez minutos", 1), ("fecha a loja daqui 10 minutos", 1),
+                                 ("fecha a loja às 22h", 1), ("fecha a loja no fim do dia", 1),
+                                 ("fecha a loja daqui a dez minutos, só a porta", 0)):
             await self.turnos((frase, ("depois_executar", {"segundos": 600, "passos": [passo]})))
             self.assertEqual(len(self.ferr._depois), marcados, frase)
             for t in self.ferr._depois:
@@ -227,6 +249,10 @@ class TestCasaReal(Base):
         for frase, ferramenta, args, roda in (
                 ("Bom dia, portão.", "script__fechar_portao", {}, False), ("liga a loja", "script__ligar_loja", {}, False),
                 ("obrigado", "HassTurnOn", {"name": "Cena para fechar loja"}, False),
+                ("abre o portão pro entregador", "script__abrir_portao", {}, True),
+                ("fecha o portão, viu", "script__fechar_portao", {}, True),
+                ("fecha o portão às 22h", "script__fechar_portao", {}, False),
+                ("fecha a loja daqui 10 minutos", "script__fechar_loja", {}, False),
                 ("fecha o portão", "script__fechar_portao", {}, True), ("abre a loja", "script__ligar_loja", {}, True)):
             with self.subTest(frase):
                 async def perguntar(*_: str) -> str:
@@ -253,6 +279,8 @@ class TestPedacos(unittest.TestCase):
                              ("fecha as duas portas", "fecha as duas portas"),
                              ("hoje às seis, fecha a loja", ""), ("fecha a loja, sim, amanhã", ""),
                              ("Quando eu fechar a loja, apaga a luz. Fecha a loja.", "apaga a luz. fecha a loja."),
+                             ("abre o portão e em 5 min fecha", "abre o portao"),
+                             ("abre a porta, daqui eu fecho", "abre a porta, daqui eu fecho"),
                              ("Fecha a loja, até amanhã!", "Fecha a loja, até amanhã!")):
             self.assertEqual(_so_agora(frase).strip(), agora, frase)
 

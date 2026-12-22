@@ -35,9 +35,12 @@ _POR_ENQUANTO = re.compile(r"\b(?:ate|enquanto|agora|hoje|por\s+enquanto|mais\s+
 # nunca vira gosto guardado: a mesma lista das travas (mapa.SENSIVEIS_NOMES), mais porta, cerca, trava, cadeado...
 _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\bportas?\b|\bcerca\b|\btrava\b|\bcadeado\b|\bcancela\b")
 # combinado ou preferência nunca dispara portão, porta, fechadura, alarme, a loja ou "tudo" a partir de uma frase
-# curta (regras 1 e 2 da memória global): "quando eu disser tchau, fecha a loja" não é gravado
-_ACAO_SENSIVEL = re.compile(_SENSIVEL.pattern + r"|\b(?:loja|tudo|rolo)\b")
-_VERBO_ACAO = re.compile(r"\b(?:abr(?:e|a|ir)|fech(?:a|e|ar)|deslig(?:a|ue|ar)|lig(?:a|ue|ar)|apag(?:a|ue|ar)|"
+# curta (regras 1 e 2 da memória global): "quando eu disser tchau, fecha a loja" não é gravado. A loja só
+# conta quando é nela que o verbo mexe: "liga as luzes da loja" pode (22/12)
+_ACAO_SENSIVEL = re.compile(_SENSIVEL.pattern + r"|\b(?:tudo|rolo)\b|"
+                            r"\b(?:abr|fech|encerr|(?:des)?lig|apag)\w*"
+                            r"(?: (?:[ao]|tod[ao]|essa|nossa|minha|logo|agora|ja|ai|aqui))* loja\b")
+_VERBO_ACAO = re.compile(r"\b(?:abr(?:e|a|ir)|(?:fech|encerr)(?:a|e|ar)|deslig(?:a|ue|ar)|lig(?:a|ue|ar)|apag(?:a|ue|ar)|"
                          r"(?:des)?tranc(?:a|ar)|destrav(?:a|ar)|(?:des)?ativ(?:a|e|ar)|(?:des)?arm(?:a|e|ar)|"
                          r"acion(?:a|e|ar)|liber(?:a|e|ar)|sob(?:e|ir)|desc(?:e|er))\b")
 
