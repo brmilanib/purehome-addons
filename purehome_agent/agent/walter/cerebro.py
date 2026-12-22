@@ -405,7 +405,10 @@ class Cerebro:
             log.info("Rápido: YouTube ou volume, o código já escolhe o aparelho; segue pelo Claude")
             return None
         # só o que vale para a casa toda: apelidos, correções e combinados que qualquer pessoa ensinou
-        memorias = "\n".join(f"- {m.texto}" for m in self.banco.buscar(limite=40))
+        # mais os combinados da casa, que não podem sair da lista por serem antigos ("ao fechar a loja, também...")
+        textos = [m.texto for m in self.banco.buscar(limite=40)]
+        textos += [m.texto for m in self.banco.combinados(None) if m.categoria == "gatilho" and m.texto not in textos]
+        memorias = "\n".join(f"- {t}" for t in textos)
         d = await self.rapido.decidir(comando, s.ferramentas_ha or [], prompt_ha, s.quem.area, memorias)
         if d is None:
             return None

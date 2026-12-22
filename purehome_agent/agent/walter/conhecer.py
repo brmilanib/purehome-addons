@@ -55,10 +55,14 @@ def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None)
     return ROTEIRO.format(modo=modo.replace("_", " "), abertura=abertura, pergunta=PERGUNTA_GUARDAR)
 
 
+# 14/12: 9 de 19 respostas começavam com o nome de quem falava
+NOME_DE_VEZ_EM_QUANDO = "use o nome só de vez em quando, nunca no começo de toda resposta"
+
+
 def texto_quem(quem: Quem, pessoa: Pessoa | None, pessoas: list[Pessoa]) -> str:
     linhas = []
     if pessoa:
-        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}).")
+        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}; {NOME_DE_VEZ_EM_QUANDO}).")
     elif quem.ha_user_nome:
         linhas.append(f"Quem está falando: usuário do Home Assistant \"{quem.ha_user_nome}\", ainda não ligado a uma "
                       "pessoa da casa. Se ele disser o nome, use pessoa_identificar.")
