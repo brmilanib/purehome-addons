@@ -17,6 +17,12 @@ configuration:
   anthropic_api_key:
     name: Chave da Anthropic
     description: Chave da API do Claude (começa com sk-ant-). Fica só neste add-on.
+  openai_api_key:
+    name: Chave da OpenAI (reserva)
+    description: Opcional. Se o Claude recusar ou cair (por exemplo, crédito acabou), o pedido segue pela OpenAI. Fica só neste add-on.
+  modelo_reserva:
+    name: Modelo da reserva
+    description: Modelo da OpenAI usado na reserva. Vazio usa o padrão (gpt-6.1-terra).
   modelo:
     name: Modelo do Claude
     description: Deixe o padrão (claude-haiku-5-5), a não ser que a PureHome peça outro.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.27
+
+- **Reserva pela OpenAI.** Quando o Claude recusa ou cai (o crédito da Anthropic acabou em 22/12 e o Walter parou de
+  entender tudo que não era frase curta), o mesmo pedido vai para um modelo da OpenAI, com as mesmas ferramentas da
+  casa, e o Walter segue funcionando. Opções novas: **Chave da OpenAI (reserva)** e **Modelo da reserva** (padrão
+  `gpt-6.1-terra`). Sem a chave, nada muda. O log avisa cada vez que a reserva respondeu.
+
 ## 1.16.26
 
 - **Telão ligando não para mais na tela da conta do YouTube.** Logo depois de ligar o telão, o Fire TV ainda está

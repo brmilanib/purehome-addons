@@ -18,6 +18,8 @@ class OpcoesWalter:
     ativo: bool = False
     persona: str = "walter"
     anthropic_api_key: str = ""
+    openai_api_key: str = ""          # 1.16.27: reserva quando o Claude recusa ou cai (vazio = sem reserva)
+    modelo_reserva: str = ""
     modelo: str = MODELO_PADRAO
     esforco: str = "low"
     lista_compras: str = ""
@@ -64,6 +66,8 @@ def carregar(caminho: Path | None = None) -> OpcoesWalter:
         persona=persona if persona in ("walter", "luna") else "walter",
         anthropic_api_key=str(raw.get("anthropic_api_key") or "").strip(),
         modelo=str(raw.get("modelo") or MODELO_PADRAO).strip(),
+        openai_api_key=str(raw.get("openai_api_key") or "").strip(),
+        modelo_reserva=str(raw.get("modelo_reserva") or "").strip(),
         esforco=esforco if esforco in ("low", "medium", "high") else "low",
         lista_compras=str(raw.get("lista_compras") or "").strip(),
         instrucoes_extras=str(raw.get("instrucoes_extras") or "").strip(),

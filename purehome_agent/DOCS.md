@@ -60,6 +60,8 @@ cuida da lista de compras, fala a previsão do tempo, pesquisa na internet e con
 
 1. Aba **Configuração** do add-on: ligue **Ligar o Walter**, escolha a **Persona** (walter ou luna), cole a
    **Chave da Anthropic** e salve. Reinicie o add-on.
+   Opcional: cole a **Chave da OpenAI (reserva)**. Se o Claude recusar ou cair (crédito acabou, fora do ar), o
+   pedido segue pela OpenAI e o Walter continua funcionando. Sem a chave, ele avisa que não conseguiu.
 2. No Log deve aparecer `Walter ouvindo em http://...:8099` e `Integração Walter nova`.
    O add-on copia a integração para `custom_components/walter` e deixa um aviso no Home Assistant.
 3. Reinicie o Home Assistant (**Configurações → Sistema → Reiniciar**).
@@ -145,6 +147,7 @@ Para desligar, desmarque **Mapa da casa** e reinicie o add-on. O Walter volta a 
 |---|---|
 | Log: `sem a chave da Anthropic` | Preencha a Chave da Anthropic, salve e reinicie o add-on. |
 | Walter responde "Minha chave de acesso ... foi recusada" | Chave inválida ou sem crédito na Anthropic. |
+| Log: `Claude indisponível; respondido pela reserva` | O Claude recusou (muitas vezes, crédito acabou) e a OpenAI respondeu. Recarregue a Anthropic. |
 | Walter responde "Não consegui falar com o meu cérebro no add-on" | O add-on está parado ou com o Walter desligado. |
 | Integração não aparece na busca | Reinicie o Home Assistant depois de iniciar o add-on com o Walter ligado. |
 | Walter diz que a casa não tem previsão do tempo | Adicione a integração **Met.no** em Dispositivos e serviços (usa a localização da casa) ou preencha **Entidade de clima**. |
