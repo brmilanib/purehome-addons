@@ -501,7 +501,8 @@ class Ferramentas:
             ents, largos = alvos_da_acao(p.dados)
             scripts = scripts_da_acao(p.dominio, p.servico, ents)
             for e in scripts:
-                texto = f"{e} {normalizar(p.botao)}"
+                info = self.mapa.mapa.entidades.get(e)  # "Abrir loja" é o script.ligar_loja: o nome conta (22/12)
+                texto = normalizar(" ".join([e, p.botao, *([info.nome, *info.apelidos] if info else ())]))
                 sentido = "abrir" if _ABRE.search(texto) else "fechar" if _FECHA.search(texto) else "outro"
                 saida.append((e.replace("script.", "script__", 1), {"aliases": [p.botao]} if p.botao else {},
                               confirmar(p, {"entity_id": e}, sentido)))
@@ -516,7 +517,8 @@ class Ferramentas:
                 botao_de_fechar = abre and _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")
                 qual = confirmar(p, {"entity_id": e}, "fechar" if botao_de_fechar else sentido)
                 if (abre and not botao_de_fechar) or qual:
-                    saida.append(("HassTurnOff" if botao_de_fechar or not abre else "HassTurnOn", {
+                    saida.append(("HassTurnOn" if abre and not botao_de_fechar else
+                                  "HassStopMoving" if qual == "outro" else "HassTurnOff", {  # parar não é fechar
                         "name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
                         "device_class": [info.classe] if info else [], **({"aliases": outros} if outros else {})}, qual))
             if largos:  # só botão de painel chega aqui: área inteira, como o "liga tudo na garagem" do Assist

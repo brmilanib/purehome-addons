@@ -278,8 +278,16 @@ def _singular(p: str) -> str:
     return p[:-1] if p.endswith("s") and len(p) > 3 else p
 
 
+def palavras_no_singular(texto: str) -> list[str]:
+    """Palavras no singular e sem acento. "Portãozinho" é o portão de pedestres; "portão de carros" é o portão, o grande
+    (22/12: na casa de verdade um se chama "Abrir portão" e o outro "Abrir portão de pedestres")."""
+    t = re.sub(r"\bportao(?:zinho|zito)\b", "portao pedestre", " ".join(re.findall(r"[a-z0-9]+", normalizar(texto))))
+    t = re.sub(r"\b(port(?:ao|oes)) d[aeo]s? (?:carro|veiculo)s?\b", r"\1", t)
+    return [_singular(p) for p in t.replace("pedestres", "pedestre").split()]
+
+
 def _ditas(texto: str) -> set[str]:
-    return {_singular(p) for p in re.sub(r"[^a-z0-9\s]", " ", normalizar(texto)).split()}
+    return set(palavras_no_singular(texto))
 
 
 _DESLIGAM = frozenset("desligar apagar fechar encerrar".split())
@@ -375,14 +383,14 @@ def combinado_do_script(ferramenta: str, combinado: str) -> bool:
 
 _LUGAR = r"(?P<lugar>loja|casa|escritorio|empresa|apartamento)"
 _ABRE_OU_FECHA_LUGAR = re.compile(rf"(?:(?P<abrir>abrir)|fechar|encerrar) {_LUGAR}")
-_VERBO_DO_SENTIDO = {"abrir": r"abr\w*", "fechar": r"(?:fech|encerr)\w*"}
+# só a ordem: "abriu a loja" e "a loja está fechada" contam o que houve (22/12)
+_VERBO_DO_SENTIDO = {"abrir": r"abr(?:e|a|ir|am|em)", "fechar": r"(?:fech|encerr)(?:e|a|ar|am|em)"}
 
 
-def abre_ou_fecha_lugar(ferramenta: str) -> tuple[str, str] | None:
-    """("abrir" ou "fechar", lugar) quando o script abre ou fecha o lugar inteiro ("fechar_loja"); None nos outros."""
-    if not ferramenta.startswith("script__"):
-        return None
-    nome = re.sub(r"\b(?:de|da|do|a|o) ", "", normalizar(ferramenta[len("script__"):]))
+def abre_ou_fecha_lugar(nome: str) -> tuple[str, str] | None:
+    """("abrir" ou "fechar", lugar) quando o script ou a cena, pelo id ou pelo nome, abre ou fecha o lugar inteiro
+    ("script__fechar_loja", "Cena para fechar loja"); None nos outros."""
+    nome = re.sub(r"\b(?:cena|para|de|da|do|a|o) ", "", normalizar(nome.removeprefix("script__")))
     m = _ABRE_OU_FECHA_LUGAR.fullmatch(nome)
     return ("abrir" if m["abrir"] else "fechar", m["lugar"]) if m else None
 

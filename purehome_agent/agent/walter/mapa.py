@@ -67,8 +67,12 @@ SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranc
 # 22/12: "porta de rolo" não estava em SENSIVEIS_NOMES (que o registro também usa) e abria pelo mapa sem confirmar
 PORTA = re.compile(r"(?<![a-z])portas?(?![a-z])")
 LUGAR_INTEIRO = "abrir ou fechar o lugar inteiro"
-# "Luz da porta de rolo", "Ligar luz da porta", "TV do portão": o nome diz que é luz ou TV, não a porta
-LUZ_OU_TV = re.compile(r"(?:(?:(?:des)?lig|acend|apag)\w* )?(?:luz(?:es)?|lampadas?|leds?|tv|televisao)\b")
+# "Luz da porta de rolo", "Ligar luz da porta", "TV do portão": o nome diz que é luz ou TV, não a porta. "Suite 2 porta
+# Switch 1" é o interruptor de luz ao lado da porta (22/12); o "Motor do portão Switch 1" mexe no portão
+LUZ_OU_TV = re.compile(r"(?:(?:(?:des)?lig|acend|apag)\w* )?(?:luz(?:es)?|lampadas?|leds?|tv|televisao)\b"
+                       r"|(?!.*(?:motor|modulo|rele\b|port[ao]o|rolo|fechadura|tran?[cv]a|garag))\w.* porta switch \d")
+# cena "Receber produtos abrir": o nome não diz porta, mas ela abre alguma coisa
+CENA_ABRE_OU_FECHA = re.compile(r"\b(?:abr|fech|encerr)[aei]r?\b")
 
 
 def e_porta(entity_id: str, classe: str, *nomes: str) -> bool:
@@ -80,6 +84,11 @@ def e_porta(entity_id: str, classe: str, *nomes: str) -> bool:
     if dominio in SENSIVEIS_DOMINIOS or classe in SENSIVEIS_CLASSES:
         return True
     textos = [normalizar(n).replace("_", " ") for n in nomes if n]
+    if dominio == "scene" and textos:
+        if textos[0].startswith("parar "):
+            return False  # não abre nem fecha, e quem manda parar a porta não pode esperar pergunta (22/12)
+        if any(map(CENA_ABRE_OU_FECHA.search, textos)):
+            return True
     if not (textos and LUZ_OU_TV.match(textos[0])):  # o id só conta se o nome não disser que é luz
         textos.append(objeto.replace("_", " "))
     return any((SENSIVEIS_NOMES.search(t) or PORTA.search(t)) and not LUZ_OU_TV.match(t) for t in textos)
@@ -655,13 +664,15 @@ class MapaCasa:
         if largos and dominio in ("cover", "homeassistant"):
             return "confirmar", "portão, porta, fechadura ou alarme"
         scripts = scripts_da_acao(dominio, servico, ents)
+        from .rapido import abre_ou_fecha_lugar  # aqui dentro porque o rapido importa este módulo
         for e in dict.fromkeys(ents + scripts):
             info = self.mapa.entidades.get(e)
+            # pelo nome também, e a cena igual ao script (22/12): "Abrir loja" é o script.ligar_loja
+            if (e in scripts or e.startswith("scene.")) and any(map(abre_ou_fecha_lugar, (
+                    e.partition(".")[2], *([info.nome, *info.apelidos] if info else ()), botao))):
+                return "confirmar", LUGAR_INTEIRO
             if e_porta(e, info.classe if info else "", *([info.nome, *info.apelidos] if info else ()), botao):
                 return "confirmar", "portão, porta, fechadura ou alarme"
-        from .rapido import abre_ou_fecha_lugar  # aqui dentro porque o rapido importa este módulo
-        if any(abre_ou_fecha_lugar(e.replace("script.", "script__", 1)) for e in scripts):
-            return "confirmar", LUGAR_INTEIRO
         return "ok", ""
 
     def pacote_youtube(self, entity_id: str) -> str:
