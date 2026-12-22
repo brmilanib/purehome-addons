@@ -330,6 +330,20 @@ class TestNoCerebro(Base):
         self.assertEqual(r3.texto, "Está ligado.")
         self.assertEqual((claude.pedidos, modelo.pedidos), ([], []))
 
+    async def test_volume_com_numero_vai_direto_sem_modelo(self) -> None:
+        # 22/12: "volume 50%" ia ao Claude (cerca de 77 mil tokens) só para ele repetir a barra e o valor já decididos
+        cer, claude, ha, modelo = await self.montar([msg([texto("Qual aparelho?")])] * 3)
+        cer.ferramentas.mapa.decidir_volume = lambda t, *_a: ("media_player.denon", 0.5, 50) if "volume" in t else None
+        r = await cer.conversar("c1", "volume para 50%", FERR, "ctx")
+        self.assertEqual(r.texto, "Volume em 50 por cento.")
+        self.assertEqual(ha.chamadas, [("media_player", "volume_set", {"entity_id": "media_player.denon", "volume_level": 0.5})])
+        self.assertEqual((claude.pedidos, modelo.pedidos), ([], []))
+        self.assertEqual(cer.diario[-1]["rota"], "memoria")
+        # dois pedidos na mesma frase continuam com o Claude
+        await cer.conversar("c2", "volume 50% e liga a sanca", FERR, "ctx")
+        self.assertEqual(len(ha.chamadas), 1)
+        self.assertTrue(claude.pedidos)
+
     async def test_aparelho_que_demora_a_avisar_o_ha_nao_engana_o_estado(self) -> None:
         cer, _, ha, _ = await self.montar([])
 
