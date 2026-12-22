@@ -36,7 +36,7 @@ from .banco import Banco
 from .erros import AVISO_CORRECAO, e_correcao
 from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA,
                        OFERECER_PRIMEIRA_VEZ, Quem, texto_quem)
-from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, Ferramentas
+from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, PEDE_CONFIRMACAO, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
 from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
@@ -45,7 +45,6 @@ from .ha import HAErro
 from .reserva import ErroReserva, Reserva
 from .rapido import (CONSULTA, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo,
                      script_citado)
-from .voz import e_nao, e_sim
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -135,6 +134,16 @@ _VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desar
 # só a pergunta da hora, sem mais nada ("que horas são lá em Lisboa" ou "que horas fecha" seguem para o Claude)
 _HORA = re.compile(r"(?:(?:walter|jarvis|luna) )?(?:(?:voce )?(?:sabe|pode me dizer|me diz|me fala) )?"
                    r"que horas? (?:sao|e)(?: agora)?(?: (?:walter|jarvis|luna))?(?: por favor)?")
+# o "sim" que libera abrir depois da pergunta (21/12): a resposta inteira é um sim curto. "Tá" não conta ("tá burro"
+# é reclamação, 16/12), nem "isso tá errado", "pode deixar" ou "ok, deixa fechado"
+_SIM = r"(?:sim|isso|pode|claro|com certeza|ok|okay|positivo|exato|exatamente|uhum|aham|mesmo|por favor|walter|ai)"
+_SIM_ABRIR = re.compile(rf"^(?:e )?{_SIM}(?: {_SIM})*(?: (?:pode )?(?:abrir|abre|abra|destrancar|destranca))?$")
+_ABRIR_DITO = re.compile(r"\b(?:abr|destranc|destrav|desarm)\w*")  # o verbo de abrir dito na resposta também vale
+_NAO_ABRIR = re.compile(r"\b(?:nao|nunca|negativo|espera|calma|cancela|deixa\w*|depois|quando|nada|esquece)\b")
+# palavras que não dizem QUAL portão: o "sim" vale só para o alvo da pergunta (fechar ou trancar não libera abrir)
+_ALVO_GENERICO = frozenset("abrir abre script turn open cover button press domain name entity area servico dominio "
+                           "dados json confirmado false true lock unlock intent hassturnon homeassistant switch light "
+                           "passos toggle chamar executar acoes atalho".split())
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -200,8 +209,8 @@ class _Sessao:
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
     opcoes: dict[str, Any] | None = None  # "qual você quer?" esperando a resposta: ação e aparelhos oferecidos
     prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
-    # (ferramenta, alvo) -> turno em que ele perguntou se era para abrir; um pedido pode ter duas portas (22/12)
-    abrir_perguntado: dict[tuple[str, tuple[str, ...]], int] = field(default_factory=dict)
+    # palavras do alvo -> turno em que ele perguntou se era para abrir; um pedido pode ter duas portas (22/12)
+    abrir_perguntado: dict[frozenset[str], int] = field(default_factory=dict)
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
@@ -536,15 +545,19 @@ class Cerebro:
         alvo = {**args, "domain": [*_lista(args.get("domain")), tipo]} if tipo else args
         if not _ABRE.search(nome) or not e_sensivel_assist(nome, alvo):
             return None
-        pergunta = (nome, tuple(sorted(normalizar(v) for k in ("name", "entity_id", "area", "floor")
-                                       for v in _lista(args.get(k)))))
+        palavras = _palavras_alvo(nome, args)
         perguntou = s.turnos - 1 in s.abrir_perguntado.values()
         verbo = _VERBO_ABRIR.search(normalizar(s.comando))
         agora, chave = time.monotonic(), _chave_aberto(nome, args)
+        resposta = " ".join(re.sub(r"[^\w\s]", " ", normalizar(s.comando)).split())
+        negou = _NAO_ABRIR.search(resposta)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
-        if s.abrir_perguntado.get(pergunta) == s.turnos - 1 and (e_sim(s.comando) or (verbo and not e_nao(s.comando))):
-            motivo = None  # ele perguntou no pedido anterior e a pessoa disse que sim
-        elif perguntou and e_nao(s.comando):
+        if (any(t == s.turnos - 1 and _mesmo_alvo(p, palavras) for p, t in s.abrir_perguntado.items())
+                and not negou and (_SIM_ABRIR.match(resposta) or _ABRIR_DITO.search(resposta))):
+            # ele perguntou no pedido anterior e a pessoa disse que sim. 21/12, 17:59: a pergunta veio de outra
+            # ferramenta (confirmado=true) e o "Isso. Sim." era barrado; reclamação ou "não" continuam barrados
+            motivo = None
+        elif perguntou and negou:
             motivo = "a pessoa acabou de responder que não"
         elif not verbo:
             motivo = "a frase que chegou não tem o verbo claro"
@@ -559,7 +572,7 @@ class Cerebro:
             self.abertos = {k: t for k, t in self.abertos.items() if agora - t < ABRIR_REPETIDO_S}  # sem crescer
             self.abertos[chave] = agora
             return None
-        s.abrir_perguntado[pergunta] = s.turnos
+        s.abrir_perguntado[palavras] = s.turnos
         quem = " ".join(_lista(args.get("name"))) or nome.split("__")[-1].replace("_", " ")
         return ABRIR_CONFIRMA.format(nome=quem, motivo=motivo)
 
@@ -924,6 +937,8 @@ class Cerebro:
                     if erro:
                         self.banco.registrar_falha("ferramenta_erro", s.comando, conteudo[:300], b.name,
                                                    s.quem.pessoa_id)
+                    if conteudo.startswith(PEDE_CONFIRMACAO) and _ABRE_ALVO.search(json.dumps(args)):
+                        s.abrir_perguntado[_palavras_alvo(b.name, args)] = s.turnos  # o sim também vale em _abrir
                     if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
                         s.acoes_turno += 1
                         s.outras_feitas.append(f"{b.name} {json.dumps(args, ensure_ascii=False)}"[:400])
@@ -1226,6 +1241,20 @@ def _chave_aberto(nome: str, args: dict[str, Any]) -> str:
     """Portão, porta ou fechadura pelo nome da ferramenta e pelo alvo: "abre o portão" não barra "abre a porta"."""
     alvo = {k: v for k, v in args.items() if k not in ("domain", "device_class")}  # o tipo não muda o alvo
     return normalizar(f"{nome} {json.dumps(alvo, ensure_ascii=False, sort_keys=True, default=str)}")
+
+
+_ABRE_ALVO = re.compile(r"abr|open|unlock|destranc|desarm|disarm", re.I)  # pergunta de abrir, não de fechar ou trancar
+
+
+def _palavras_alvo(nome: str, args: dict[str, Any]) -> frozenset[str]:
+    """As palavras que dizem qual é o alvo ("portao", "pedestres"), sem as do tipo de ferramenta."""
+    texto = normalizar(f"{nome} {json.dumps(args, ensure_ascii=False, default=str)}")
+    return frozenset(p for p in re.findall(r"[a-z]{4,}", texto) if p not in _ALVO_GENERICO)
+
+
+def _mesmo_alvo(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Alguma palavra igual, ou uma começa com a outra ("portao" e "portaozinho"); "porta" e "portao" não."""
+    return any(x == y or (min(len(x), len(y)) >= 6 and (x.startswith(y) or y.startswith(x))) for x in a for y in b)
 
 
 def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:

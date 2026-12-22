@@ -245,5 +245,32 @@ class TestPessoaNova(Base):
         self.assertIn("O bloco \"Combinados\" vale sempre", s)
 
 
+class TestLembrarQuePulaPergunta(Base):
+    """21/12, 17:48: "quando eu mandar desligar a diretoria, precisa desligar tudo" virou a lembrança "desligar tudo,
+    sem perguntar" e o Walter prometeu o que a trava não deixa. Esse tipo de lembrança não é guardado."""
+
+    async def lembrar(self, t: str) -> str:
+        c, erro = await self.ferr.executar("memoria_lembrar", {"texto": t, "categoria": "preferencia", "escopo": "casa"},
+                                           Quem())
+        self.assertFalse(erro)
+        return c
+
+    async def test_pular_pergunta_em_tudo_ou_sensivel_nao_guarda(self) -> None:
+        for t in ('Quando eu disser "desligar a diretoria", é para desligar tudo da diretoria, sem perguntar.',
+                  "Pode abrir o portão sem confirmar.", "Fechar a loja não precisa perguntar.",
+                  "Desligar a sala inteira sem confirmação.", "Desligar tudo sem me perguntar.",
+                  "Desliga tudo da diretoria sem precisar perguntar.", "Abrir o portão direto.",
+                  "Nunca pergunte antes de fechar a loja."):
+            with self.subTest(t=t):
+                self.assertTrue((await self.lembrar(t)).startswith("Nada foi feito"))
+        self.assertEqual(self.banco.buscar(limite=10), [])
+
+    async def test_outras_lembrancas_continuam(self) -> None:
+        for t in ("Ligar a luz da sala sem perguntar a cor.", "O portão é o da esquerda.", "Prefere tudo em 23 graus.",
+                  "Ligar o ar da loja sem perguntar a temperatura."):
+            with self.subTest(t=t):
+                self.assertTrue((await self.lembrar(t)).startswith("Guardado"))
+
+
 if __name__ == "__main__":
     unittest.main()

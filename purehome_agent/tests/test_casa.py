@@ -445,11 +445,6 @@ class TestNoCerebro(Base):
         self.assertEqual((r.texto, ha.chamadas), ("Pela voz não dá.", []))
 
 
-if __name__ == "__main__":
-    import unittest
-    unittest.main()
-
-
 class TestAr(Base):
     """08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja (fora do ar) e a resposta foi "Pronto". 1.16.4."""
 
@@ -533,3 +528,106 @@ class TestAbrir(Base):
         await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
         r = await cer.conversar("c1", "Pode fechar o portão.", FERR, "ctx", dispositivo={"nome": "Mac"})
         self.assertEqual(r.chamadas[0]["nome"], "script__fechar_portao")
+
+
+class TestSimDepoisDaPerguntaDoPortao(Base):
+    """21/12, 17:59: "Abrir portãozinho." virou pergunta ("o sistema pediu uma confirmação"), o "Isso. Sim." foi
+    barrado ("o sistema precisa de um pedido mais claro") e a pessoa teve de pedir a terceira vez. O sim só liberava
+    a mesma ferramenta que fez a pergunta; quando a pergunta veio de outro caminho, o sim não valia."""
+
+    PORTAO = "script__abrir_portao_pedestres"
+    montar = TestNoCerebro.montar
+
+    async def com(self, *respostas: Any) -> Any:
+        cer, _, _, _ = await self.montar(list(respostas), ['{"rota": "claude"}'] * 6)
+        return cer
+
+    def pede(self, nome: str = PORTAO, args: dict[str, Any] | None = None) -> Any:
+        from test_walter import uso
+        return msg([uso("t1", nome, args or {})], "tool_use")
+
+    @staticmethod
+    def confirmar_no_mapa(cer: Any) -> None:
+        """A primeira tentativa foi por uma ferramenta nossa que exige confirmado=true no portão."""
+        original = cer.ferramentas.executar
+
+        async def executar(nome: str, args: dict[str, Any], quem: Any) -> tuple[str, bool]:
+            if nome == "servico_chamar" and not args.get("confirmado"):
+                return ("Precisa de confirmação (portão ou fechadura). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+                        "com confirmado=true.", False)
+            return await original(nome, args, quem)
+
+        cer.ferramentas.executar = executar
+
+    @staticmethod
+    def pede_pelo_mapa() -> Any:
+        from test_walter import uso
+        return msg([uso("t0", "servico_chamar", {"dominio": "script", "servico": "turn_on",
+                                             "entity_id": "script.abrir_portao_pedestres", "dados_json": "",
+                                             "confirmado": False})], "tool_use")
+
+    async def test_sim_depois_da_pergunta_de_outro_caminho_abre(self) -> None:
+        cer = await self.com(self.pede_pelo_mapa(), msg([texto("É para abrir o portãozinho de pedestres?")]),
+                             self.pede())
+        self.confirmar_no_mapa(cer)
+        r = await cer.conversar("c1", "Abrir portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir o portãozinho de pedestres?", True))
+        r = await cer.conversar("c1", "Isso. Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.PORTAO)
+
+    async def test_sim_libera_mesmo_com_outra_ferramenta_para_o_mesmo_pedido(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]),
+                             self.pede("HassTurnOn", {"name": "Portãozinho", "domain": ["cover"]}))
+        r = await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir o portãozinho?", True))
+        r = await cer.conversar("c1", "Isso. Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], "HassTurnOn")
+
+    async def test_reclamacao_depois_da_pergunta_nao_abre(self) -> None:
+        # 16/12: reclamação não é "sim"
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                             msg([texto("Não entendi. Quer que eu abra o portãozinho?")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Tá burro, hein.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("Não entendi. Quer que eu abra o portãozinho?", True))
+
+    async def test_resposta_que_nao_e_sim_nao_abre(self) -> None:
+        for frase in ("Isso tá errado.", "Pode deixar.", "Ok, deixa fechado.", "Abre só quando eu chegar."):
+            with self.subTest(frase=frase):
+                cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                                     msg([texto("Tudo bem.")]))
+                await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+                r = await cer.conversar("c1", frase, FERR, "ctx", dispositivo={"nome": "Mac"})
+                self.assertEqual(r, Resposta("Tudo bem.", False))
+
+    async def test_sim_para_um_portao_nao_abre_outro(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]),
+                             self.pede("script__abrir_porta_rolo"), msg([texto("É para abrir a porta de rolo?")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir a porta de rolo?", True))
+
+    async def test_sim_para_trancar_nao_libera_abrir(self) -> None:
+        from test_walter import uso
+        cer = await self.com(msg([uso("t0", "servico_chamar", {"dominio": "lock", "servico": "lock",
+                                                                "entity_id": "lock.social", "dados_json": "",
+                                                                "confirmado": False})], "tool_use"),
+                             msg([texto("É para trancar a porta social?")]),
+                             self.pede("HassTurnOn", {"name": "Social", "domain": ["lock"]}),
+                             msg([texto("É para abrir a porta social?")]))
+        self.confirmar_no_mapa(cer)
+        await cer.conversar("c1", "Tranca a social.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir a porta social?", True))
+
+    async def test_nao_depois_da_pergunta_nao_abre(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                             msg([texto("Tudo bem, não abro.")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Não, não abre não.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("Tudo bem, não abro.", False))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
