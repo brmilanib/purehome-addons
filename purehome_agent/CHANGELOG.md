@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.16.30
+
+- **Portas, portões e a loja inteira: as mesmas conferências em todos os caminhos.** Antes, dependendo do caminho, uma
+  frase mal ouvida ou um "não" podia abrir ou fechar. Agora toda rota (Home Assistant, ferramentas do Walter, caminho
+  rápido, cenas e scripts) confere a frase no mesmo lugar. Frase clara funciona de primeira; na dúvida, pergunta uma vez.
+  Quem está na casa continua podendo abrir: nenhuma trava é por pessoa.
+  - "Não é para abrir o portão", "abriu o portão." e "ele ficou fora da cena fechar loja" não abrem nem fecham nada.
+  - "Pode fechar, só as cortinas", "menos a porta" ou "hoje às seis" não fecham a loja inteira: ele pergunta.
+  - "Sim" só vale para a porta que foi perguntada. "Pode fechar" logo depois de abrir fecha a mesma porta.
+  - "Abre a porta do banheiro" não abre outra porta. Interruptor de luz com "porta" no nome não é porta.
+- **O atalho do volume só age quando a frase é só sobre volume.** "Fecha o portão, volume 30%" mudava o som e esquecia o
+  portão; "corta o volume em 10%" punha em 10%; "volume 30% às oito" mudava na hora. Agora essas frases vão para o
+  modelo. "Volume 50%", "abaixa o som pra 20%" e "som baixinho" continuam diretos, e a fala diz o volume que ficou.
+- **"Para" cancela o que estava marcado** naquele aparelho e diz o que cancelou. "Silêncio" e "cala a boca" só calam o
+  Walter. O que já tinha começado não para, e ele avisa.
+- **Calibragens de 15/12 a 21/12** que esperavam publicação (PRs 68, 71, 73, 74, 75 e 76).
+
 ## 1.16.29
 
 - **"Volume 50%" sem passar pelo modelo.** Volume com número ou nível ("volume 50%", "som baixinho", "volume médio")
