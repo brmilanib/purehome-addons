@@ -366,10 +366,12 @@ class TestNoCerebro(Base):
         for frase, ficou in {
             "volume 50%": 50, "coloca o som em 30 por cento": 30, "abaixa o som pra 20%": 20, "aumenta o volume até 50%": 50,
             "Aumenta o volume para 50%": 50, "som baixinho": 20, "volume da TV em 30%": 30, "por favor, volume 40%": 40,
-            "boa tarde, volume 30%": 30, "volume 80%": 60, "som da loja em 30%": 30, "volume 30% agora, Walter.": 30,
+            "volume 80%": 60, "som da loja em 30%": 30, "volume 30% agora, Walter.": 30,
             "me deixa o som em 35%": 35, "volta o volume para 30%": 30,
             "reduz o volume para 30%": 30, "reduza o som pra 20%": 20, "som alto": 60, "deixa o som alto": 60,
-            "boa noite, volume 30%": None,  # a casa pode ter uma rotina de boa noite
+            "som baixo": 20, "deixa o som baixo": 20,
+            # a casa pode ter uma rotina com esse nome
+            "boa noite, volume 30%": None, "bom dia, volume 30%": None, "boa tarde, volume 30%": None,
             # outro pedido junto
             "fecha o portão, volume 30%": None, "apaga a luz do teto, volume 30%": None, "volume 50% e apaga a luz": None,
             "coloca a luz em 50% sem mexer no som": None, "toca um samba com volume 30%": None, "coloca um som alto": None,
@@ -383,6 +385,7 @@ class TestNoCerebro(Base):
             "para o som alto": None, "Walter, para a TV, som alto": None, "chega de som alto": None,
             "desliga o som alto": None, "abaixa esse som alto": None,
             "O som alto.": None, "o som da TV alto": None, "o som alto, por favor": None,  # sobra de "o som tá alto" sem o "tá"
+            "o som baixo": None, "o volume da TV baixinho": None,
             "o vizinho reclamou do som alto": None, "o volume está em 50%": None, "volume 50%?": None,
             # para outra hora
             "volume 50% daqui a 10 minutos": None, "volume 30% daqui 5 min": None, "volume 30% às 22 horas": None,

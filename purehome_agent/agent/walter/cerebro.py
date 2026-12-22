@@ -111,12 +111,12 @@ _VOLUME_MUDA = re.compile(r"\b(?:aument[ae]r?|sobe|suba|subir|a?baix[ae]r?|dimin
                           r"volt[ae]r?|reduz(?:a|ir)?)\b")  # só com valor final: "aumenta para 50%"
 _PARA_VERBO = re.compile(r"(?:^|[,.;!] *)para\b|\bpara (?:de|(?:o )?(?:som|volume))\b")  # "para de", "para o som alto"
 _VOLUME_POE = r"colo(?:ca|que|car)|bot[ae]r?|poe|por(?! favor)|ponha|deix[ae]r?|ajust[ae]r?|regul[ae]r?"
-# "o som alto" sem verbo é o que sobra de "o som tá alto" quando a transcrição perde o "tá": reclamação, não pedido
-_SOM_ALTO = re.compile(rf"(?:^|[,.;!] *)o (?:som|volume)\b(?!.*\b(?:{_VOLUME_POE})\b).*\balt(?:o|inho)\b")
+# "o som alto" ou "baixo" sem verbo é o que sobra de "o som tá alto" quando a transcrição perde o "tá": reclamação, não pedido
+_SOM_RECLAMADO = re.compile(rf"(?:^|[,.;!] *)o (?:som|volume)\b(?!.*\b(?:{_VOLUME_POE})\b).*\b(?:alt|baix)(?:o|inho)\b")
 _VOLUME_CABE = re.compile(
     rf"\b(?:volume|som|{_VOLUME_POE}|"
     r"o|a|os|as|de|d[ao]s?|em|n[ao]s?|para|pra|pro|ate|ao|uns|umas|cerca|tipo|receiver|"
-    r"me|mim|(?:por )?favor|pode|eu|quero|obrigad[oa]|valeu|agora|walter|jarvis|luna|oi|ola|bom dia|boa tarde)\b|[,.;!]")
+    r"me|mim|(?:por )?favor|pode|eu|quero|obrigad[oa]|valeu|agora|walter|jarvis|luna|oi|ola)\b|[,.;!]")
 # começo de outra ordem na mesma frase ("apaga a luz e volume 30%"); "assim que", "antes de" não são ordem
 _OUTRA_ORDEM = re.compile(r"(?:(?:(?:des)?lig|apag|acend|abr|fech|tranc|toc|coloc|bot|deix)(?:a|e|ue|ar|er|ir)|coloque|toque|poe|"
                           r"ponha)\b")
@@ -1710,7 +1710,7 @@ def pede_video(comando: str) -> bool:
 
 def _so_volume(t: str, lugar: str) -> bool:
     """A frase (já normalizada) é só "põe o volume em N agora": um valor e nenhuma palavra sobrando (22/12)."""
-    if _PARA_VERBO.search(t) or _SOM_ALTO.search(t) or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t)):
+    if _PARA_VERBO.search(t) or _SOM_RECLAMADO.search(t) or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t)):
         return False
     if lugar:
         t = re.sub(rf"\b{re.escape(normalizar(lugar))}\b", " ", t)
