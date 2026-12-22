@@ -290,6 +290,22 @@ class TestAcoes(Base):
                 t.cancel()
             await asyncio.gather(*self.ferr._depois, return_exceptions=True)
 
+    async def test_nao_para_nao_cancela_o_marcado(self) -> None:
+        # 22/12: "não para" é o contrário de "para"; "não, para" é parar. Os dois continuam calando a fala
+        d1 = {"id": "d1", "nome": "Tablet"}
+        cer = await self.marcar("c1", d1)
+        for frase in ("não para", "Não pare.", "não pode parar", "não chega", "Walter, não para"):
+            self.assertEqual(await cer.conversar("c1", frase, [], dispositivo=d1), Resposta("Tá.", False), frase)
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+        self.assertIn("Cancelei", (await cer.conversar("c1", "Não, para.", [], dispositivo=d1)).texto)
+
+    async def test_para_sem_nome_do_aparelho_nao_fala_o_nome_do_servico(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1"})
+        passo = {"atalho_id": "", "dominio": "light", "servico": "turn_off", "entity_id": "", "dados_json": "{}"}
+        await self.ferr.executar("depois_executar", {"segundos": 600, "passos": [passo]}, Quem(origem="d1"))
+        r = await cer.conversar("c1", "para", [], dispositivo={"id": "d1"})
+        self.assertEqual(r.texto, "Tá. Cancelei o que estava marcado: Portão, Luz do teto, uma ação sem nome.")
+
     async def test_para_nao_interrompe_o_que_ja_comecou(self) -> None:
         cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"}, segundos=1)
         comecou, segue = asyncio.Event(), asyncio.Event()
@@ -300,7 +316,8 @@ class TestAcoes(Base):
         self.ferr.acoes.executar = executar
         await asyncio.wait_for(comecou.wait(), 5)
         r = await cer.conversar("c1", "para", [], dispositivo={"id": "d1", "nome": "Tablet"})
-        self.assertEqual(r, Resposta("Tá.", False))
+        # 22/12: só "Tá." parecia que tinha parado, e o portão fechava
+        self.assertEqual(r, Resposta("Tá. Já tinha começado e não parei: Portão, Luz do teto.", False))
         segue.set()
         self.assertEqual(await asyncio.gather(*self.ferr._depois), [None])
 

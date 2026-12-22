@@ -138,13 +138,16 @@ class TestDecidir(Base):
             extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
         cer = await self._cerebro()
         for frase in ("não deixa o som alto", "volume mais 10%", "reduz o volume em 10%", "volume 50% daqui a 10 minutos",
-                      "volume 30% às 22h", "abaixa o som dos 50% pra 30%"):
+                      "volume 30% às 22h", "abaixa o som dos 50% pra 30%", "volume 30% às oito", "acrescenta 10% no volume",
+                      "para de deixar o som alto", "o vizinho reclamou do som alto", "o volume está em 50%",
+                      "assim que o jogo acabar, volume 30%", "antes de dormir, volume 20%", "volume 10%, pra baixo"):
             linhas = cer.decisoes(Quem(), frase)
             # só o aparelho certo (sem ele o modelo ia na barra antiga do Fire TV), sem valor e sem mandar agir
             self.assertEqual(len(linhas), 1, frase)
             self.assertIn("o volume aqui é o de media_player.denon", linhas[0])
             self.assertNotRegex(linhas[0], r"%|\d|volume_set|por cento")
-        for frase, pct in (("volume 50%", 50), ("volume 50% e apaga a luz", 50), ("volume 80%", 60)):  # com teto, diz o que vai ficar
+        for frase, pct in (("volume 50%", 50), ("volume 50% e apaga a luz", 50), ("volume 80%", 60),  # com teto, o que fica
+                           ("fecha o portão, volume 30%", 30), ("coloca a luz em 50% e o som em 30%", 30)):
             linhas = cer.decisoes(Quem(), frase)
             self.assertTrue([x for x in linhas if f"volume {pct}% =" in x and f"volume_level={pct / 100}" in x], linhas)
 

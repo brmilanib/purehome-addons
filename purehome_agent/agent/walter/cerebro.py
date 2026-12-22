@@ -40,12 +40,12 @@ from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, PEDE_CONFIRMACAO, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
-from .mapa import (LUZ_OU_TV, LUZES_PEDIDO, NUMERO_VOLUME, VALOR_FINAL, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS,
-                   e_porta, normalizar)
+from .mapa import (LUZ_OU_TV, LUZES_PEDIDO, NIVEIS_VOLUME, PEDIDO_VOLUME, VALOR_FINAL, VIDEO, SENSIVEIS_CLASSES,
+                   SENSIVEIS_DOMINIOS, e_porta, normalizar)
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .reserva import ErroReserva, Reserva
-from .rapido import (CONSULTA, NAO_SIMPLES, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir,
+from .rapido import (CONSULTA, NAO_SIMPLES, TELA, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir,
                      dominio_do_alvo, o_que_manda, pediu_o_lugar, script_citado, _GENERICAS, _singular)
 from .persona import linha_agora, montar_sistema, texto_memoria
 
@@ -102,13 +102,20 @@ def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: 
             + buscas * BUSCA_USD)
 
 
-# "volume 50% e liga a luz", "depois": mais de um pedido na mesma frase fica com o Claude
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
-MAIS_DE_UM_PEDIDO = re.compile(r"\b(e|depois|tambem|enquanto)\b")
-# volume que não é "põe em N" agora: negado, com hora marcada ou relativo ("reduz em 10%", "abaixa esse som alto") (22/12)
-_VOLUME_NAO_SIMPLES = re.compile(r"\b(?:nao|nunca|nem|horas?|as \d+|\d+ ?h(?:\d+)?|\d+:\d+|noite|tarde|manha|meio[ -]dia)\b")
-_VOLUME_MUDA = re.compile(r"\b(?:aument\w*|diminu\w*|reduz\w*|levant\w*|a?baix[ae]\w*|s[ou]b[aei]\w*|desc(?:e|a|er)|tir[ae]\w*|"
-                          r"mais|menos)\b")
+# 22/12: tudo o que cabe num pedido só de volume, para agora. A lista do que barrava sempre esquecia uma palavra ("às oito",
+# "reclamou do som alto"); aqui palavra que não está na lista leva a frase para o modelo
+_VOLUME_VALOR = re.compile(r"\b(?:100|\d{1,2})\s*(?:%|por cento\b)|" + "|".join(r for r, _ in NIVEIS_VOLUME))
+_VOLUME_MUDA = re.compile(r"\b(?:aument[ae]r?|sobe|suba|subir|a?baix[ae]r?|diminui|diminua|diminuir|desce|desca|descer|mud[ae]r?|"
+                          r"volt[ae]r?)\b")  # só com valor final: "aumenta para 50%"
+_PARA_VERBO = re.compile(r"(?:^|[,.;!] *)para\b|\bpara (?:de|(?:o )?(?:som|volume))\b")  # "para de", "para o som alto"
+_VOLUME_CABE = re.compile(
+    r"\b(?:volume|som|colo(?:ca|que|car)|bot[ae]r?|poe|por|ponha|deix[ae]r?|ajust[ae]r?|regul[ae]r?|"
+    r"o|a|os|as|de|d[ao]s?|em|n[ao]s?|para|pra|pro|ate|ao|uns|umas|cerca|tipo|receiver|"
+    r"me|mim|favor|pode|eu|quero|obrigad[oa]|valeu|agora|walter|jarvis|luna|oi|ola|bom dia|boa (?:tarde|noite))\b|[,.;!]")
+# começo de outra ordem na mesma frase ("apaga a luz e volume 30%"); "assim que", "antes de" não são ordem
+_OUTRA_ORDEM = re.compile(r"(?:(?:(?:des)?lig|apag|acend|abr|fech|tranc|toc|coloc|bot|deix)(?:a|e|ue|ar|er|ir)|coloque|toque|poe|"
+                          r"ponha)\b")
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
 RECENTES_MAX = 12        # pedidos de qualquer aparelho que outra conversa pode ver (16/12)
 RECENTES_S = 1800        # e por quanto tempo valem
@@ -188,6 +195,7 @@ _CALAR = rf"(?:parar?|pare|para ai|para com isso|para tudo|parar tudo|(?:ja )?ch
 # "para, para" e "não, para" também (12/12: a palavra repetida ia para o Claude e demorava)
 _PARAR, _SO_SILENCIO = (re.compile(rf"(?:nao )?(?:pode )?{c}(?: {c}){{0,3}}(?: (?:jarvis|walter|luna))?(?: por favor)?")
                         for c in (_CALAR, _SILENCIO))
+_NAO_PARA = re.compile(r"nao\s+\w")  # sem vírgula é o contrário de parar; "não, para" é parar (22/12)
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
@@ -299,11 +307,13 @@ class Cerebro:
             # 1.16.5: "para", "chega", "cala a boca": não vai para modelo nenhum, não executa nada e a pergunta
             # que estava no ar morre junto. O aparelho de voz corta o som; aqui a resposta é só um "Tá."
             # 22/12: o que este aparelho marcou para depois também cai, e ele diz o quê: o portão pode ter ficado aberto.
-            # Quem só pede silêncio ("cala a boca") não desmarca nada
+            # Quem só pede silêncio ("cala a boca") ou diz "não para" não desmarca nada
             self.sessoes.pop(conversa_id, None)
-            marcados = ([] if _SO_SILENCIO.fullmatch(_so_palavras(comando))
-                        else self.ferramentas.cancelar_marcados(_origem(dispositivo, conversa_id)))
-            fala = f"{PAREI} Cancelei o que estava marcado: {', '.join(marcados)}." if marcados else PAREI
+            fala = PAREI
+            if not (_SO_SILENCIO.fullmatch(_so_palavras(comando)) or _NAO_PARA.match(normalizar(comando))):
+                marcados, andando = self.ferramentas.cancelar_marcados(_origem(dispositivo, conversa_id))
+                fala += f" Cancelei o que estava marcado: {', '.join(marcados)}." if marcados else ""
+                fala += f" Já tinha começado e não parei: {', '.join(andando)}." if andando else ""
             log.info("Parar (%s): %s -> %s", conversa_id[:8], comando[:80], fala)
             self._anotar(comando, fala, dispositivo)
             return Resposta(fala, False)
@@ -480,12 +490,12 @@ class Cerebro:
     async def _volume_direto(self, s: _Sessao, comando: str) -> Resposta | None:
         """"Volume 50%", "som baixinho": o código já escolhe a barra e o valor; ia ao Claude só para ele repetir a
         escolha (22/12, cerca de 77 mil tokens por pedido). Volume relativo ("aumenta um pouco") segue pelo Claude."""
-        mapa, t = self.ferramentas.mapa, normalizar(comando)
-        if (mapa is None or s.quem.modo_conhecer or e_correcao(comando) or MAIS_DE_UM_PEDIDO.search(t)
-                or _volume_nao_simples(t) or self._fora_do_atalho(s, comando) or self._tem_combinado_pessoal(s)
-                or mapa.decidir_youtube(comando, s.quem.area) is not None):
+        mapa = self.ferramentas.mapa
+        lugar = mapa.comodo_citado(comando) if mapa is not None else ""
+        if (mapa is None or s.quem.modo_conhecer or not _so_volume(normalizar(comando), lugar)
+                or self._fora_do_atalho(s, comando) or self._tem_combinado_pessoal(s)):
             return None
-        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area)
+        vol = mapa.decidir_volume(comando, lugar or s.quem.area)
         if vol is None:
             return None
         barra, valor, pct = vol
@@ -850,7 +860,10 @@ class Cerebro:
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
         onde_som = mapa.comodo_citado(comando) or area_aparelho or quem.area
         vol = mapa.decidir_volume(comando, onde_som)
-        if vol is not None and _volume_nao_simples(t):
+        trecho = _trecho_do_volume(t, mapa.comodo_citado(comando)) if vol is not None else ""
+        if trecho:
+            vol = mapa.decidir_volume(trecho, onde_som)  # "luz em 50% e o som em 30%": o número do som
+        elif vol is not None:
             # 22/12: "não deixa o som alto" chegava ao modelo como "Decidido: volume 75%"; aqui vai só o aparelho certo
             linhas.append(f"Decidido para este pedido: o volume aqui é o de {vol[0]}. Isto diz só o aparelho; se é para "
                           "mexer, quanto e quando, quem diz é a frase. Não use outra barra nem teclas de volume.")
@@ -1618,12 +1631,25 @@ def pede_video(comando: str) -> bool:
     return bool(VIDEO.search(t) and PEDE_TOCAR.search(t))
 
 
-def _volume_nao_simples(t: str) -> bool:
-    """Frase (já normalizada) em que o valor de decidir_volume não é "põe nisso agora". Vale para o atalho e para a dica
-    que vai ao modelo."""
-    return bool(NAO_SIMPLES.search(t) or _VOLUME_NAO_SIMPLES.search(t)
-                or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t))  # "aumenta para 50%" é o valor final
-                or len(NUMERO_VOLUME.findall(t)) > 1)  # "dos 50% pra 30%": decidir_volume fica com o primeiro
+def _so_volume(t: str, lugar: str) -> bool:
+    """A frase (já normalizada) é só "põe o volume em N agora": um valor e nenhuma palavra sobrando (22/12)."""
+    if _PARA_VERBO.search(t) or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t)):
+        return False
+    if lugar:
+        t = re.sub(rf"\b{re.escape(normalizar(lugar))}\b", " ", t)
+    resto, valores = _VOLUME_VALOR.subn(" ", t)
+    return valores == 1 and not _VOLUME_CABE.sub(" ", _VOLUME_MUDA.sub(" ", TELA.sub(" ", resto))).strip()
+
+
+def _trecho_do_volume(t: str, lugar: str) -> str:
+    """O trecho que diz o volume, para a dica ao modelo: a frase toda ou, se o resto são outras ordens, só a parte dele.
+    "" quando é relativo, negado, reclamação ou para outra hora."""
+    if _so_volume(t, lugar):
+        return t
+    partes = [p.strip() for p in re.split(r"[,.;!]+|\be\b", t)]
+    som = [p for p in partes if PEDIDO_VOLUME.search(p)]
+    ordens = all(_OUTRA_ORDEM.match(p) or not _VOLUME_CABE.sub(" ", p).strip() for p in partes if p not in som)
+    return som[0] if len(som) == 1 and _so_volume(som[0], lugar) and ordens and not NAO_SIMPLES.search(t) else ""
 
 
 def _so_palavras(texto: str) -> str:

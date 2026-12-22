@@ -353,46 +353,64 @@ class TestNoCerebro(Base):
         real = MapaCasa(ha, None)
         real.mapa.entidades["media_player.denon"] = Entidade("media_player.denon", "Receiver", "Loja", "", [], "on", False,
                                                              extra={"volume_max_painel": 0.6}, vistas=["Loja"])
-        cer.ferramentas.mapa.decidir_volume = real.decidir_volume
+        real.mapa.areas = ["Loja"]
+        cer.ferramentas.mapa.decidir_volume, cer.ferramentas.mapa.comodo_citado = real.decidir_volume, real.comodo_citado
         if antes is not None:
             antes(cer)
         r = await cer.conversar("c1", frase, FERR, "ctx")
         return r.texto, ha.chamadas, claude.pedidos
 
-    async def test_volume_que_nao_e_pedido_simples_nao_vai_direto(self) -> None:
-        # 22/12: "não deixa o som alto" punha em 75%, "daqui a 10 minutos" mexia na hora e "reduz em 10%" ia para 10%
-        for frase in ("não deixa o som alto", "Nunca põe o volume em 50%.", "volume 50% daqui a 10 minutos",
-                      "quando o jogo acabar volume 30%", "volume 30% às 22 horas", "volume 30% às 22h",
-                      "volume 30% às 22:30", "som em 30% hoje à noite", "volume 30% amanhã", "volume para 30% mais tarde", "aumenta o volume em 5%",
-                      "o som, aumenta em 5%", "reduz o volume em 10%", "volume mais 10%", "abaixa esse som alto",
-                      "abaixa o som dos 50% pra 30%"):
+    async def test_volume_so_vai_direto_se_a_frase_for_so_isso(self) -> None:
+        # 22/12: a lista do que barrava sempre esquecia uma palavra ("fecha o portão, volume 30%" punha o som em 30 e
+        # largava o portão). Agora só age se não sobrar nada na frase. Número = direto; None = Claude
+        for frase, ficou in {
+            "volume 50%": 50, "coloca o som em 30 por cento": 30, "abaixa o som pra 20%": 20, "aumenta o volume até 50%": 50,
+            "Aumenta o volume para 50%": 50, "som baixinho": 20, "volume da TV em 30%": 30, "por favor, volume 40%": 40,
+            "boa noite, volume 30%": 30, "volume 80%": 60, "som da loja em 30%": 30, "volume 30% agora, Walter.": 30,
+            "me deixa o som em 35%": 35, "volta o volume para 30%": 30,
+            # outro pedido junto
+            "fecha o portão, volume 30%": None, "apaga a luz do teto, volume 30%": None, "volume 50% e apaga a luz": None,
+            "coloca a luz em 50% sem mexer no som": None, "toca um samba com volume 30%": None, "coloca um som alto": None,
+            # relativo
+            "aumenta o volume em 5%": None, "o som, aumenta em 5%": None, "reduz o volume em 10%": None,
+            "volume mais 10%": None, "acrescenta 10% no volume": None, "corta o volume em 10%": None,
+            "volume 10% pra baixo": None, "volume 10% pra cima": None, "muda o volume em 10%": None,
+            "abaixa o som dos 50% pra 30%": None,
+            # negado, reclamação ou só contando
+            "não deixa o som alto": None, "Nunca põe o volume em 50%.": None, "para de deixar o som alto": None,
+            "para o som alto": None, "Walter, para a TV, som alto": None, "chega de som alto": None,
+            "desliga o som alto": None, "abaixa esse som alto": None,
+            "o vizinho reclamou do som alto": None, "o volume está em 50%": None, "volume 50%?": None,
+            # para outra hora
+            "volume 50% daqui a 10 minutos": None, "volume 30% daqui 5 min": None, "volume 30% às 22 horas": None,
+            "volume 30% às 22h": None, "volume 30% às 22:30": None, "volume 30% às oito": None,
+            "som em 30% hoje à noite": None, "volume 30% amanhã": None, "volume para 30% mais tarde": None,
+            "quando o jogo acabar volume 30%": None, "assim que o jogo acabar volume 30%": None,
+            "antes de dormir volume 20%": None,
+            "volume 300%": None,  # número que não existe é erro de transcrição
+        }.items():
             with self.subTest(frase):
                 fala, chamadas, claude = await self.volume(frase)
-                self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+                if ficou is None:
+                    self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+                else:
+                    self.assertEqual((fala, claude), (f"Volume em {ficou} por cento.", []))
+                    self.assertEqual(chamadas, [("media_player", "volume_set",
+                                                 {"entity_id": "media_player.denon", "volume_level": ficou / 100})])
 
     async def test_volume_recusado_nao_vai_direto(self) -> None:
         # 22/12: "não era isso" valia para os outros atalhos, não para o volume
-        fala, chamadas, claude = await self.volume("som em 50% na sala",
-                                                   lambda cer: cer.rapido.recusar("som em 50% na sala", ""))
+        fala, chamadas, claude = await self.volume("som em 50% na loja",
+                                                   lambda cer: cer.rapido.recusar("som em 50% na loja", ""))
         self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
 
     async def test_volume_com_gatilho_da_casa_nao_vai_direto(self) -> None:
         # 22/12: a casa combinou outra coisa para esta frase; o "%" do combinado não atrapalha a comparação
-        self.banco.lembrar("Quando eu disser som em 50% na sala, liga a sanca", "gatilho")
-        fala, chamadas, claude = await self.volume("som em 50% na sala")
+        self.banco.lembrar("Quando eu disser som em 50% na loja, liga a sanca", "gatilho")
+        fala, chamadas, claude = await self.volume("som em 50% na loja")
         self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
-        fala, chamadas, _ = await self.volume("som em 40% na sala")  # outra frase: segue direto
+        fala, chamadas, _ = await self.volume("som em 40% na loja")  # outra frase: segue direto
         self.assertEqual((fala, len(chamadas)), ("Volume em 40 por cento.", 1))
-
-    async def test_volume_claro_segue_direto_e_fala_o_que_ficou(self) -> None:
-        # 22/12: com teto de 60% no cartão, "volume 80%" ficava em 60 e a fala dizia 80
-        for frase, ficou in (("volume 50%", 50), ("abaixa o som para 20%", 20), ("Aumenta o volume para 50%", 50),
-                             ("som baixinho", 20), ("volume 22%", 22), ("volume 20% no descanso de tela", 20), ("volume 80%", 60)):
-            with self.subTest(frase):
-                fala, chamadas, claude = await self.volume(frase)
-                self.assertEqual((fala, claude), (f"Volume em {ficou} por cento.", []))
-                self.assertEqual(chamadas, [("media_player", "volume_set",
-                                             {"entity_id": "media_player.denon", "volume_level": ficou / 100})])
 
     async def test_aparelho_que_demora_a_avisar_o_ha_nao_engana_o_estado(self) -> None:
         cer, _, ha, _ = await self.montar([])
