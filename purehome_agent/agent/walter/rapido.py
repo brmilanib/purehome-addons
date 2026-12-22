@@ -299,26 +299,57 @@ def desliga_tudo_sem_pedir(ferramenta: str, falado: str) -> bool:
 
 _SCRIPT_LIGA = frozenset("ligar liga acender acende abrir abre".split())
 _SCRIPT_DESLIGA = _DESLIGAM | {"desliga", "apaga", "fecha"}
-# só o verbo pedido (infinitivo ou imperativo) e sem "não" antes: "você ligou o ar de novo, desliga" é desligar
-_FALA_LIGA = re.compile(r"(?<!nao )\b(?:liga|ligar|ligue|acende|acender|acenda|abre|abrir|abra)\b")
-_FALA_DESLIGA = re.compile(r"(?<!nao )\b(?:desliga|desligar|desligue|apaga|apagar|apague|fecha|fechar|feche|encerra|"
-                           r"encerrar)\b")
+# só o verbo pedido (infinitivo ou imperativo): "você ligou o ar de novo, desliga" é desligar
+_FALA_LIGA = re.compile(r"\b(?:liga|ligar|ligue|acende|acender|acenda|abre|abrir|abra)\b")
+_FALA_DESLIGA = re.compile(r"\b(?:desliga|desligar|desligue|apaga|apagar|apague|fecha|fechar|feche|encerra|encerrar)\b")
+_FALA_OUTRO = re.compile(r"\b(?:coloc|bot|toc|rod|mostr|pass)(?:a|ar|que|e)\b|\bpoe\b|\bpor\b")
+_VERBO_DE_COMANDO = re.compile(r"(?:abr|fech|encerr|(?:des)?tranc|destrav|liber|levant|sob[ei]|sub|a?baix|desc|desarm|"
+                               r"(?:des)?lig|acend|apag)\w*")
+
+
+def o_que_manda(frase: str) -> str:
+    """A frase sem acento nem pontuação, com "nao" no lugar de todo verbo negado (22/12): "não é para abrir o portão",
+    "não pode fechar a loja" e "abre o portão não" abriam e fechavam, porque só contava o "não" colado no verbo. Todas
+    as travas leem a frase por aqui. O "não" vale até a pontuação ou o "e" seguido de outra ordem ("não fecha a loja e
+    abre o portão"); sozinho depois do pedido, desfaz ("fecha a loja. Não.")."""
+    trechos: list[list[str]] = []
+    for trecho in re.split(r"[.,;:!?\n]+", normalizar(frase)):
+        palavras = re.findall(r"[a-z0-9]+", trecho)
+        if palavras == ["nao"] and trechos:
+            trechos[-1] = ["nao" if _VERBO_DE_COMANDO.fullmatch(p) else p for p in trechos[-1]]
+        nega = no_fim = palavras[-1:] == ["nao"]
+        for i, p in enumerate(palavras):
+            if p in ("nao", "nunca", "nem"):
+                nega = True
+            elif _VERBO_DE_COMANDO.fullmatch(p):
+                if i and palavras[i - 1] in ("e", "mas") and not p.endswith("r"):
+                    nega = no_fim
+                palavras[i] = "nao" if nega or palavras[i - 1:i] == ["sem"] else p
+        trechos.append(palavras)
+    return " ".join(p for t in trechos for p in t)
 
 
 def verbo_contrario(ferramenta: str, comando: str) -> bool:
     """Script de ligar com a pessoa falando só em desligar, ou o contrário.
 
     Em 19/12 "Eu falei pra você desligar o ar-condicionado da loja só" rodou "ligar_loja" (o "loja" bastava para
-    a trava) e o ar voltou a ligar. Frase sem verbo ("sim", "tudo") ou com os dois não é barrada aqui."""
+    a trava) e o ar voltou a ligar. Frase sem verbo ("sim", "tudo") ou com os dois não é barrada aqui, nem a que cita
+    o script em outra ordem ("desliga a luz e coloca o YouTube no telão", 22/12)."""
     if not ferramenta.startswith("script__"):
         return False
     nome = set(ferramenta[len("script__"):].split("_"))
     liga, desliga = bool(nome & _SCRIPT_LIGA), bool(nome & _SCRIPT_DESLIGA)
     if liga == desliga:
         return False
-    t = " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
-    disse_liga, disse_desliga = bool(_FALA_LIGA.search(t)), bool(_FALA_DESLIGA.search(t))
-    return (disse_desliga and not disse_liga) if liga else (disse_liga and not disse_desliga)
+    t = o_que_manda(comando)
+    contra, favor = (_FALA_DESLIGA, _FALA_LIGA) if liga else (_FALA_LIGA, _FALA_DESLIGA)
+    if not contra.search(t) or favor.search(t):
+        return False
+    ordens = re.split(rf"(?={contra.pattern}|{_FALA_OUTRO.pattern})", t)
+    proprias = {_singular(p) for p in nome} - _GENERICAS
+    contrarias = [o for o in ordens if contra.match(o)]
+    return (any(proprias & _ditas(o) for o in contrarias)
+            or not any(proprias & _ditas(o) for o in ordens if _FALA_OUTRO.match(o)))
 
 
 def combinado_do_script(ferramenta: str, combinado: str) -> bool:
@@ -345,10 +376,9 @@ def abre_ou_fecha_lugar(ferramenta: str) -> tuple[str, str] | None:
 
 def pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
     """A pessoa mandou abrir/fechar o lugar: o verbo e, logo depois, o lugar. "Fecha a porta da loja" é só a porta."""
-    pedido = re.compile(rf"(?<!nao )\b{_VERBO_DO_SENTIDO[sentido]} "
-                        rf"(?:(?:a|o|nossa|toda|logo|essa|agora|ja|tudo [nd][ao]) )*{re.escape(lugar)}\b")
-    return any(pedido.search(" ".join(re.sub(r"[^a-z0-9]", " ", normalizar(linha)).split()))
-               for linha in falado.splitlines())
+    pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|minha|toda|logo|essa|agora|ja|ai|"
+                        rf"p(?:a)?ra (?:mim|gente|nos)|tudo [nd][ao]) )*{re.escape(lugar)}\b")
+    return any(pedido.search(o_que_manda(linha)) for linha in falado.splitlines())
 
 
 def script_citado(ferramenta: str, falado: str, ensinado: str = "", pedido: str | None = None) -> bool:
@@ -370,7 +400,7 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "", pedido: str 
     if inteiro:
         # 22/12: "apaga o ar da loja" tem a palavra "loja" e bastava para fechar a loja: aqui o verbo também conta. E o
         # ensinado não: com "ao fechar a loja, desligar também o backlight", "desliga o backlight da loja" a citava
-        return pediu_o_lugar(*inteiro, falado)
+        return pediu_o_lugar(*inteiro, falado if pedido is None else pedido)
     if alvo & ditas:
         return True
     # frase a frase e sem palavrinhas: em 10/12 as regras da casa vinham numa linha só e o "as" de "as luzes do

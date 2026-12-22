@@ -81,6 +81,11 @@ def _limpo(texto: str) -> str:
     return " ".join(_PONTUACAO.sub(" ", normalizar(texto)).split())
 
 
+# "sempre que eu fechar a loja, desliga o backlight": a loja é QUANDO, não o que fazer (22/12)
+_CONDICAO = re.compile(r"\b(?:quando|sempre que|toda vez que) (?:eu|alguem|a gente) (?:for )?\w+r\b"
+                       r"(?: [ao] \w+(?: d[aeo] \w+)?)?")
+
+
 def e_preferencia(comando: str) -> bool:
     t = _limpo(comando)
     if (FICA_ACESO.search(t) and "?" not in comando and len(t.split()) >= 4 and not _POR_ENQUANTO.search(t)
@@ -167,7 +172,7 @@ def aprender(banco: Banco, comando: str, pessoa_id: int | None, nome: str, ultim
                             "novo e não faça a ação agora."], m)
 
     if e_preferencia(comando):
-        if _sensivel(t) and not FICA_ACESO.search(t):
+        if _sensivel(_CONDICAO.sub(" ", t)) and not FICA_ACESO.search(t):
             return Aprendizado([NAO_COMBINO])
         texto = f"Preferência{' de ' + nome if nome else ''}: {' '.join(comando.split()).rstrip('.!')}"
         m = banco.lembrar(texto, "preferencia", pessoa_id)

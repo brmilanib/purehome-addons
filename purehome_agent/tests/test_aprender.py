@@ -245,6 +245,19 @@ class TestPessoaNova(Base):
         self.assertIn("O bloco \"Combinados\" vale sempre", s)
 
 
+class TestSoAAcaoConta(Base):
+    def test_i9_a_condicao_nao_e_a_acao(self) -> None:
+        # 22/12: "sempre que eu fechar a loja" é quando, não o que fazer
+        from agent.walter.aprender import NAO_COMBINO, aprender
+        for frase, guarda in (("Sempre que eu fechar a loja, desliga o backlight também.", True),
+                              ("Desliga o backlight sempre que eu fechar a loja.", True),
+                              ("Sempre que eu sair, fecha a loja.", False), ("Fecha a loja sempre que eu sair.", False),
+                              ("Sempre que eu sair fecha a loja.", False),
+                              ("A partir de agora, sempre que eu chegar abre o portão.", False)):
+            linhas = aprender(self.banco, frase, None, "", None).linhas
+            self.assertEqual(linhas != [NAO_COMBINO], guarda, frase)
+
+
 class TestLembrarQuePulaPergunta(Base):
     """21/12, 17:48: "quando eu mandar desligar a diretoria, precisa desligar tudo" virou a lembrança "desligar tudo,
     sem perguntar" e o Walter prometeu o que a trava não deixa. Esse tipo de lembrança não é guardado."""

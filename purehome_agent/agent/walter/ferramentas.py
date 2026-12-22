@@ -16,7 +16,7 @@ from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
-from .mapa import (LUGAR_INTEIRO, PORTA, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, alvos_da_acao, normalizar,
+from .mapa import (LUGAR_INTEIRO, PORTA, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, alvos_da_acao, e_porta, normalizar,
                    scripts_da_acao)
 from .persona import PERSONAS
 from .registro import _gravar_comodo, protegida
@@ -443,7 +443,7 @@ class Ferramentas:
             if atalho is None:
                 raise ValueError("Atalho não encontrado. Use mapa_buscar para achar o id certo.")
             dominio, servico, dados = atalho.dominio, atalho.servico, dict(atalho.dados)
-            rotulo = f"o botão '{atalho.nome}'"
+            rotulo, botao = f"o botão '{atalho.nome}'", atalho.nome
             livre = False
         else:
             dominio, servico = str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip()
@@ -455,8 +455,8 @@ class Ferramentas:
                 raise ValueError("dados_json precisa ser um objeto JSON.")
             if str(a.get("entity_id", "")).strip():
                 dados["entity_id"] = str(a["entity_id"]).strip()
-            rotulo, livre = f"{dominio}.{servico}", True
-        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis())
+            rotulo, botao, livre = f"{dominio}.{servico}", "", True
+        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis(), botao)
         if veredito == "negado":
             raise ValueError(motivo)
         if veredito == "confirmar" and not a.get("confirmado"):
@@ -482,7 +482,7 @@ class Ferramentas:
         """O que o pedido roda, abre ou liga, no formato que as travas do Assist já entendem (22/12): script vira
         `script__<nome>`; abrir, ligar ou apertar vira HassTurnOn; o resto, só se o mapa pede confirmação, HassTurnOff.
         Luz e TV ficam de fora. O terceiro item diz o que confirmar: "abrir" ou "fechar" (porta, portão ou lugar
-        inteiro), "outro" (fechadura, alarme, parar a porta) ou "" (nada)."""
+        inteiro), "outro" (fechadura, alarme, parar a porta) ou "" (nada). aliases: os outros nomes (apelidos, botão)."""
         if self.acoes is None or nome not in ("atalho_executar", "servico_chamar", "acoes_executar", "depois_executar"):
             return []
         try:
@@ -493,18 +493,22 @@ class Ferramentas:
 
         def confirmar(p: Passo, dados: dict[str, Any], sentido: str) -> str:
             tranca = p.dominio in SENSIVEIS_DOMINIOS or str(dados.get("entity_id", "")).split(".")[0] in SENSIVEIS_DOMINIOS
-            return "" if self.mapa.checar(p.dominio, p.servico, dados, False)[0] == "ok" else "outro" if tranca else sentido
+            livre = self.mapa.checar(p.dominio, p.servico, dados, False, botao=p.botao)[0] == "ok"
+            return "" if livre else "outro" if tranca else sentido
         for p in passos:
             ents, largos = alvos_da_acao(p.dados)
             scripts = scripts_da_acao(p.dominio, p.servico, ents)
             for e in scripts:
-                sentido = "abrir" if _ABRE.search(e) else "fechar" if _FECHA.search(e) else "outro"
-                saida.append((e.replace("script.", "script__", 1), {}, confirmar(p, {"entity_id": e}, sentido)))
+                texto = f"{e} {normalizar(p.botao)}"
+                sentido = "abrir" if _ABRE.search(texto) else "fechar" if _FECHA.search(texto) else "outro"
+                saida.append((e.replace("script.", "script__", 1), {"aliases": [p.botao]} if p.botao else {},
+                              confirmar(p, {"entity_id": e}, sentido)))
             abre = _ABRE_OU_LIGA.search(p.servico)
             sentido = "abrir" if abre else "fechar" if _FECHA.search(p.servico) else "outro"
             for e in ents:
                 info, dominio = self.mapa.mapa.entidades.get(e), e.split(".")[0]
-                texto = normalizar(f"{e} {info.nome if info else ''}")
+                texto = normalizar(f"{e} {info.nome if info else ''} {p.botao}")
+                outros = [*(info.apelidos if info else ()), *([p.botao] if p.botao else ())]
                 if e in scripts or dominio in ("light", "media_player", "script"):
                     continue
                 botao_de_fechar = abre and _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")
@@ -512,7 +516,7 @@ class Ferramentas:
                 if (abre and not botao_de_fechar) or qual:
                     saida.append(("HassTurnOff" if botao_de_fechar or not abre else "HassTurnOn", {
                         "name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
-                        "device_class": [info.classe] if info else []}, qual))
+                        "device_class": [info.classe] if info else [], **({"aliases": outros} if outros else {})}, qual))
             if largos:  # só botão de painel chega aqui: área inteira, como o "liga tudo na garagem" do Assist
                 qual = confirmar(p, {"area_id": largos}, sentido)
                 if abre or qual:
@@ -601,8 +605,9 @@ class Ferramentas:
         for p in passos:
             entidades = [self.mapa.mapa.entidades.get(e) for e in p.entidades]
             texto = normalizar(" ".join([p.servico, p.rotulo, *p.entidades, *(e.nome for e in entidades if e)]))
-            sensivel = (p.dominio in SENSIVEIS_DOMINIOS or bool(_SENSIVEL.search(texto))
-                        or any(e is not None and e.classe in ("garage", "gate", "door") for e in entidades))
+            sensivel = p.dominio in SENSIVEIS_DOMINIOS or any(
+                e_porta(i, e.classe if e else "", *([e.nome, *e.apelidos] if e else ()), p.botao)
+                for i, e in zip(p.entidades, entidades)) or (not entidades and bool(_SENSIVEL.search(texto)))
             if sensivel and (_ABRE.search(texto) or not _FECHA.search(texto)):
                 return ("Nada foi marcado: abrir portão, porta, fechadura ou desarmar alarme com atraso não é permitido; "
                         "abrir é só na hora, com a pessoa pedindo. Explique isso em uma frase curta.")

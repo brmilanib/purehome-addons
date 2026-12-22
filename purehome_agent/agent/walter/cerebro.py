@@ -39,12 +39,12 @@ from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, PEDE_CONFIRMACAO, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
-from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, normalizar
+from .mapa import LUZ_OU_TV, LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, e_porta, normalizar
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .reserva import ErroReserva, Reserva
 from .rapido import (CONSULTA, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo,
-                     pediu_o_lugar, script_citado, _GENERICAS, _singular)
+                     o_que_manda, pediu_o_lugar, script_citado, _GENERICAS, _singular)
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -130,7 +130,7 @@ ABRIR_REPETIDO_S = 15.0
 # portão, porta, fechadura: o comando foi mandado, mas só o sensor diz se abriu (17/12: "Portão aberto, tudo certo")
 SENSIVEL_MANDADO = "Mandei o comando."
 _ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
-_VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
+_VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm)\w*|\b(?:des)?lig\w* (?:\w+ )?alarme\b")
 # só a pergunta da hora, sem mais nada ("que horas são lá em Lisboa" ou "que horas fecha" seguem para o Claude)
 _HORA = re.compile(r"(?:(?:walter|jarvis|luna) )?(?:(?:voce )?(?:sabe|pode me dizer|me diz|me fala) )?"
                    r"que horas? (?:sao|e)(?: agora)?(?: (?:walter|jarvis|luna))?(?: por favor)?")
@@ -148,11 +148,14 @@ _ALVO_GENERICO = _GENERICAS | frozenset("turn open close cover button press scen
 _TIPOS_DE_PORTA = frozenset(("portao", "porta", "fechadura"))
 _LUGARES = frozenset(("loja", "casa", "escritorio", "empresa", "apartamento"))  # "abre a cortina da loja" não é a porta
 # verbo mandado -> sentido, para saber o que a frase manda fazer com cada coisa; "abriu", "aberto" e "fechado" não mandam
-_MANDA = (("abrir", re.compile(r"(?:abr|sub|destranc|destrav|liber|levant)(?:e|a|ir|ar|em|am|indo|ando)|sobe|destranque")),
+_MANDA = (("abrir", re.compile(r"(?:abr|sub|destranc|destrav|desarm|liber|levant)(?:e|a|ir|ar|em|am|indo|ando)|sobe|destranque")),
           ("fechar", re.compile(r"(?:fech|encerr|baix|abaix)(?:e|a|ar|em|am|ando)|tranc(?:a|ar|ue)|desce|desca|descer")),
-          ("outro", re.compile(r"(?:des)?lig(?:a|ar|ue)|acend(?:e|a|er)|apag(?:a|ar|ue)")))
+          ("ligar", re.compile(r"(?:des)?lig(?:a|ar|ue)")),
+          ("outro", re.compile(r"acend(?:e|a|er)|apag(?:a|ar|ue)")),
+          ("nao", re.compile(r"nao|nunca|nem")))  # verbo negado: ver o_que_manda
 _SEM_OBJETO = frozenset(_singular(p) for p in ("ele ela isso daqui por favor logo agora depois segundo minuto novo "
-                                               "sozinho mesmo pra mim walter pode voce sai obrigado obrigada").split())
+                                               "sozinho mesmo pra mim walter pode voce sai obrigado obrigada minha meu quero "
+                                               "gentileza").split())
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -384,20 +387,17 @@ class Cerebro:
     def _barrado(self, s: _Sessao, itens: list[Aparelho]) -> bool:
         """Tomada chamada "Portão" continua sendo portão, pelo nome ou por qualquer apelido (do HA ou do portal): mesma
         trava das ferramentas do Assist."""
-        return any(self._identidade_assist(s, "HassTurnOn", {
-            "name": a.nome, "domain": [a.tipo], "entity_id": [a.entity_id, *(" ".join(sorted(n)) for n in a.nomes)],
-        }) for a in itens)
+        return any(self._identidade_assist(s, "HassTurnOn", _como_args(a)) for a in itens)
 
     async def _agir(self, s: _Sessao, comando: str, acao: str, itens: list[Aparelho]) -> Resposta | None:
         """Liga, desliga ou diz o estado direto no Home Assistant, pelo id do aparelho. None = deixa com o Claude."""
         if self._barrado(s, itens):
             return None
-        pergunta = acao == "ligar" and any(self._abrir(s, "HassTurnOn", {"name": a.nome, "domain": [a.tipo], "entity_id": [
-                a.entity_id, *(" ".join(sorted(n)) for n in a.nomes)]}) for a in itens)
-        abriu, s.abriu = s.abriu, {}  # só conta como aberto se o comando sair daqui
+        pergunta = acao == "ligar" and any(self._abrir(s, "HassTurnOn", _como_args(a)) for a in itens)
         if pergunta:
+            self._nao_abriu(s)
             return None  # tomada chamada "Portão": o Claude pergunta antes
-        ha, agora = self.ferramentas.mapa.ha, time.monotonic()
+        ha, agora, mandou = self.ferramentas.mapa.ha, time.monotonic(), False
         try:
             estados = [str((await ha.estado(a.entity_id) or {}).get("state") or "") for a in itens]
             if acao == "estado":  # só para responder; para ligar/desligar vale sempre o que o HA diz agora
@@ -422,7 +422,7 @@ class Cerebro:
                 ids = [a.entity_id for a, e in vivos if (e == "on") != ligar or a.entity_id in contrarios]
                 if ids:
                     await ha.servico("homeassistant", "turn_on" if ligar else "turn_off", {"entity_id": ids})
-                    s.abriu = abriu
+                    mandou = True
                     for i in ids:
                         self.mandados[i] = ("on" if ligar else "off", agora)
                     s.acoes_turno += 1
@@ -437,6 +437,9 @@ class Cerebro:
             log.info("Casa: o Home Assistant recusou %s em %s (%s); segue pelo Claude", acao,
                      [a.entity_id for a in itens], e)
             return None
+        finally:
+            if not mandou:  # fora do ar, já ligado ou recusado: não conta como aberto
+                self._nao_abriu(s)
         ids_todos = ", ".join(a.entity_id for a in itens)
         log.info("Casa: %s %s -> %s", acao, ids_todos, fala)
         s.pelo_rapido = ("memória", "")  # no Portal: resolvido no código, sem modelo (o que fez já está em outras_feitas)
@@ -561,14 +564,18 @@ class Cerebro:
             return None
         palavras = self._alvo(nome, alvo)
         perguntou = s.turnos - 1 in s.porta_perguntada.values()
-        verbo = _VERBO_ABRIR.search(normalizar(s.comando))
+        # "liga" só abre dizendo a porta: com "liga a luz da frente", a porta de rolo abria (22/12)
+        verbo = _VERBO_ABRIR.search(o_que_manda(s.comando)) or any(
+            _frase_clara("ligar", p, s.comando, set()) for p in (palavras, palavras & _TIPOS_DE_PORTA)) or (
+            args.get("area") and not args.get("name") and "lig" in o_que_manda(s.comando))
         agora, chave = time.monotonic(), _chave_aberto(nome, args)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
-        if _disse_sim(s, "abrir", palavras):
+        if self._respondeu(s, "abrir", nome, alvo):
             motivo = None
         elif perguntou and _NAO_ABRIR.search(normalizar(s.comando)):
             motivo = "a pessoa acabou de responder que não"
-        elif not verbo:
+        elif not verbo or (_frase_clara("nao", palavras, s.comando, set())
+                           and not _frase_clara("abrir", palavras, s.comando, set())):
             motivo = "a frase que chegou não tem o verbo claro"
         elif anterior and agora - anterior[2] < ABRIR_SEGUIDO_S:
             motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
@@ -585,9 +592,18 @@ class Cerebro:
             return None
         return self._perguntar(s, "abrir", nome, alvo, motivo)
 
+    def _nao_abriu(self, s: _Sessao, *chaves: str) -> None:
+        """O comando não saiu (sem chaves, nenhum deste pedido): tentar de novo não é repetir, e não há o que fechar."""
+        for p, (turno, chave) in list(s.abriu.items()):
+            if chave in chaves or (not chaves and turno == s.turnos):
+                del s.abriu[p]
+                self.abertos.pop(chave, None)
+
     def _perguntar(self, s: _Sessao, sentido: str, nome: str, args: dict[str, Any], motivo: str) -> str:
         s.porta_perguntada[sentido, self._alvo(nome, args)] = s.turnos
         quem = " ".join(_lista(args.get("name")) or _lista(args.get("area"))) or nome.split("__")[-1].replace("_", " ")
+        if abre_ou_fecha_lugar(nome):
+            return NAO_DISSE.format(nome=quem)
         return ABRIR_CONFIRMA.format(faz={"abrir": "abre", "fechar": "fecha"}[sentido], acao=sentido, nome=quem, motivo=motivo)
 
     def _travas_proprias(self, s: _Sessao, nome: str, args: dict[str, Any]) -> tuple[str | None, dict[str, Any]]:
@@ -597,7 +613,8 @@ class Cerebro:
 
         Quem comanda na casa pode abrir: em porta, portão e lugar inteiro quem confirma é a frase da pessoa, não o
         modelo. Clara, os args voltam com confirmado=true; senão pergunta. Fechadura e alarme seguem com o modelo."""
-        avisos, antes = [], self.abertos
+        avisos: list[str] = []
+        antes, abriu = self.abertos, dict(s.abriu)
         passos = self.ferramentas.passos_do_pedido(nome, args)
         # o mesmo portão duas vezes na sequência é um pedido só, não uma repetição
         for ferramenta, alvo, confirmar in {json.dumps(p): p for p in passos}.values():
@@ -605,15 +622,12 @@ class Cerebro:
             lugar = abre_ou_fecha_lugar(ferramenta)
             # fechar daqui a pouco nunca pediu confirmação (1.16.7): só o lugar inteiro confere a frase
             if aviso is None and confirmar in ("abrir", "fechar") and (lugar or nome != "depois_executar"):
-                if not (self._pediu(s, confirmar, ferramenta, alvo)
-                        or _disse_sim(s, confirmar, self._alvo(ferramenta, alvo))):
+                if not self._pediu(s, confirmar, ferramenta, alvo):
                     aviso = self._perguntar(s, confirmar, ferramenta, alvo, "a frase não diz isso com clareza")
-                    if lugar:
-                        aviso = NAO_DISSE.format(nome=ferramenta[8:].replace("_", " "))
             if aviso:
                 avisos.append(aviso)
         if avisos:
-            self.abertos = antes  # nada vai rodar: não conta como mandado
+            self.abertos, s.abriu = antes, abriu  # nada vai rodar: não conta como mandado
             return "\n".join(dict.fromkeys(avisos)), args
         pedem = {c for _, _, c in passos if c}
         if pedem and "outro" not in pedem and nome != "depois_executar":
@@ -621,35 +635,63 @@ class Cerebro:
         return None, args
 
     def _pediu(self, s: _Sessao, sentido: str, ferramenta: str, alvo: dict[str, Any]) -> bool:
-        """A frase deste pedido manda abrir/fechar este alvo?"""
-        if abre_ou_fecha_lugar(ferramenta):
-            if script_citado(ferramenta, s.comando):
-                return True
-            # o sim para "É para fechar a loja?", mesmo que a pergunta não tenha vindo de uma ferramenta barrada
-            return _aceitou(s.comando, sentido) and script_citado(ferramenta, self._falado(s, so_o_anterior=True))
+        """A pessoa mandou abrir/fechar este alvo, na frase de agora ou respondendo a uma pergunta?"""
+        # abriu no pedido anterior e agora só "pode fechar": é a mesma porta. Nunca abre nem fecha o lugar inteiro
+        abriu = sentido == "fechar" and not abre_ou_fecha_lugar(ferramenta) and any(
+            t == s.turnos - 1 and _mesmo_alvo(p, self._alvo(ferramenta, alvo)) for p, (t, _) in s.abriu.items())
+        return self._clara(sentido, ferramenta, alvo, s.comando, abriu) or self._respondeu(s, sentido, ferramenta, alvo)
+
+    def _respondeu(self, s: _Sessao, sentido: str, ferramenta: str, alvo: dict[str, Any]) -> bool:
+        """É a resposta a uma pergunta do pedido anterior sobre este alvo? 21/12, 17:59: a pergunta veio de outra
+        ferramenta e o "Isso. Sim." era barrado. Vale também a que ele fez com as palavras dele: o sim para "Quer que eu
+        abra o portão social?", ou o nome ("o social") depois de "Qual: o social ou o da garagem?" (22/12)."""
+        palavras = self._alvo(ferramenta, alvo)
+        sim = _aceitou(s.comando, sentido, palavras)
+        if sim and any(t == s.turnos - 1 and q == sentido and _mesmo_alvo(p, palavras)
+                       for (q, p), t in s.porta_perguntada.items()):
+            return True
+        pedido, _, fala = self._anterior(s).partition("\n")
+        if not fala.rstrip().endswith("?"):
+            return False
+        pergunta = re.split(r"[.!?]\s", fala.rstrip())[-1]
+        if re.search(r"\bou\b", pergunta):  # duas opções: "sim" não diz qual
+            ditas = _objetos(s.comando) - _TIPOS_DE_PORTA
+            return bool(ditas) and ditas <= palavras and not _NAO_ABRIR.search(normalizar(s.comando)) and (
+                ditas <= set(_palavras(pergunta)) and sentido in [v for v, _ in _ordens(pedido)])
+        # "Abro o portão?" é ele falando de si; na frase da pessoa, "abro" não é ordem
+        return sim and self._clara(sentido, ferramenta, alvo, re.sub(r"\b([Aa]br|[Ff]ech|[Ee]ncerr)o\b", r"\1a", pergunta))
+
+    def _clara(self, sentido: str, ferramenta: str, alvo: dict[str, Any], frase: str, citou: bool = False) -> bool:
+        """A frase manda abrir/fechar este alvo, por qualquer um dos nomes dele?"""
+        if lugar := abre_ou_fecha_lugar(ferramenta):
+            return pediu_o_lugar(*lugar, frase)
         if not alvo.get("name") and alvo.get("area"):
-            return any(pediu_o_lugar(sentido, normalizar(a).replace("_", " "), s.comando) for a in _lista(alvo["area"]))
+            return any(pediu_o_lugar(sentido, normalizar(a).replace("_", " "), frase) for a in _lista(alvo["area"]))
+        if any(self._clara(sentido, "", {"name": n}, frase) for n in _lista(alvo.get("aliases"))):
+            return True
         palavras = self._alvo(ferramenta, alvo)
         tipos, outras = palavras & _TIPOS_DE_PORTA, set().union(*self._portas(palavras)) - _TIPOS_DE_PORTA
-        # abriu no pedido anterior e agora só "pode fechar": é a mesma porta. Nunca abre nem fecha o lugar inteiro
-        abriu = sentido == "fechar" and any(t == s.turnos - 1 and chave in self.abertos and _mesmo_alvo(p, palavras)
-                                            for p, (t, chave) in s.abriu.items())
-        if _frase_clara(sentido, palavras, s.comando, outras if palavras == tipos else set(), abriu):
+        if _frase_clara(sentido, palavras, frase, outras if palavras == tipos else set(), citou):
             return True
-        # "abre o portão" quando a casa só tem o "Portão social"; com outro nome junto ("da garagem"), pergunta
-        ditas = {p for p in _palavras(s.comando) if len(p) > 2} - _SEM_OBJETO
-        return any(self._alvo("", {"name": t}) == palavras and _frase_clara(sentido, frozenset([t]), s.comando, ditas - {t})
+        # "abre o portão" quando a casa só tem o "Portão social"; com outro nome junto ("da garagem"), pergunta. O cômodo
+        # da própria porta não é outro nome: "a porta da loja" é a de rolo, que fica na loja
+        mapa = self.ferramentas.mapa
+        aqui = {p for e in _lista(alvo.get("entity_id")) if mapa is not None and e in mapa.mapa.entidades
+                for p in _palavras(mapa.mapa.entidades[e].area)}
+        ditas = {p for p in _palavras(frase) if len(p) > 2} - _SEM_OBJETO - palavras - aqui
+        return any(self._alvo("", {"name": t}) == palavras and _frase_clara(sentido, frozenset([t]), frase, ditas)
                    for t in tipos)
 
     def _portas(self, palavras: frozenset[str]) -> set[frozenset[str]]:
         """As portas da casa do mesmo tipo ("portao"), pelas palavras do nome; o tipo pode estar só num apelido."""
         mapa, achadas = self.ferramentas.mapa, set()
         for e in mapa.mapa.entidades.values() if mapa is not None else ():
-            p = _palavras_alvo("", {"name": e.nome, "domain": e.entity_id.split(".")[0]})
-            nomes = p.union(*(_palavras(n) for n in (*e.apelidos, *self.casa.apelidos_portal.get(e.entity_id, []))))
+            outros = (*e.apelidos, *self.casa.apelidos_portal.get(e.entity_id, []))
+            p = _palavras_alvo("", {"name": e.nome, "domain": e.entity_id.split(".")[0], "device_class": e.classe})
             # a que não está exposta só conta se for o próprio "Portão"
-            if (nomes & palavras & _TIPOS_DE_PORTA and (e.exposta or p <= _TIPOS_DE_PORTA)
-                    and e.entity_id.split(".")[0] in ("cover", "switch", "button", "script", "lock")):
+            if (p.union(*map(_palavras, outros)) & palavras & _TIPOS_DE_PORTA and (e.exposta or p <= _TIPOS_DE_PORTA)
+                    and e.entity_id.split(".")[0] in ("cover", "switch", "button", "script", "lock")
+                    and e_porta(e.entity_id, e.classe, e.nome, *outros)):
                 achadas.add(p)
         return achadas
 
@@ -894,7 +936,7 @@ class Cerebro:
                          " (erro)" if erro else "")
                 s.ha_feitas.append((nome, s.pendente_args.get(tid, {}), erro))
                 if erro:
-                    self.abertos.pop(_chave_aberto(nome, s.pendente_args.get(tid, {})), None)  # tentar de novo não é repetir
+                    self._nao_abriu(s, _chave_aberto(nome, s.pendente_args.get(tid, {})))
                     self.banco.registrar_falha("ferramenta_erro", s.comando, _curto(r.get("conteudo", ""), 300), nome,
                                                s.quem.pessoa_id)
                 if not erro and not nome.startswith("Get"):
@@ -1012,8 +1054,7 @@ class Cerebro:
                             sentido = "abrir" if _ABRE.search(f if passos else json.dumps(args)) else "fechar"
                             s.porta_perguntada[sentido, self._alvo(f, alvo)] = s.turnos
                     if erro or conteudo.startswith((PEDE_CONFIRMACAO, "Nada foi")):
-                        for f, alvo, _ in passos:  # não rodou: tentar de novo não é repetir
-                            self.abertos.pop(_chave_aberto(f, alvo), None)
+                        self._nao_abriu(s, *(_chave_aberto(f, alvo) for f, alvo, _ in passos), "")
                     if not erro and b.name not in SO_LEITURA and not conteudo.startswith(NAO_EXECUTOU):
                         s.acoes_turno += 1
                         s.outras_feitas.append(f"{b.name} {json.dumps(args, ensure_ascii=False)}"[:400])
@@ -1029,15 +1070,18 @@ class Cerebro:
                         log.info("Ferramenta do HA barrada (identidade): %s %s", b.name, _curto(args, 300))
                         resultados[b.id] = _tool_result(b.id, barrado, False)
                         continue
-                    aviso_abrir = self._abrir(s, b.name, args)
+                    aviso_abrir, lugar = self._abrir(s, b.name, args), abre_ou_fecha_lugar(b.name)
+                    # a loja inteira confere a frase de agora: "É para fechar a loja?" -> "não" fechava (22/12)
+                    if not aviso_abrir and lugar and not self._pediu(s, lugar[0], b.name, args):
+                        aviso_abrir = self._perguntar(s, lugar[0], b.name, args, "")
                     if aviso_abrir:
                         log.info("Ferramenta do HA barrada (abrir sem certeza): %s %s", b.name, _curto(args, 300))
                         resultados[b.id] = _tool_result(b.id, aviso_abrir, False)
                         continue
-                    if not script_citado(b.name, self._falado(s), self._ensinado(), s.comando):
+                    if not lugar and not script_citado(b.name, self._falado(s), self._ensinado(), s.comando):
                         # "pode fechar, já saí" não é "fechar a loja": na dúvida ele pergunta (1.16.2)
                         log.info("Ferramenta do HA barrada (a pessoa não disse isso): %s", b.name)
-                        self.abertos.pop(_chave_aberto(b.name, args), None)
+                        self._nao_abriu(s, _chave_aberto(b.name, args))
                         aviso = NAO_DISSE_TUDO if desliga_tudo_sem_pedir(b.name, self._falado(s)) else NAO_DISSE
                         resultados[b.id] = _tool_result(b.id, aviso.format(nome=b.name[8:].replace("_", " ")), False)
                         continue
@@ -1068,15 +1112,16 @@ class Cerebro:
 
         return self._final(s, ENROLEI)
 
-    def _falado(self, s: _Sessao, so_o_anterior: bool = False) -> str:
+    def _anterior(self, s: _Sessao) -> str:
+        """O pedido anterior da pessoa numa linha e, na outra, o que o Walter respondeu."""
+        antes = s.mensagens[:_inicio_do_turno(s.mensagens)]
+        textos = [t for m in antes[_inicio_do_turno(antes):] if (t := _dito(m))]
+        return f"{' '.join(textos[0].split())}\n{textos[-1]}" if len(textos) > 1 else ""
+
+    def _falado(self, s: _Sessao) -> str:
         """O que foi dito nesta conversa há pouco: os pedidos da pessoa e as respostas do Walter (sem o contexto)."""
-        partes = [s.comando]
         antes = s.mensagens[:_inicio_do_turno(s.mensagens)]  # o que o Claude disse neste pedido não libera a si mesmo
-        for m in antes[_inicio_do_turno(antes):] if so_o_anterior else antes[-FALADO_MENSAGENS:]:
-            textos = [str(b.get("text") if isinstance(b, dict) else getattr(b, "text", ""))
-                      for b in (m.get("content") or []) if _tipo(b) == "text"]
-            if textos:  # no pedido da pessoa o contexto vem antes: vale só o último bloco, sem a nota do atalho
-                partes += [textos[-1].split("<nota>")[0]] if m.get("role") == "user" else textos
+        partes = [s.comando, *(t for m in antes[-FALADO_MENSAGENS:] if (t := _dito(m)))]
         return "\n".join(partes)
 
     def _ensinado(self) -> str:
@@ -1290,6 +1335,12 @@ def _lista(valor: Any) -> list[str]:
     return [str(v) for v in valor] if isinstance(valor, (list, tuple)) else []
 
 
+def _como_args(a: Aparelho) -> dict[str, Any]:
+    """O aparelho da tabela da casa como alvo do Assist. Os apelidos vêm como palavras soltas: "luz" fica na frente."""
+    return {"name": a.nome, "domain": [a.tipo], "entity_id": [a.entity_id], "aliases": [
+        " ".join(sorted(n, key=lambda p: (not LUZ_OU_TV.fullmatch(p), p))) for n in a.nomes]}
+
+
 def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     """Pelo nome da ferramenta e pelos alvos (domínio, classe do aparelho, nome): portão, porta, fechadura, alarme."""
     if re.search(r"Alarm|Lock|Unlock|Disarm", nome):
@@ -1303,10 +1354,11 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     # "liga tudo na garagem": só o cômodo, sem aparelho nem tipo, pega portão e fechadura junto (1.13.1)
     if re.search(r"Turn(On|Off)|Toggle|SetPosition", nome) and not args.get("name") and not dominios and not classes:
         return True
+    if dominios and dominios <= {"light", "media_player"}:
+        return e_porta("", "", *_lista(args.get("aliases")))  # "Luz da porta" é luz; a que alguém apelidou de "portão", não
     # o nome da ferramenta entra: um script exposto (script__abrir_portao) chega sem argumentos
-    alvos = " ".join([nome] + _lista(args.get("name")) + _lista(args.get("entity_id")))
-    t = normalizar(alvos)
-    if SENSIVEIS_NOMES.search(t) or re.search(r"\bportas?\b", t):
+    nomes = [n for k in ("name", "aliases") for n in _lista(args.get(k))]
+    if any(e_porta(e, "", *nomes, nome.split("__")[-1]) for e in _lista(args.get("entity_id")) or [""]):
         return True
     # cover sem nome nem classe de cortina (ex.: área inteira) pode incluir o portão
     sem_alvo = not args.get("name") and not args.get("entity_id")
@@ -1330,31 +1382,53 @@ def _palavras_alvo(nome: str, args: dict[str, Any]) -> frozenset[str]:
     mesmo portão é script__abrir_portao_social no Assist e "Portão social" (cover) nas ferramentas próprias."""
     quem = next((v for v in (_lista(args.get(k)) for k in ("name", "entity_id", "area", "floor")) if any(v)), [])
     tranca = ["fechadura"] if "lock" in _lista(args.get("domain")) else []
+    # cover "Entrada" que o Home Assistant diz ser portão
+    portao = ["portao"] if {"garage", "gate"} & set(_lista(args.get("device_class"))) else []
     todas = _palavras(" ".join([nome, *quem]))
-    return frozenset(p for p in [*todas, *tranca] if (len(p) > 1 or p.isdigit()) and p not in _ALVO_GENERICO
-                     and not p.startswith("hass")) or frozenset([" ".join(todas)])  # botão chamado só "Abrir"
+    proprias = [p for p in [*todas, *tranca] if (len(p) > 1 or p.isdigit()) and p not in _ALVO_GENERICO
+                and not p.startswith("hass")]
+    return frozenset([*(proprias or [" ".join(todas)]), *portao])  # botão chamado só "Abrir"
 
 
 def _mesmo_alvo(a: frozenset[str], b: frozenset[str]) -> bool:
     """O mesmo tipo de porta e as mesmas palavras próprias, ou um nome mais curto do mesmo ("rolo", "rolo da loja"). Só o
-    tipo em comum não basta: o sim do portão social não abre o da garagem (22/12)."""
+    tipo em comum não basta: o sim do portão social não abre o da garagem. Nem o lugar: o sim da "Porta da loja" não
+    fecha a loja inteira (22/12)."""
     ta, tb, pa, pb = a & _TIPOS_DE_PORTA, b & _TIPOS_DE_PORTA, a - _TIPOS_DE_PORTA, b - _TIPOS_DE_PORTA
-    if ta and tb and not ta & tb:
+    if (ta and tb and not ta & tb) or (a != b and (pa <= _LUGARES or pb <= _LUGARES) and (pa or pb)):
         return False
     return bool(pa and pb and (pa <= pb or pb <= pa)) or (not pa and not pb and bool(ta & tb))
 
 
-def _aceitou(comando: str, sentido: str) -> bool:
-    """Um sim curto, ou o verbo perguntado dito de novo ("pode abrir"); "não", "depois", "deixa" não."""
+def _ordens(frase: str) -> list[tuple[str, set[str]]]:
+    """O que a frase manda, na ordem: (sentido do verbo, palavras do trecho dele). "A porta, abre": o que veio antes do
+    primeiro verbo é dele."""
+    trechos: list[tuple[str, set[str]]] = [("", set())]
+    for p in _palavras(o_que_manda(frase)):
+        verbo = next((v for v, r in _MANDA if r.fullmatch(p)), "")
+        if verbo and trechos[-1][0]:
+            trechos.append((verbo, set()))
+        elif verbo:
+            trechos[-1] = (verbo, trechos[-1][1])
+        else:
+            trechos[-1][1].add(p)
+    return trechos
+
+
+def _objetos(frase: str) -> set[str]:
+    """As palavras da frase que podem dizer de que coisa se fala: sem os verbos de comando e o enchimento."""
+    return {p for _, ditas in _ordens(frase) for p in ditas if len(p) > 2 and not p.isdigit()} - _SEM_OBJETO
+
+
+def _aceitou(comando: str, sentido: str, alvo: frozenset[str]) -> bool:
+    """Um sim curto, ou o verbo perguntado dito de novo ("pode abrir") sem falar de outra coisa: "fecha a cortina" não é o
+    sim da porta. "Não", "depois" e "deixa" também não."""
     t = " ".join(re.findall(r"\w+", normalizar(comando)))
-    return not _NAO_ABRIR.search(t) and bool(_SIM_CURTO.fullmatch(t) or _DITO[sentido].search(t))
-
-
-def _disse_sim(s: _Sessao, sentido: str, palavras: frozenset[str]) -> bool:
-    """Ele perguntou deste alvo no pedido anterior e a pessoa disse que sim. 21/12, 17:59: a pergunta veio de outra
-    ferramenta e o "Isso. Sim." era barrado; reclamação ou "não" continuam barrados."""
-    return _aceitou(s.comando, sentido) and any(
-        t == s.turnos - 1 and q == sentido and _mesmo_alvo(p, palavras) for (q, p), t in s.porta_perguntada.items())
+    if _NAO_ABRIR.search(t):
+        return False
+    return bool(_SIM_CURTO.fullmatch(t)) or bool(_DITO[sentido].search(t)) and not _objetos(
+        re.sub(rf"\b{_SIM}\b", " ", re.split(r" (?:que|porque|pois) ", t)[0])) - alvo - (
+        {"tudo"} if alvo <= _LUGARES else set())  # "fecha tudo" é o sim da loja inteira, não o de uma porta
 
 
 def _frase_clara(sentido: str, alvo: frozenset[str], frase: str, outras: set[str], citou: bool = False) -> bool:
@@ -1362,23 +1436,11 @@ def _frase_clara(sentido: str, alvo: frozenset[str], frase: str, outras: set[str
     Com palavra própria no nome ("rolo"), é ela que conta; "porta" sozinha pode ser outra. outras: palavras das
     portas parecidas, que descartam o alvo sem palavra própria. citou: o alvo já vem do pedido anterior."""
     proprias, tipos = alvo - _TIPOS_DE_PORTA, alvo & _TIPOS_DE_PORTA
-    trechos: list[tuple[str, set[str]]] = [("", set())]
-    anterior = ""
-    for p in _palavras(frase):
-        verbo = next((v for v, r in _MANDA if r.fullmatch(p)), "")
-        if verbo:
-            verbo = "outro" if anterior in ("nao", "nunca") else verbo
-            if trechos[-1][0]:
-                trechos.append((verbo, set()))
-            else:
-                trechos[-1] = (verbo, trechos[-1][1])  # "o portão, abre": o que veio antes é do primeiro verbo
-        else:
-            trechos[-1][1].add(p)
-        anterior = p
-    for verbo, ditas in trechos:
+    for verbo, ditas in _ordens(frase):
         if any(len(p) > 2 and not p.isdigit() and p not in _SEM_OBJETO for p in ditas):  # "e fecha": o mesmo de antes
             citou = bool(proprias & ditas - _LUGARES or proprias & ditas and tipos & ditas) if proprias else (
                 bool(tipos & ditas) and not outras & ditas)
+            citou = citou and not any(LUZ_OU_TV.fullmatch(p) for p in ditas - alvo)  # "a luz da porta" é a luz
         if citou and verbo == sentido:
             return True
     return False
@@ -1420,6 +1482,14 @@ def _sem_thinking(msg: dict[str, Any]) -> dict[str, Any]:
         return msg
     conteudo = [b for b in msg["content"] if _tipo(b) not in TIPOS_THINKING]
     return {**msg, "content": conteudo or [{"type": "text", "text": "(sem resposta)"}]}
+
+
+def _dito(m: dict[str, Any]) -> str:
+    """O texto de uma mensagem. No pedido da pessoa o contexto vem antes: vale só o último bloco, sem a nota do atalho."""
+    c = m.get("content")
+    textos = [c] if isinstance(c, str) else [str(b.get("text") if isinstance(b, dict) else getattr(b, "text", ""))
+                                             for b in c or [] if _tipo(b) == "text"]
+    return textos[-1].split("<nota>")[0] if textos and m.get("role") == "user" else "\n".join(textos)
 
 
 def _inicio_do_turno(mensagens: list[dict[str, Any]]) -> int:

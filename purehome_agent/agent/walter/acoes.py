@@ -66,6 +66,7 @@ class Passo:
     servico: str
     dados: dict[str, Any]
     rotulo: str
+    botao: str = ""  # nome do botão do painel, se veio de um
 
     @property
     def entidades(self) -> list[str]:
@@ -138,7 +139,7 @@ class Acoes:
                 at = self.mapa.mapa.atalhos.get(atalho_id)
                 if at is None:
                     raise ValueError(f"Passo {i}: atalho não encontrado. Use mapa_buscar para achar o id certo.")
-                p, livre = Passo(at.dominio, at.servico, dict(at.dados), f"o botão '{at.nome}'"), False
+                p, livre = Passo(at.dominio, at.servico, dict(at.dados), f"o botão '{at.nome}'", at.nome), False
             else:
                 dominio, servico = str(b.get("dominio", "")).strip(), str(b.get("servico", "")).strip()
                 try:
@@ -161,7 +162,7 @@ class Acoes:
                     dados["entity_id"] = str(b["entity_id"]).strip()
                 p, livre = Passo(dominio, servico, dados, f"{dominio}.{servico}"), True
             self._com_app(p)
-            veredito, motivo = self.mapa.checar(p.dominio, p.servico, p.dados, livre, adb)
+            veredito, motivo = self.mapa.checar(p.dominio, p.servico, p.dados, livre, adb, p.botao)
             if veredito == "negado":
                 raise ValueError(f"Passo {i}: {motivo}")
             if veredito == "confirmar":

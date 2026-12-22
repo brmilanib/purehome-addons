@@ -67,6 +67,22 @@ SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranc
 # 22/12: "porta de rolo" não estava em SENSIVEIS_NOMES (que o registro também usa) e abria pelo mapa sem confirmar
 PORTA = re.compile(r"(?<![a-z])portas?(?![a-z])")
 LUGAR_INTEIRO = "abrir ou fechar o lugar inteiro"
+# "Luz da porta de rolo", "Ligar luz da porta", "TV do portão": o nome diz que é luz ou TV, não a porta
+LUZ_OU_TV = re.compile(r"(?:(?:(?:des)?lig|acend|apag)\w* )?(?:luz(?:es)?|lampadas?|leds?|tv|televisao)\b")
+
+
+def e_porta(entity_id: str, classe: str, *nomes: str) -> bool:
+    """Portão, porta, fechadura ou alarme? Pelo tipo, pela classe ou por qualquer nome: o do aparelho (o primeiro), os
+    apelidos e o do botão do painel. Todas as travas perguntam aqui (22/12): cada uma tinha a sua lista."""
+    dominio, _, objeto = entity_id.partition(".")
+    if dominio in ("light", "media_player"):
+        return False
+    if dominio in SENSIVEIS_DOMINIOS or classe in SENSIVEIS_CLASSES:
+        return True
+    textos = [normalizar(n).replace("_", " ") for n in nomes if n]
+    if not (textos and LUZ_OU_TV.match(textos[0])):  # o id só conta se o nome não disser que é luz
+        textos.append(objeto.replace("_", " "))
+    return any((SENSIVEIS_NOMES.search(t) or PORTA.search(t)) and not LUZ_OU_TV.match(t) for t in textos)
 
 ADB_TECLAS = re.compile(r"^(HOME|BACK|UP|DOWN|LEFT|RIGHT|CENTER|ENTER|MENU|SEARCH|SLEEP|WAKEUP|POWER|VOLUME_UP|"
                         r"VOLUME_DOWN|MUTE|PLAY|PAUSE|PLAY_PAUSE|NEXT|PREVIOUS|STOP|REWIND|FAST_FORWARD)$")
@@ -608,8 +624,8 @@ class MapaCasa:
 
     # ───────────── segurança ─────────────
     def checar(self, dominio: str, servico: str, dados: dict[str, Any], livre: bool,
-               adb_dos_paineis: set[str] | None = None) -> tuple[str, str]:
-        """('ok'|'confirmar'|'negado', motivo)."""
+               adb_dos_paineis: set[str] | None = None, botao: str = "") -> tuple[str, str]:
+        """('ok'|'confirmar'|'negado', motivo). botao: o nome do botão do painel, se veio de um."""
         if dominio in BLOQUEADOS or (dominio == "homeassistant" and servico not in SERVICOS_HOMEASSISTANT):
             return "negado", f"{dominio}.{servico} é um serviço de sistema; o Walter não aciona."
         if livre and dominio not in DOMINIOS_LIVRES:
@@ -640,9 +656,7 @@ class MapaCasa:
         scripts = scripts_da_acao(dominio, servico, ents)
         for e in dict.fromkeys(ents + scripts):
             info = self.mapa.entidades.get(e)
-            nome = normalizar(f"{e} {info.nome if info else ''}")
-            if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or \
-                    e.split(".")[0] in SENSIVEIS_DOMINIOS or (PORTA.search(nome) and not e.startswith("light.")):
+            if e_porta(e, info.classe if info else "", *([info.nome, *info.apelidos] if info else ()), botao):
                 return "confirmar", "portão, porta, fechadura ou alarme"
         from .rapido import abre_ou_fecha_lugar  # aqui dentro porque o rapido importa este módulo
         if any(abre_ou_fecha_lugar(e.replace("script.", "script__", 1)) for e in scripts):
