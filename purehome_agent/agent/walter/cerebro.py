@@ -108,12 +108,15 @@ CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
 # "reclamou do som alto"); aqui palavra que não está na lista leva a frase para o modelo
 _VOLUME_VALOR = re.compile(r"\b(?:100|\d{1,2})\s*(?:%|por cento\b)|" + "|".join(r for r, _ in NIVEIS_VOLUME))
 _VOLUME_MUDA = re.compile(r"\b(?:aument[ae]r?|sobe|suba|subir|a?baix[ae]r?|diminui|diminua|diminuir|desce|desca|descer|mud[ae]r?|"
-                          r"volt[ae]r?)\b")  # só com valor final: "aumenta para 50%"
+                          r"volt[ae]r?|reduz(?:a|ir)?)\b")  # só com valor final: "aumenta para 50%"
 _PARA_VERBO = re.compile(r"(?:^|[,.;!] *)para\b|\bpara (?:de|(?:o )?(?:som|volume))\b")  # "para de", "para o som alto"
+_VOLUME_POE = r"colo(?:ca|que|car)|bot[ae]r?|poe|por(?! favor)|ponha|deix[ae]r?|ajust[ae]r?|regul[ae]r?"
+# "o som alto" sem verbo é o que sobra de "o som tá alto" quando a transcrição perde o "tá": reclamação, não pedido
+_SOM_ALTO = re.compile(rf"(?:^|[,.;!] *)o (?:som|volume)\b(?!.*\b(?:{_VOLUME_POE})\b).*\balt(?:o|inho)\b")
 _VOLUME_CABE = re.compile(
-    r"\b(?:volume|som|colo(?:ca|que|car)|bot[ae]r?|poe|por|ponha|deix[ae]r?|ajust[ae]r?|regul[ae]r?|"
+    rf"\b(?:volume|som|{_VOLUME_POE}|"
     r"o|a|os|as|de|d[ao]s?|em|n[ao]s?|para|pra|pro|ate|ao|uns|umas|cerca|tipo|receiver|"
-    r"me|mim|favor|pode|eu|quero|obrigad[oa]|valeu|agora|walter|jarvis|luna|oi|ola|bom dia|boa (?:tarde|noite))\b|[,.;!]")
+    r"me|mim|(?:por )?favor|pode|eu|quero|obrigad[oa]|valeu|agora|walter|jarvis|luna|oi|ola|bom dia|boa tarde)\b|[,.;!]")
 # começo de outra ordem na mesma frase ("apaga a luz e volume 30%"); "assim que", "antes de" não são ordem
 _OUTRA_ORDEM = re.compile(r"(?:(?:(?:des)?lig|apag|acend|abr|fech|tranc|toc|coloc|bot|deix)(?:a|e|ue|ar|er|ir)|coloque|toque|poe|"
                           r"ponha)\b")
@@ -943,12 +946,16 @@ class Cerebro:
                              f"{abs(delta)}% ou mudar {abs(delta)} pontos." if abs(delta) > SALTO_VOLUME_PERGUNTA else ""))
         if vol is not None:
             barra, valor, pct = vol
+            # 22/12: "apaga a luz às 22h e coloca o volume em 30%": com outra ordem junto, a hora pode valer para os dois
+            inicio, fim = (("Decidido para este pedido:", "") if trecho == t else
+                           ("Para quando for a hora de mexer no volume:", " Isto não manda mexer já: se é agora ou depois, "
+                            "quem diz é a frase."))
             if barra.startswith("media_player."):
-                linhas.append(f"Decidido para este pedido: volume {pct}% = media_player.volume_set em {barra} com "
-                              f"volume_level={valor} (é o som do painel). Não use teclas de volume nem outra barra.")
+                linhas.append(f"{inicio} volume {pct}% = media_player.volume_set em {barra} com "
+                              f"volume_level={valor} (é o som do painel). Não use teclas de volume nem outra barra.{fim}")
             else:
-                linhas.append(f"Decidido para este pedido: volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
-                              f"value={valor}. Use essa barra do painel, não teclas de volume.")
+                linhas.append(f"{inicio} volume {pct}% = {barra.split('.')[0]}.set_value em {barra} com "
+                              f"value={valor}. Use essa barra do painel, não teclas de volume.{fim}")
         for x in linhas:
             log.info("%s", x)
         return linhas
@@ -1703,7 +1710,7 @@ def pede_video(comando: str) -> bool:
 
 def _so_volume(t: str, lugar: str) -> bool:
     """A frase (já normalizada) é só "põe o volume em N agora": um valor e nenhuma palavra sobrando (22/12)."""
-    if _PARA_VERBO.search(t) or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t)):
+    if _PARA_VERBO.search(t) or _SOM_ALTO.search(t) or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t)):
         return False
     if lugar:
         t = re.sub(rf"\b{re.escape(normalizar(lugar))}\b", " ", t)

@@ -146,10 +146,15 @@ class TestDecidir(Base):
             self.assertEqual(len(linhas), 1, frase)
             self.assertIn("o volume aqui é o de media_player.denon", linhas[0])
             self.assertNotRegex(linhas[0], r"%|\d|volume_set|por cento")
-        for frase, pct in (("volume 50%", 50), ("volume 50% e apaga a luz", 50), ("volume 80%", 60),  # com teto, o que fica
-                           ("fecha o portão, volume 30%", 30), ("coloca a luz em 50% e o som em 30%", 30)):
+        for frase, pct in (("volume 50%", 50), ("volume 80%", 60),  # com teto, o que fica
+                           ("volume 50% e apaga a luz", 50), ("fecha o portão, volume 30%", 30),
+                           ("coloca a luz em 50% e o som em 30%", 30), ("apaga a luz às 22h e coloca o volume em 30%", 30),
+                           ("deixa o jogo acabar e abaixa o som pra 20%", 20)):
             linhas = cer.decisoes(Quem(), frase)
-            self.assertTrue([x for x in linhas if f"volume {pct}% =" in x and f"volume_level={pct / 100}" in x], linhas)
+            dica = [x for x in linhas if f"volume {pct}% =" in x and f"volume_level={pct / 100}" in x]
+            self.assertEqual(len(dica), 1, linhas)
+            # com outra ordem junto, o valor vai sem mandar mexer já: a hora pode valer para os dois
+            self.assertEqual("se é agora ou depois, quem diz é a frase" in dica[0], frase not in ("volume 50%", "volume 80%"))
 
     async def test_volume_relativo_vai_no_receiver_do_cartao(self) -> None:
         # 16/12: "abaixe um pouquinho o volume do telão" mexeu na barra do Fire TV (65→55) com o Denon em 35%: dois números
