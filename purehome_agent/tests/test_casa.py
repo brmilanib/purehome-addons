@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent.walter.casa import Casa, listar  # noqa: E402
 from agent.walter.cerebro import Resposta  # noqa: E402
 from agent.walter.ha import HAErro  # noqa: E402
-from agent.walter.mapa import Entidade, Mapa  # noqa: E402
+from agent.walter.mapa import Entidade, Mapa, MapaCasa  # noqa: E402
 from agent.walter.rapido import VARIADAS, Rapido  # noqa: E402
 from test_rapido import FERR, ModeloFalso, decisao  # noqa: E402
 from test_walter import Base, msg, texto  # noqa: E402
@@ -346,6 +346,46 @@ class TestNoCerebro(Base):
         await cer.conversar("c2", "volume 50% e liga a sanca", FERR, "ctx")
         self.assertEqual(len(ha.chamadas), 1)
         self.assertTrue(claude.pedidos)
+
+    async def volume(self, frase: str, antes: Any = None) -> tuple[str, list[Any], list[Any]]:
+        """O pedido com o decidir_volume de verdade e um receiver com teto de 60%: (fala, chamadas ao HA, ao Claude)."""
+        cer, claude, ha, _ = await self.montar([msg([texto("Fica com o Claude.")])])
+        real = MapaCasa(ha, None)
+        real.mapa.entidades["media_player.denon"] = Entidade("media_player.denon", "Receiver", "Loja", "", [], "on", False,
+                                                             extra={"volume_max_painel": 0.6}, vistas=["Loja"])
+        cer.ferramentas.mapa.decidir_volume = real.decidir_volume
+        if antes is not None:
+            antes(cer)
+        r = await cer.conversar("c1", frase, FERR, "ctx")
+        return r.texto, ha.chamadas, claude.pedidos
+
+    async def test_volume_que_nao_e_pedido_simples_nao_vai_direto(self) -> None:
+        # 22/12: "não deixa o som alto" punha em 75%, "daqui a 10 minutos" mexia na hora e "reduz em 10%" ia para 10%
+        for frase in ("não deixa o som alto", "Nunca põe o volume em 50%.", "volume 50% daqui a 10 minutos",
+                      "quando o jogo acabar volume 30%", "volume 30% às 22 horas", "aumenta o volume em 5%",
+                      "o som, aumenta em 5%", "reduz o volume em 10%", "volume mais 10%", "abaixa esse som alto",
+                      "abaixa o som dos 50% pra 30%"):
+            with self.subTest(frase):
+                fala, chamadas, claude = await self.volume(frase)
+                self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+
+    async def test_volume_recusado_ou_combinado_na_casa_nao_vai_direto(self) -> None:
+        # 22/12: "não era isso" e "quando eu disser X" valiam para os outros atalhos, não para o volume
+        for antes in (lambda cer: cer.rapido.recusar("som em 50% na sala", ""),
+                      lambda cer: self.banco.lembrar("Quando eu disser som em 50% na sala, liga a sanca", "gatilho")):
+            with self.subTest():
+                fala, chamadas, claude = await self.volume("som em 50% na sala", antes)
+                self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+
+    async def test_volume_claro_segue_direto_e_fala_o_que_ficou(self) -> None:
+        # 22/12: com teto de 60% no cartão, "volume 80%" ficava em 60 e a fala dizia 80
+        for frase, ficou in (("volume 50%", 50), ("abaixa o som para 20%", 20), ("Aumenta o volume para 50%", 50),
+                             ("som baixinho", 20), ("volume 20% no descanso de tela", 20), ("volume 80%", 60)):
+            with self.subTest(frase):
+                fala, chamadas, claude = await self.volume(frase)
+                self.assertEqual((fala, claude), (f"Volume em {ficou} por cento.", []))
+                self.assertEqual(chamadas, [("media_player", "volume_set",
+                                             {"entity_id": "media_player.denon", "volume_level": ficou / 100})])
 
     async def test_aparelho_que_demora_a_avisar_o_ha_nao_engana_o_estado(self) -> None:
         cer, _, ha, _ = await self.montar([])

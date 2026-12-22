@@ -42,6 +42,7 @@ class Quem:
     ha_admin: bool = False             # o usuário logado é administrador do HA (pode gravar cenas)
     dispositivo: str = ""              # satélite ou aparelho de onde veio a frase
     area: str = ""
+    origem: str = ""                   # id do aparelho ou, sem ele, a conversa: o "para" cancela só o que veio daí
     modo_conhecer: str | None = None
     ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
     pedido: str = ""                   # frase do pedido em andamento (para o registro de falhas)

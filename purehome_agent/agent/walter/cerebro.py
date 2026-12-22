@@ -40,12 +40,13 @@ from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR
 from .ferramentas import DEFINICOES, NAO_EXECUTOU, NOMES, PEDE_CONFIRMACAO, Ferramentas
 from .habitos import (FAVORITOS_DIAS, chave, chave_crua, resolver_intencao, sugestao_para_oferecer, texto_favoritos,
                       texto_oferta)
-from .mapa import LUZ_OU_TV, LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, e_porta, normalizar
+from .mapa import (LUZ_OU_TV, LUZES_PEDIDO, NUMERO_VOLUME, VALOR_FINAL, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS,
+                   e_porta, normalizar)
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .reserva import ErroReserva, Reserva
-from .rapido import (CONSULTA, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo,
-                     o_que_manda, pediu_o_lugar, script_citado, _GENERICAS, _singular)
+from .rapido import (CONSULTA, NAO_SIMPLES, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir,
+                     dominio_do_alvo, o_que_manda, pediu_o_lugar, script_citado, _GENERICAS, _singular)
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -104,6 +105,10 @@ def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: 
 # "volume 50% e liga a luz", "depois": mais de um pedido na mesma frase fica com o Claude
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
 MAIS_DE_UM_PEDIDO = re.compile(r"\b(e|depois|tambem|enquanto)\b")
+# volume que não é "põe em N" agora: negado, com hora marcada ou relativo ("reduz em 10%", "abaixa esse som alto") (22/12)
+_VOLUME_NAO_SIMPLES = re.compile(r"\b(?:nao|nunca|nem|horas?)\b")
+_VOLUME_MUDA = re.compile(r"\b(?:aument\w*|diminu\w*|reduz\w*|levant\w*|a?baix[ae]\w*|s[ou]b[aei]\w*|desc(?:e|a|er)|tir[ae]\w*|"
+                          r"mais|menos)\b")
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
 RECENTES_MAX = 12        # pedidos de qualquer aparelho que outra conversa pode ver (16/12)
 RECENTES_S = 1800        # e por quanto tempo valem
@@ -291,10 +296,13 @@ class Cerebro:
         if mandou_parar(comando):
             # 1.16.5: "para", "chega", "cala a boca": não vai para modelo nenhum, não executa nada e a pergunta
             # que estava no ar morre junto. O aparelho de voz corta o som; aqui a resposta é só um "Tá."
+            # 22/12: o que este aparelho marcou para depois também cai, e ele diz o quê: o portão pode ter ficado aberto
             self.sessoes.pop(conversa_id, None)
-            log.info("Parar (%s): %s", conversa_id[:8], comando[:80])
-            self._anotar(comando, PAREI, dispositivo)
-            return Resposta(PAREI, False)
+            marcados = self.ferramentas.cancelar_marcados(_origem(dispositivo, conversa_id))
+            fala = f"{PAREI} Cancelei o que estava marcado: {', '.join(marcados)}." if marcados else PAREI
+            log.info("Parar (%s): %s -> %s", conversa_id[:8], comando[:80], fala)
+            self._anotar(comando, fala, dispositivo)
+            return Resposta(fala, False)
         s = self.sessoes.get(conversa_id)
         if s is None or s.pendente_id or len(s.mensagens) > MAX_MENSAGENS:
             s = self.sessoes[conversa_id] = _Sessao()
@@ -303,6 +311,7 @@ class Cerebro:
             s.ferramentas_ha = [f for f in ferramentas_ha if f.get("name") not in NOMES | {"web_search"}]
             s.busca = self.busca_liberada()
         self._identificar(s.quem, usuario or {}, dispositivo or {})
+        s.quem.origem = _origem(dispositivo, conversa_id)
         voz = self.ferramentas.voz
         if voz is not None:
             voz.preparar(s.quem.voz, voz_token)
@@ -386,12 +395,18 @@ class Cerebro:
                 # não entendeu a resposta: o Claude segue a conversa, com a pergunta no histórico
                 return Busca(pendente["acao"], [atuais[a.entity_id] for a in escolhidos], escolhido=True)
             s.perguntou = False
-        if s.perguntou or self.rapido.recusada(comando, s.quem.area):
+        if s.perguntou or self._fora_do_atalho(s, comando):
             return None
-        frase = " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
-        if frase and any(m.categoria == "gatilho" and frase in normalizar(m.texto) for m in self.banco.combinados(None)):
-            return None  # a casa combinou outra coisa para esta frase ("quando eu disser X, faça X e Y"): Claude
         return self.casa.buscar(comando, s.quem.area)
+
+    def _fora_do_atalho(self, s: _Sessao, comando: str) -> bool:
+        """Frase em que disseram "não era isso", ou para a qual a casa combinou outra coisa ("quando eu disser X, faça X e
+        Y"): fica com o Claude, em qualquer atalho (22/12: o volume direto não conferia)."""
+        if self.rapido is not None and self.rapido.recusada(comando, s.quem.area):
+            return True
+        frase = _so_palavras(comando)
+        return bool(frase) and any(m.categoria == "gatilho" and frase in _so_palavras(m.texto)
+                                   for m in self.banco.combinados(None))
 
     def _barrado(self, s: _Sessao, itens: list[Aparelho]) -> bool:
         """Tomada chamada "Portão" continua sendo portão, pelo nome ou por qualquer apelido (do HA ou do portal): mesma
@@ -461,9 +476,13 @@ class Cerebro:
     async def _volume_direto(self, s: _Sessao, comando: str) -> Resposta | None:
         """"Volume 50%", "som baixinho": o código já escolhe a barra e o valor; ia ao Claude só para ele repetir a
         escolha (22/12, cerca de 77 mil tokens por pedido). Volume relativo ("aumenta um pouco") segue pelo Claude."""
-        mapa = self.ferramentas.mapa
-        if (mapa is None or s.quem.modo_conhecer or e_correcao(comando) or MAIS_DE_UM_PEDIDO.search(normalizar(comando))
-                or self._tem_combinado_pessoal(s) or mapa.decidir_youtube(comando, s.quem.area) is not None):
+        mapa, t = self.ferramentas.mapa, normalizar(comando)
+        if (mapa is None or s.quem.modo_conhecer or e_correcao(comando) or MAIS_DE_UM_PEDIDO.search(t)
+                or NAO_SIMPLES.search(t) or _VOLUME_NAO_SIMPLES.search(t)
+                or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t))  # "aumenta para 50%" é o valor final
+                or len(NUMERO_VOLUME.findall(t)) > 1  # "dos 50% pra 30%": decidir_volume fica com o primeiro
+                or self._fora_do_atalho(s, comando) or self._tem_combinado_pessoal(s)
+                or mapa.decidir_youtube(comando, s.quem.area) is not None):
             return None
         vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area)
         if vol is None:
@@ -477,6 +496,8 @@ class Cerebro:
         except HAErro as e:
             log.info("Volume: o Home Assistant recusou %s (%s); segue pelo Claude", barra, e)
             return None
+        if dominio == "media_player":
+            pct = round(valor * 100)  # o que ficou: o cartão tem teto (22/12: "volume 80%" ficava em 60 e dizia 80)
         fala = f"Volume em {pct} por cento."
         feito = f"{dominio}.{servico} {json.dumps(dados, ensure_ascii=False)}"[:400]
         log.info("Volume direto: %s -> %s", comando[:80], feito)
@@ -1591,6 +1612,15 @@ def pede_video(comando: str) -> bool:
     """Pedido para tocar vídeo/YouTube (não uma pergunta sobre o que está tocando)."""
     t = normalizar(comando)
     return bool(VIDEO.search(t) and PEDE_TOCAR.search(t))
+
+
+def _so_palavras(texto: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", normalizar(texto)).split())
+
+
+def _origem(dispositivo: dict[str, Any] | None, conversa_id: str) -> str:
+    """De onde veio o pedido. Pelo id: dois aparelhos podem ter o mesmo nome."""
+    return str((dispositivo or {}).get("id") or conversa_id)
 
 
 def mandou_parar(comando: str) -> bool:

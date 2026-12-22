@@ -307,6 +307,8 @@ class Ferramentas:
         self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
         self.voz: Voz | None = None  # reconhecimento de voz (1.8.0); None = desligado
         self._depois: set[asyncio.Task[None]] = set()  # o que está marcado para daqui a pouco (1.16.7)
+        # dos marcados, os que ainda não começaram: (de onde veio o pedido, o que ia ser feito), para o "para" (22/12)
+        self._esperando: dict[asyncio.Task[None], tuple[str, list[str]]] = {}
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -620,6 +622,7 @@ class Ferramentas:
 
         async def rodar() -> None:
             await asyncio.sleep(seg)
+            self._esperando.pop(t, None)  # começou: o "para" não corta no meio
             log.info("Depois: passaram %d s; executando %s", seg, ", ".join(p.rotulo for p in passos))
             await self.acoes.executar(ex)
             if ex.erro or ex.falhas:
@@ -628,9 +631,22 @@ class Ferramentas:
         t = asyncio.create_task(rodar())
         self._depois.add(t)
         t.add_done_callback(self._depois.discard)
+        # o "para" fala isto em voz alta: o nome do aparelho, não "cover.close_cover"
+        nomes = self.mapa.mapa.entidades
+        self._esperando[t] = (quem.origem, [r for p in passos if p.dominio != "esperar" for r in (
+            [p.rotulo] if p.botao else [nomes[e].nome if e in nomes else e for e in p.entidades or [p.rotulo]])])
         log.info("Depois: marcado para daqui a %d s: %s", seg, ", ".join(p.rotulo for p in passos))
         return (f"Marcado: daqui a {seg} segundos o Walter executa sozinho ({len(passos)} passo(s)). Ainda NÃO foi feito: "
                 "diga em uma frase curta o que vai acontecer e em quanto tempo.")
+
+    def cancelar_marcados(self, origem: str) -> list[str]:
+        """Desmarca o que este aparelho (ou conversa) deixou para depois e ainda não começou; devolve o que era (22/12)."""
+        feitos: list[str] = []
+        for t in [t for t, (de, _) in self._esperando.items() if de == origem]:
+            oque = self._esperando.pop(t)[1]
+            if t.cancel():
+                feitos += oque
+        return list(dict.fromkeys(feitos))
 
     async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
         if self.acoes is None:

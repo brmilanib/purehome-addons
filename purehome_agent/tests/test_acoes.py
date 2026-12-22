@@ -227,6 +227,54 @@ class TestAcoes(Base):
         await asyncio.gather(*self.ferr._depois)
         self.assertEqual(self.servicos(), [("light", "turn_off")])
 
+    async def marcar(self, conversa: str, dispositivo: dict[str, str] | None, segundos: int = 600) -> Any:
+        """Pede para fechar o portão e apagar a luz daqui a pouco e devolve o cérebro, para depois dizer "para"."""
+        passo = {"atalho_id": "", "dados_json": "{}"}
+        cer, _ = await self.cerebro([msg([uso("t1", "depois_executar", {"segundos": segundos, "passos": [
+            {**passo, "dominio": "cover", "servico": "close_cover", "entity_id": "cover.portao_garagem"},
+            {**passo, "dominio": "light", "servico": "turn_off", "entity_id": "light.teto_escritorio"}]})], "tool_use"),
+            msg([texto("Marcado.")])])
+        await cer.conversar(conversa, "daqui a pouco fecha o portão e apaga a luz", [], dispositivo=dispositivo)
+        self.assertEqual(len(self.ferr._depois), 1)
+        self.addCleanup(lambda: [t.cancel() for t in self.ferr._depois])
+        return cer
+
+    async def test_para_cancela_o_que_este_aparelho_marcou_e_diz_o_que(self) -> None:
+        # 22/12: o portão marcado para fechar continuava marcado depois do "para"; cancelado, pode ter ficado aberto
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"})
+        r = await cer.conversar("c2", "Para!", [], dispositivo={"id": "d1", "nome": "Tablet"})  # outra conversa
+        self.assertEqual(r, Resposta("Tá. Cancelei o que estava marcado: Portão, Luz do teto.", False))
+        self.assertEqual(cer.diario[-1]["resposta"], r.texto)
+        await asyncio.gather(*self.ferr._depois, return_exceptions=True)
+        self.assertEqual((self.ferr._depois, self.servicos()), (set(), []))
+        r = await cer.conversar("c2", "para", [], dispositivo={"id": "d1", "nome": "Tablet"})  # não sobrou nada
+        self.assertEqual(r, Resposta("Tá.", False))
+
+    async def test_para_sem_aparelho_vale_pela_conversa(self) -> None:
+        cer = await self.marcar("c1", None)
+        self.assertEqual((await cer.conversar("c2", "para", [])).texto, "Tá.")
+        self.assertIn("Portão", (await cer.conversar("c1", "para", [])).texto)
+
+    async def test_para_de_outro_aparelho_nao_cancela(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"})
+        for outro in ({"id": "d2", "nome": "Tablet"}, None):  # dois aparelhos podem ter o mesmo nome
+            self.assertEqual(await cer.conversar("c9", "para", [], dispositivo=outro), Resposta("Tá.", False))
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+
+    async def test_para_nao_interrompe_o_que_ja_comecou(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"}, segundos=1)
+        comecou, segue = asyncio.Event(), asyncio.Event()
+
+        async def executar(_ex: Any) -> None:
+            comecou.set()
+            await segue.wait()
+        self.ferr.acoes.executar = executar
+        await asyncio.wait_for(comecou.wait(), 5)
+        r = await cer.conversar("c1", "para", [], dispositivo={"id": "d1", "nome": "Tablet"})
+        self.assertEqual(r, Resposta("Tá.", False))
+        segue.set()
+        self.assertEqual(await asyncio.gather(*self.ferr._depois), [None])
+
     async def test_depois_executar_nao_abre_portao_nem_porta_mas_fecha(self) -> None:
         def passo(dominio: str, servico: str, entidade: str) -> dict[str, str]:
             return {"atalho_id": "", "dominio": dominio, "servico": servico, "entity_id": entidade, "dados_json": "{}"}
