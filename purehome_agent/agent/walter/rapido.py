@@ -297,6 +297,30 @@ def desliga_tudo_sem_pedir(ferramenta: str, falado: str) -> bool:
     return "tudo" in nome and bool(nome & _DESLIGAM) and not _DISSE_TUDO.search(normalizar(falado))
 
 
+_SCRIPT_LIGA = frozenset("ligar liga acender acende abrir abre".split())
+_SCRIPT_DESLIGA = _DESLIGAM | {"desliga", "apaga", "fecha"}
+# só o verbo pedido (infinitivo ou imperativo) e sem "não" antes: "você ligou o ar de novo, desliga" é desligar
+_FALA_LIGA = re.compile(r"(?<!nao )\b(?:liga|ligar|ligue|acende|acender|acenda|abre|abrir|abra)\b")
+_FALA_DESLIGA = re.compile(r"(?<!nao )\b(?:desliga|desligar|desligue|apaga|apagar|apague|fecha|fechar|feche|encerra|"
+                           r"encerrar)\b")
+
+
+def verbo_contrario(ferramenta: str, comando: str) -> bool:
+    """Script de ligar com a pessoa falando só em desligar, ou o contrário.
+
+    Em 19/12 "Eu falei pra você desligar o ar-condicionado da loja só" rodou "ligar_loja" (o "loja" bastava para
+    a trava) e o ar voltou a ligar. Frase sem verbo ("sim", "tudo") ou com os dois não é barrada aqui."""
+    if not ferramenta.startswith("script__"):
+        return False
+    nome = set(ferramenta[len("script__"):].split("_"))
+    liga, desliga = bool(nome & _SCRIPT_LIGA), bool(nome & _SCRIPT_DESLIGA)
+    if liga == desliga:
+        return False
+    t = " ".join(re.sub(r"[^\w\s]", " ", normalizar(comando)).split())
+    disse_liga, disse_desliga = bool(_FALA_LIGA.search(t)), bool(_FALA_DESLIGA.search(t))
+    return (disse_desliga and not disse_liga) if liga else (disse_liga and not disse_desliga)
+
+
 def combinado_do_script(ferramenta: str, combinado: str) -> bool:
     """O combinado fala deste script? Todas as palavras do nome ("fechar", "loja") precisam estar no texto."""
     if not ferramenta.startswith("script__"):
@@ -326,14 +350,15 @@ def _pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
                for linha in falado.splitlines())
 
 
-def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
+def script_citado(ferramenta: str, falado: str, ensinado: str = "", pedido: str | None = None) -> bool:
     """A pessoa disse o que o script mexe? (1.16.2) "Pode fechar, já saí" não cita "fechar_loja": falta "loja".
 
     Em 08/12 essa frase fechou a loja inteira no meio do expediente. Vale também o que a casa ensinou: com
     "escritório e diretoria são o mesmo lugar", "apaga o escritório" cita o script da diretoria."""
     if not ferramenta.startswith("script__"):
         return True
-    if desliga_tudo_sem_pedir(ferramenta, falado):
+    # o verbo vale só no pedido de agora: o que veio antes na conversa não libera o contrário
+    if desliga_tudo_sem_pedir(ferramenta, falado) or verbo_contrario(ferramenta, falado if pedido is None else pedido):
         return False
     alvo = _ditas(ferramenta[len("script__"):]) - _GENERICAS
     alvo = {p for p in alvo if len(p) > 1}

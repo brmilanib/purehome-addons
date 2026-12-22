@@ -58,7 +58,8 @@ def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None)
 def texto_quem(quem: Quem, pessoa: Pessoa | None, pessoas: list[Pessoa]) -> str:
     linhas = []
     if pessoa:
-        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}).")
+        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}; não diga o nome em toda "
+                      "resposta, só de vez em quando).")
     elif quem.ha_user_nome:
         linhas.append(f"Quem está falando: usuário do Home Assistant \"{quem.ha_user_nome}\", ainda não ligado a uma "
                       "pessoa da casa. Se ele disser o nome, use pessoa_identificar.")

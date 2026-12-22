@@ -473,6 +473,32 @@ class TestNaDuvidaPergunta(Base):
         self.assertIsInstance(r, PedidoFerramentas)
         self.assertEqual([c["nome"] for c in r.chamadas], ["script__fechar_portao"])  # o portão de que se falava
 
+    async def test_script_de_ligar_nao_roda_quando_a_pessoa_falou_em_desligar(self) -> None:
+        """19/12, 09:52: "Eu falei pra você desligar o ar-condicionado da loja só" rodou "ligar_loja" e o ar religou."""
+        from test_walter import uso
+
+        c = mod.script_citado
+        self.assertFalse(c("script__ligar_loja", "Eu falei pra você desligar o ar-condicionado da loja só."))
+        self.assertFalse(c("script__fechar_loja", "abre a loja"))
+        self.assertFalse(c("script__diretoria_desligar_tudo", "acende a diretoria toda"))
+        self.assertFalse(c("script__ligar_loja", "Você ligou o ar de novo. É pra desligar o ar-condicionado."))
+        self.assertFalse(c("script__ligar_loja", "não liga a loja, desliga o ar"))
+        self.assertFalse(c("script__ligar_loja", "desliga o ar da loja em abril"))  # "abril" não é abrir
+        self.assertTrue(c("script__ligar_loja", "liga a loja"))
+        self.assertTrue(c("script__ligar_loja", "pode ligar a loja, por favor"))
+        self.assertTrue(c("script__ligar_loja", "desliga o ar e liga as luzes da loja"))  # os dois verbos
+        self.assertTrue(c("script__ligar_loja", "loja"))  # sem verbo: a conferência de sempre
+        self.assertTrue(c("script__fechar_loja", "Fechar loja."))
+        self.assertTrue(c("script__desligar_loja_luzes_ar", "Desligar a loja."))
+        # só o pedido de agora conta: o que veio antes na conversa não libera o verbo
+        self.assertFalse(c("script__ligar_loja", "Ligar diretoria.\neu falei pra desligar a loja", pedido="desliga a loja"))
+        ligar = {**FECHAR_LOJA, "name": "script__ligar_loja"}
+        cer, claude = await self.cerebro([msg([uso("t1", "intent__HassTurnOff", {"name": "Ar loja"}),
+                                               uso("t2", "script__ligar_loja", {})], "tool_use"),
+                                          msg([texto("Desliguei o ar da loja.")])])
+        r = await cer.conversar("c1", "Eu falei pra você desligar o ar-condicionado da loja só.", LOJA + [ligar], CTX)
+        self.assertEqual([x["nome"] for x in r.chamadas], ["intent__HassTurnOff"])  # o script não chegou ao HA
+
     async def test_desligar_o_comodo_inteiro_so_com_tudo(self) -> None:
         """08/12, 13:03: "desligar o ar da diretoria" chegou como "Desligar a diretoria." e apagou a sala. 1.16.3."""
         from test_walter import uso

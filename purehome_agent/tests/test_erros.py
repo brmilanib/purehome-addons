@@ -41,12 +41,18 @@ def _tipos(banco: Any) -> list[str]:
 class TestDetectorCorrecao(unittest.TestCase):
     def test_correcoes(self) -> None:
         for frase in ("Não era isso", "não foi isso que eu pedi", "Walter, você errou", "tá errado", "errado!",
-                      "você entendeu errado", "não é esse não", "não pedi isso", "nada a ver"):
+                      "você entendeu errado", "não é esse não", "não pedi isso", "nada a ver",
+                      # 19/12, como foram ouvidas
+                      "Eu falei pra você desligar o ar-condicionado da loja só.",
+                      "Você ligou o ar de novo. É pra desligar o ar-condicionado.",
+                      "Falei pra desligar só o ar", "eu te falei pra desligar só a luz", "o ar ligou de novo"):
             self.assertTrue(e_correcao(frase), frase)
 
     def test_pedidos_comuns(self) -> None:
         for frase in ("liga a luz", "não liga a TV agora", "isso mesmo, obrigado", "não é para desligar o ar?",
-                      "fala mais curto", "esquece isso"):
+                      "fala mais curto", "esquece isso", "liga o ar de novo",
+                      "eu falei pra ele ligar a luz", "você ligou o ar?",
+                      "Eu pedi pra você me acordar às 7, cancela", "eu falei pra você que amanhã tem visita"):
             self.assertFalse(e_correcao(frase), frase)
 
     def test_reclamacoes_de_15_12(self) -> None:  # frases como foram ouvidas; nenhuma virou correção no Portal
