@@ -77,6 +77,24 @@ NAO_DISSE_TUDO = ("Não executei: \"{nome}\" desliga o lugar inteiro e a pessoa 
                   "pode ter perdido uma palavra (\"desligar o ar da diretoria\" já chegou como \"desligar a diretoria\"). "
                   "Não desligue o lugar por outro caminho. Pergunte em uma frase curta, por exemplo \"Desligo tudo aí, "
                   "ou só uma coisa?\", e só execute depois da resposta.")
+# US$ por milhão de tokens: entrada, saída, leitura do cache, gravação do cache (5 min). Só para mostrar o custo de
+# cada pedido no Portal (22/12); modelo fora da tabela fica sem custo. shortcut: preços fixos, atualizar quando mudarem.
+PRECOS = {
+    "claude-opus-5-5": (4.0, 20.0, 0.20, 5.0),
+    "claude-sonnet-5-5": (2.0, 10.0, 0.10, 2.5),
+    "claude-haiku-5-5": (0.10, 0.50, 0.01, 0.125),
+    "gpt-6.1-terra": (1.0, 5.0, 0.05, 0.0),
+}
+BUSCA_USD = 0.01
+
+
+def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: int = 0, buscas: int = 0) -> float | None:
+    p = PRECOS.get(modelo)
+    if p is None:
+        return None
+    return (entrada * p[0] + saida * p[1] + leitura * p[2] + escrita * p[3]) / 1e6 + buscas * BUSCA_USD
+
+
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
 RECENTES_MAX = 12        # pedidos de qualquer aparelho que outra conversa pode ver (16/12)
 RECENTES_S = 1800        # e por quanto tempo valem
@@ -173,6 +191,7 @@ class _Sessao:
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
+    custo: float | None = None             # US$ do modelo neste pedido, para o Portal (22/12)
     outras_feitas: list[str] = field(default_factory=list)  # o que a casa e as ferramentas próprias fizeram (histórico)
     recente_visto: int = 0                # último pedido de outro aparelho que já entrou nesta conversa
 
@@ -897,6 +916,11 @@ class Cerebro:
             log.error("Sem conexão com a Anthropic: %s", e)
             return await self._pela_reserva(s, ferramentas, max_tokens, ErroCerebro("Estou sem conexão com a internet agora."), e)
         u = msg.usage
+        self._somar_custo(s, custo_usd(self.modelo, u.input_tokens or 0, u.output_tokens or 0,
+                                       getattr(u, "cache_read_input_tokens", 0) or 0,
+                                       getattr(u, "cache_creation_input_tokens", 0) or 0,
+                                       int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0)),
+                          veloz=getattr(u, "speed", None) == "fast")
         self.banco.registrar_uso(
             "claude", self.modelo + (" veloz" if getattr(u, "speed", None) == "fast" else ""), u.input_tokens or 0, u.output_tokens or 0,
             getattr(u, "cache_read_input_tokens", 0) or 0, getattr(u, "cache_creation_input_tokens", 0) or 0,
@@ -904,6 +928,11 @@ class Cerebro:
             buscas=int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0),
         )
         return msg
+
+    @staticmethod
+    def _somar_custo(s: _Sessao, valor: float | None, veloz: bool = False) -> None:
+        if valor is not None:
+            s.custo = (s.custo or 0.0) + valor * (2 if veloz else 1)  # resposta veloz custa o dobro
 
     async def _pela_reserva(self, s: _Sessao, ferramentas: list[dict[str, Any]], max_tokens: int,
                             erro: ErroCerebro, causa: Exception) -> Any:
@@ -918,6 +947,8 @@ class Cerebro:
             raise erro from causa
         log.warning("Claude indisponível; respondido pela reserva (%s).", self.reserva.modelo)
         u = msg.usage
+        lidos = u.cache_read_input_tokens or 0  # na OpenAI os tokens do cache já vêm dentro da entrada
+        self._somar_custo(s, custo_usd(self.reserva.modelo, (u.input_tokens or 0) - lidos, u.output_tokens or 0, lidos))
         self.banco.registrar_uso("openai", self.reserva.modelo, u.input_tokens or 0, u.output_tokens or 0,
                                  u.cache_read_input_tokens or 0, 0, segundos=time.monotonic() - inicio,
                                  pessoa_id=s.quem.pessoa_id)
@@ -994,9 +1025,11 @@ class Cerebro:
                 "rota": {"modelo": "rapido", "memória": "memoria"}.get(origem, "claude"),
                 "ferramentas": ([feito] if feito else []) + [
                     f"{n} {json.dumps(a, ensure_ascii=False)}{' (erro)' if e else ''}"[:400] for n, a, e in s.ha_feitas][:19] + s.outras_feitas[:10],
-                "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": e_correcao(s.comando)})
+                "comodo": (s.quem.area or "")[:120], "perguntou": texto.endswith("?"), "correcao": e_correcao(s.comando),
+                "custo": round(s.custo, 5) if s.custo is not None else None})
             del self.diario[:-MAX_DIARIO]  # portal fora por muito tempo: ficam os mais novos
         s.pelo_rapido = None
+        s.custo = None
         s.outras_feitas = []
         s.ha_feitas = []
         s.perguntou = texto.endswith("?")

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.28
+
+- **Custo de cada pedido no Portal.** Cada pedido que passa pelo modelo (Claude ou a reserva da OpenAI) agora vai ao
+  Portal com quanto custou, em dólar, somando todas as chamadas daquele pedido. A página **Pedidos ao Walter** mostra
+  uma coluna **Custo** e, no topo, o total e a média dos pedidos listados. Pedido pelo caminho rápido ou por frase
+  decorada fica sem custo (não usa o modelo pago). O valor é calculado pela tabela de preços de cada modelo; a conta
+  oficial continua sendo a do painel da Anthropic.
+- **Loja passa do Opus para o Sonnet 5.5.** Em 22/12 um pedido pelo Claude custava em média US$ 0,16 (uns 90
+  centavos), quase tudo de entrada: cerca de 77 mil tokens por pedido (instruções, aparelhos da casa, mapa e memória)
+  no Opus. O Sonnet custa metade por token. A troca é na opção **Modelo do Claude** da Configuração do add-on
+  (`claude-sonnet-5-5`); para voltar, `claude-opus-5-5`. A coluna de custo mostra se ficou mais barato.
+
 ## 1.16.27
 
 - **Reserva pela OpenAI.** Quando o Claude recusa ou cai (o crédito da Anthropic acabou em 22/12 e o Walter parou de
