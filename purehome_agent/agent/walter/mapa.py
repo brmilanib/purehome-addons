@@ -543,7 +543,8 @@ class MapaCasa:
         if barra is None:
             return None
         if barra.entity_id.startswith("media_player."):  # receiver: 0 a 1, nunca acima do teto do cartão
-            return barra.entity_id, round(min(pct / 100, barra.extra["volume_max_painel"]), 2), min(pct, 100)
+            valor = round(min(pct / 100, barra.extra["volume_max_painel"]), 2)
+            return barra.entity_id, valor, round(valor * 100)  # o que fica: "volume 80%" com teto de 60 dizia 80 (22/12)
         lo, hi = float(barra.extra.get("min", 0)), float(barra.extra["max"])
         passo = float(barra.extra.get("step") or 1)
         valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo

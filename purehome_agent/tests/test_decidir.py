@@ -130,6 +130,20 @@ class TestDecidir(Base):
             self.assertIsNone(self.mapa.decidir_volume(frase), frase)
         self.assertIsNotNone(self.mapa.decidir_volume("deixa o volume baixinho"))
 
+    async def test_dica_de_volume_ao_modelo_confere_a_frase_como_o_atalho(self) -> None:
+        # 22/12: o atalho já não agia, mas o modelo recebia "Decidido: volume 75%" em "não deixa o som alto"
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        cer = await self._cerebro()
+        for frase in ("não deixa o som alto", "volume mais 10%", "reduz o volume em 10%", "volume 50% daqui a 10 minutos",
+                      "volume 30% às 22h", "abaixa o som dos 50% pra 30%"):
+            linhas = cer.decisoes(Quem(), frase)
+            self.assertFalse([x for x in linhas if "volume_level=" in x], (frase, linhas))
+        for frase, pct in (("volume 50% e apaga a luz", 50), ("volume 80%", 60)):  # com teto, diz o que vai ficar
+            linhas = cer.decisoes(Quem(), frase)
+            self.assertTrue([x for x in linhas if f"volume {pct}% =" in x and f"volume_level={pct / 100}" in x], linhas)
+
     async def test_volume_relativo_vai_no_receiver_do_cartao(self) -> None:
         # 16/12: "abaixe um pouquinho o volume do telão" mexeu na barra do Fire TV (65→55) com o Denon em 35%: dois números
         self._barra()

@@ -17,17 +17,20 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from aiohttp.test_utils import TestClient, TestServer
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent.walter import acoes  # noqa: E402
-from agent.walter.cerebro import Resposta  # noqa: E402
+from agent.walter.cerebro import SEM_ID, Resposta  # noqa: E402
 from agent.walter.config import carregar  # noqa: E402
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.ferramentas import DEFINICOES, Ferramentas  # noqa: E402
 from agent.walter.ha import ListaCompras  # noqa: E402
 from agent.walter.mapa import MapaCasa  # noqa: E402
 from agent.walter.persona import montar_sistema  # noqa: E402
+from agent.walter.servidor import criar_app  # noqa: E402
 from test_mapa import ESTADOS, REGISTRO, WSFalso  # noqa: E402
 from test_walter import LUZ, Base, HAFalso, msg, texto, uso  # noqa: E402
 
@@ -260,6 +263,32 @@ class TestAcoes(Base):
         for outro in ({"id": "d2", "nome": "Tablet"}, None):  # dois aparelhos podem ter o mesmo nome
             self.assertEqual(await cer.conversar("c9", "para", [], dispositivo=outro), Resposta("Tá.", False))
         self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+
+    async def test_pedir_silencio_nao_cancela_o_marcado(self) -> None:
+        # 22/12: "cala a boca" só quer silêncio; cancelar deixaria o portão aberto sem ninguém ter pedido
+        d1 = {"id": "d1", "nome": "Tablet"}
+        cer = await self.marcar("c1", d1)
+        for frase in ("Silêncio", "Cala a boca", "fica quieto", "quieto, Walter", "Para de falar", "Para de falar, silêncio"):
+            self.assertEqual(await cer.conversar("c1", frase, [], dispositivo=d1), Resposta("Tá.", False), frase)
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+        self.assertIn("Cancelei", (await cer.conversar("c1", "Para, cala a boca!", [], dispositivo=d1)).texto)
+        for frase in ("para", "Pare", "chega", "para com isso", "para tudo", "stop"):
+            cer = await self.marcar("c1", d1)
+            self.assertIn("Cancelei", (await cer.conversar("c1", frase, [], dispositivo=d1)).texto, frase)
+            await asyncio.gather(*self.ferr._depois, return_exceptions=True)
+
+    async def test_para_sem_aparelho_nem_conversa_nao_cancela_nada(self) -> None:
+        # 22/12: sem os dois, o servidor chama todo mundo de "sem-id": um cancelaria o que o outro marcou
+        for conversa in (SEM_ID, ""):
+            cer = await self.marcar(conversa, None)
+            async with TestClient(TestServer(criar_app(cer, "segredo"))) as c:
+                r = await (await c.post("/v1/conversa", json={"texto": "para"},
+                                        headers={"Authorization": "Bearer segredo"})).json()
+            self.assertEqual(r["texto"], "Tá.")
+            self.assertEqual((await cer.conversar(conversa, "para", [])).texto, "Tá.")
+            for t in self.ferr._depois:
+                t.cancel()
+            await asyncio.gather(*self.ferr._depois, return_exceptions=True)
 
     async def test_para_nao_interrompe_o_que_ja_comecou(self) -> None:
         cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"}, segundos=1)

@@ -642,7 +642,7 @@ class Ferramentas:
     def cancelar_marcados(self, origem: str) -> list[str]:
         """Desmarca o que este aparelho (ou conversa) deixou para depois e ainda não começou; devolve o que era (22/12)."""
         feitos: list[str] = []
-        for t in [t for t, (de, _) in self._esperando.items() if de == origem]:
+        for t in [t for t, (de, _) in self._esperando.items() if origem and de == origem]:
             oque = self._esperando.pop(t)[1]
             if t.cancel():
                 feitos += oque

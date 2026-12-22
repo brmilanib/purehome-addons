@@ -106,7 +106,7 @@ def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: 
 CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
 MAIS_DE_UM_PEDIDO = re.compile(r"\b(e|depois|tambem|enquanto)\b")
 # volume que não é "põe em N" agora: negado, com hora marcada ou relativo ("reduz em 10%", "abaixa esse som alto") (22/12)
-_VOLUME_NAO_SIMPLES = re.compile(r"\b(?:nao|nunca|nem|horas?)\b")
+_VOLUME_NAO_SIMPLES = re.compile(r"\b(?:nao|nunca|nem|horas?|as \d+|\d+ ?h(?:\d+)?|\d+:\d+|noite|tarde|manha|meio[ -]dia)\b")
 _VOLUME_MUDA = re.compile(r"\b(?:aument\w*|diminu\w*|reduz\w*|levant\w*|a?baix[ae]\w*|s[ou]b[aei]\w*|desc(?:e|a|er)|tir[ae]\w*|"
                           r"mais|menos)\b")
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
@@ -181,11 +181,13 @@ BUSCA_WEB = {
 }
 # "Ei, Jarvis" sozinho (o reconhecimento de voz às vezes transcreve a palavra de ativação) ou no começo do comando
 PAREI = "Tá."
+SEM_ID = "sem-id"        # conversa de quem não mandou o id: não identifica ninguém
 # o pedido inteiro é só mandar calar ("para a música" não entra aqui: esse é um pedido normal)
-_CALAR = (r"(?:parar?|pare|para ai|para com isso|par[ae] de falar|para tudo|parar tudo|(?:ja )?chega|"
-          r"cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio|stop)")
+_SILENCIO = r"(?:par[ae] de falar|cal[ae] a boca|fi(?:ca|que) quieto|quieto|silencio)"
+_CALAR = rf"(?:parar?|pare|para ai|para com isso|para tudo|parar tudo|(?:ja )?chega|stop|{_SILENCIO})"
 # "para, para" e "não, para" também (12/12: a palavra repetida ia para o Claude e demorava)
-_PARAR = re.compile(rf"(?:nao )?(?:pode )?{_CALAR}(?: {_CALAR}){{0,3}}(?: (?:jarvis|walter|luna))?(?: por favor)?")
+_PARAR, _SO_SILENCIO = (re.compile(rf"(?:nao )?(?:pode )?{c}(?: {c}){{0,3}}(?: (?:jarvis|walter|luna))?(?: por favor)?")
+                        for c in (_CALAR, _SILENCIO))
 _ATIVACAO = re.compile(r"^(?:(?:ei|hey|hei|ok|okay|o|oi)[\s,!.]+)?(?:jarvis|walter|luna)\b[\s,.!?:;-]*")
 
 
@@ -296,9 +298,11 @@ class Cerebro:
         if mandou_parar(comando):
             # 1.16.5: "para", "chega", "cala a boca": não vai para modelo nenhum, não executa nada e a pergunta
             # que estava no ar morre junto. O aparelho de voz corta o som; aqui a resposta é só um "Tá."
-            # 22/12: o que este aparelho marcou para depois também cai, e ele diz o quê: o portão pode ter ficado aberto
+            # 22/12: o que este aparelho marcou para depois também cai, e ele diz o quê: o portão pode ter ficado aberto.
+            # Quem só pede silêncio ("cala a boca") não desmarca nada
             self.sessoes.pop(conversa_id, None)
-            marcados = self.ferramentas.cancelar_marcados(_origem(dispositivo, conversa_id))
+            marcados = ([] if _SO_SILENCIO.fullmatch(_so_palavras(comando))
+                        else self.ferramentas.cancelar_marcados(_origem(dispositivo, conversa_id)))
             fala = f"{PAREI} Cancelei o que estava marcado: {', '.join(marcados)}." if marcados else PAREI
             log.info("Parar (%s): %s -> %s", conversa_id[:8], comando[:80], fala)
             self._anotar(comando, fala, dispositivo)
@@ -478,10 +482,7 @@ class Cerebro:
         escolha (22/12, cerca de 77 mil tokens por pedido). Volume relativo ("aumenta um pouco") segue pelo Claude."""
         mapa, t = self.ferramentas.mapa, normalizar(comando)
         if (mapa is None or s.quem.modo_conhecer or e_correcao(comando) or MAIS_DE_UM_PEDIDO.search(t)
-                or NAO_SIMPLES.search(t) or _VOLUME_NAO_SIMPLES.search(t)
-                or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t))  # "aumenta para 50%" é o valor final
-                or len(NUMERO_VOLUME.findall(t)) > 1  # "dos 50% pra 30%": decidir_volume fica com o primeiro
-                or self._fora_do_atalho(s, comando) or self._tem_combinado_pessoal(s)
+                or _volume_nao_simples(t) or self._fora_do_atalho(s, comando) or self._tem_combinado_pessoal(s)
                 or mapa.decidir_youtube(comando, s.quem.area) is not None):
             return None
         vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area)
@@ -496,8 +497,6 @@ class Cerebro:
         except HAErro as e:
             log.info("Volume: o Home Assistant recusou %s (%s); segue pelo Claude", barra, e)
             return None
-        if dominio == "media_player":
-            pct = round(valor * 100)  # o que ficou: o cartão tem teto (22/12: "volume 80%" ficava em 60 e dizia 80)
         fala = f"Volume em {pct} por cento."
         feito = f"{dominio}.{servico} {json.dumps(dados, ensure_ascii=False)}"[:400]
         log.info("Volume direto: %s -> %s", comando[:80], feito)
@@ -850,7 +849,8 @@ class Cerebro:
                 linhas.append(f"Decidido para este pedido: as luzes são do cômodo {comodo}; use luzes_comodo com "
                               f"comodo=\"{comodo}\". Não pergunte de qual cômodo.")
         onde_som = mapa.comodo_citado(comando) or area_aparelho or quem.area
-        vol = mapa.decidir_volume(comando, onde_som)
+        # 22/12: "não deixa o som alto" chegava ao modelo como "Decidido: volume 75%"; a mesma conferência do atalho
+        vol = None if _volume_nao_simples(t) else mapa.decidir_volume(comando, onde_som)
         rec = self._receiver(quem, comando)
         if rec is not None:  # 16/12: um volume só por cômodo, o do cartão; a barra antiga do Fire TV tinha outro número
             teto = round(rec.extra["volume_max_painel"] * 100)
@@ -1614,13 +1614,21 @@ def pede_video(comando: str) -> bool:
     return bool(VIDEO.search(t) and PEDE_TOCAR.search(t))
 
 
+def _volume_nao_simples(t: str) -> bool:
+    """Frase (já normalizada) em que o valor de decidir_volume não é "põe nisso agora". Vale para o atalho e para a dica
+    que vai ao modelo."""
+    return bool(NAO_SIMPLES.search(t) or _VOLUME_NAO_SIMPLES.search(t)
+                or (_VOLUME_MUDA.search(t) and not VALOR_FINAL.search(t))  # "aumenta para 50%" é o valor final
+                or len(NUMERO_VOLUME.findall(t)) > 1)  # "dos 50% pra 30%": decidir_volume fica com o primeiro
+
+
 def _so_palavras(texto: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", normalizar(texto)).split())
 
 
 def _origem(dispositivo: dict[str, Any] | None, conversa_id: str) -> str:
-    """De onde veio o pedido. Pelo id: dois aparelhos podem ter o mesmo nome."""
-    return str((dispositivo or {}).get("id") or conversa_id)
+    """De onde veio o pedido, "" se não dá para saber. Pelo id: dois aparelhos podem ter o mesmo nome."""
+    return str((dispositivo or {}).get("id") or ("" if conversa_id == SEM_ID else conversa_id))
 
 
 def mandou_parar(comando: str) -> bool:

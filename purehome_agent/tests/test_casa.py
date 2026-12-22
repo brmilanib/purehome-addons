@@ -362,25 +362,32 @@ class TestNoCerebro(Base):
     async def test_volume_que_nao_e_pedido_simples_nao_vai_direto(self) -> None:
         # 22/12: "não deixa o som alto" punha em 75%, "daqui a 10 minutos" mexia na hora e "reduz em 10%" ia para 10%
         for frase in ("não deixa o som alto", "Nunca põe o volume em 50%.", "volume 50% daqui a 10 minutos",
-                      "quando o jogo acabar volume 30%", "volume 30% às 22 horas", "aumenta o volume em 5%",
+                      "quando o jogo acabar volume 30%", "volume 30% às 22 horas", "volume 30% às 22h",
+                      "volume 30% às 22:30", "som em 30% hoje à noite", "volume 30% amanhã", "volume para 30% mais tarde", "aumenta o volume em 5%",
                       "o som, aumenta em 5%", "reduz o volume em 10%", "volume mais 10%", "abaixa esse som alto",
                       "abaixa o som dos 50% pra 30%"):
             with self.subTest(frase):
                 fala, chamadas, claude = await self.volume(frase)
                 self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
 
-    async def test_volume_recusado_ou_combinado_na_casa_nao_vai_direto(self) -> None:
-        # 22/12: "não era isso" e "quando eu disser X" valiam para os outros atalhos, não para o volume
-        for antes in (lambda cer: cer.rapido.recusar("som em 50% na sala", ""),
-                      lambda cer: self.banco.lembrar("Quando eu disser som em 50% na sala, liga a sanca", "gatilho")):
-            with self.subTest():
-                fala, chamadas, claude = await self.volume("som em 50% na sala", antes)
-                self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+    async def test_volume_recusado_nao_vai_direto(self) -> None:
+        # 22/12: "não era isso" valia para os outros atalhos, não para o volume
+        fala, chamadas, claude = await self.volume("som em 50% na sala",
+                                                   lambda cer: cer.rapido.recusar("som em 50% na sala", ""))
+        self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+
+    async def test_volume_com_gatilho_da_casa_nao_vai_direto(self) -> None:
+        # 22/12: a casa combinou outra coisa para esta frase; o "%" do combinado não atrapalha a comparação
+        self.banco.lembrar("Quando eu disser som em 50% na sala, liga a sanca", "gatilho")
+        fala, chamadas, claude = await self.volume("som em 50% na sala")
+        self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+        fala, chamadas, _ = await self.volume("som em 40% na sala")  # outra frase: segue direto
+        self.assertEqual((fala, len(chamadas)), ("Volume em 40 por cento.", 1))
 
     async def test_volume_claro_segue_direto_e_fala_o_que_ficou(self) -> None:
         # 22/12: com teto de 60% no cartão, "volume 80%" ficava em 60 e a fala dizia 80
         for frase, ficou in (("volume 50%", 50), ("abaixa o som para 20%", 20), ("Aumenta o volume para 50%", 50),
-                             ("som baixinho", 20), ("volume 20% no descanso de tela", 20), ("volume 80%", 60)):
+                             ("som baixinho", 20), ("volume 22%", 22), ("volume 20% no descanso de tela", 20), ("volume 80%", 60)):
             with self.subTest(frase):
                 fala, chamadas, claude = await self.volume(frase)
                 self.assertEqual((fala, claude), (f"Volume em {ficou} por cento.", []))
