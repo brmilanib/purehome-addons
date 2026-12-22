@@ -55,6 +55,9 @@ _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa",
               "abrir", "fire"}
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
+# 22/12: "porta de rolo" não estava em SENSIVEIS_NOMES (que o registro também usa) e abria pelo mapa sem confirmar
+PORTA = re.compile(r"(?<![a-z])portas?(?![a-z])")
+LUGAR_INTEIRO = "abrir ou fechar o lugar inteiro"
 
 ADB_TECLAS = re.compile(r"^(HOME|BACK|UP|DOWN|LEFT|RIGHT|CENTER|ENTER|MENU|SEARCH|SLEEP|WAKEUP|POWER|VOLUME_UP|"
                         r"VOLUME_DOWN|MUTE|PLAY|PAUSE|PLAY_PAUSE|NEXT|PREVIOUS|STOP|REWIND|FAST_FORWARD)$")
@@ -144,6 +147,26 @@ def _entidades_da_acao(dados: dict[str, Any]) -> list[str]:
     ent = dados.get("entity_id")
     lista = ent if isinstance(ent, list) else [ent] if ent else []
     return [str(e) for e in lista if isinstance(e, str) and "." in e]
+
+
+def alvos_da_acao(dados: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(entidades, alvos largos) de uma ação, em dados ou em dados["target"]. Largo = pega aparelhos que ninguém disse
+    quais são: área, aparelho, andar, etiqueta ou "all"."""
+    alvo = dados.get("target")
+    ents, largos = [], []
+    for d in (dados, alvo if isinstance(alvo, dict) else {}):
+        ents += _entidades_da_acao(d)
+        for chave in ("entity_id", "area_id", "device_id", "floor_id", "label_id"):
+            v = d.get(chave)
+            largos += [str(x) for x in (v if isinstance(v, list) else [v]) if x and not (chave == "entity_id" and "." in str(x))]
+    return ents, largos
+
+
+def scripts_da_acao(dominio: str, servico: str, ents: list[str]) -> list[str]:
+    """Scripts que a ação roda: pelo entity_id (turn_on/toggle) ou pelo serviço com o nome dele (script.fechar_loja)."""
+    if dominio == "script" and servico not in ("turn_on", "turn_off", "toggle", "reload"):
+        return [f"script.{servico}"]
+    return [e for e in ents if e.startswith("script.")] if servico in ("turn_on", "toggle") else []
 
 
 def extrair_atalhos(painel: str, config: dict[str, Any]) -> list[Atalho]:
@@ -580,19 +603,29 @@ class MapaCasa:
                                   "'monkey -p <pacote> -c android.intent.category.LAUNCHER 1' ou "
                                   "'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?"
                                   "search_query=palavra+palavra'.")
-        ents = _entidades_da_acao(dados)
+        ents, largos = alvos_da_acao(dados)
+        if livre and largos:
+            # 22/12: "abrir tudo da área" levava o portão junto sem o nome dele aparecer em lugar nenhum
+            return "negado", ("Área, aparelho, andar, etiqueta ou \"all\" não valem aqui: diga o entity_id de cada "
+                              "aparelho (use mapa_buscar).")
         if livre:
             faltando = [e for e in ents if e not in self.mapa.entidades]
             if faltando and self.mapa.entidades:
                 return "negado", f"Não existe no Home Assistant: {', '.join(faltando)}. Use mapa_buscar."
         if dominio in SENSIVEIS_DOMINIOS:
             return "confirmar", "fechadura ou alarme"
-        for e in ents:
+        if largos and dominio in ("cover", "homeassistant"):
+            return "confirmar", "portão, porta, fechadura ou alarme"
+        scripts = scripts_da_acao(dominio, servico, ents)
+        for e in dict.fromkeys(ents + scripts):
             info = self.mapa.entidades.get(e)
             nome = normalizar(f"{e} {info.nome if info else ''}")
             if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or \
-                    e.split(".")[0] in SENSIVEIS_DOMINIOS:
+                    e.split(".")[0] in SENSIVEIS_DOMINIOS or (PORTA.search(nome) and not e.startswith("light.")):
                 return "confirmar", "portão, porta, fechadura ou alarme"
+        from .rapido import abre_ou_fecha_lugar  # aqui dentro porque o rapido importa este módulo
+        if any(abre_ou_fecha_lugar(e.replace("script.", "script__", 1)) for e in scripts):
+            return "confirmar", LUGAR_INTEIRO
         return "ok", ""
 
     def pacote_youtube(self, entity_id: str) -> str:

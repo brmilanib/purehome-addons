@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .ha import HAErro
-from .mapa import YOUTUBE_SEM_APP, MapaCasa, normalizar
+from .mapa import LUGAR_INTEIRO, YOUTUBE_SEM_APP, MapaCasa, normalizar
 from .youtube import com_video, primeiro_video, termo_da_busca
 
 log = logging.getLogger("purehome.walter")
@@ -164,7 +164,8 @@ class Acoes:
             if veredito == "confirmar":
                 confirmar.append(motivo)
             passos.append(p)
-        return passos, confirmar
+        # quem pede a identidade olha só o primeiro motivo: a fechadura vem antes da loja, que não pede (22/12)
+        return passos, sorted(confirmar, key=lambda m: m == LUGAR_INTEIRO)
 
     def _com_app(self, p: Passo) -> None:
         """Link do YouTube sem o app: põe o pacote do YouTube daquela TV no fim (senão aparece "Abrir com")."""

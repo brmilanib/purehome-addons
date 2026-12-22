@@ -16,7 +16,8 @@ from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
-from .mapa import SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, normalizar
+from .mapa import (LUGAR_INTEIRO, PORTA, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, alvos_da_acao, normalizar,
+                   scripts_da_acao)
 from .persona import PERSONAS
 from .registro import _gravar_comodo, protegida
 from .voz import Voz
@@ -260,10 +261,12 @@ DEFINICOES: list[dict[str, Any]] = [
 
 NOMES = {d["name"] for d in DEFINICOES}
 MAX_DEPOIS_S = 3600
-_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
+_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + "|" + PORTA.pattern)
 _LUGAR_INTEIRO = re.compile(r"(?<![a-z])(loja|tudo)(?![a-z])")
 _ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
 _FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
+_ABRE_OU_LIGA = re.compile(_ABRE.pattern + r"|turn_on|toggle|press|position")
+_BOTAO_DE_FECHAR = re.compile(r"(?<![a-z])fechar?(?![a-z])")  # botão ou cena "Fechar portão": apertar não abre
 
 
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
@@ -303,7 +306,7 @@ class Ferramentas:
 
     def _identidade(self, quem: Quem, motivo: str) -> str | None:
         """Portão, porta, fechadura e alarme: só com a identidade confirmada, se a casa exigir (1.8.0)."""
-        if self.voz is None:
+        if self.voz is None or motivo == LUGAR_INTEIRO:  # 22/12: abrir e fechar a loja confere a frase, não a pessoa
             return None
         return self.voz.bloqueio(quem.voz, bool(quem.ha_user_id), motivo)
 
@@ -387,10 +390,8 @@ class Ferramentas:
             return json.dumps(luzes, ensure_ascii=False)
         if nome in ("atalho_executar", "servico_chamar") and self._abre_video_ou_app(nome, a):
             # abrir vídeo ou app só pelo executor: põe o pacote, passa dos diálogos e confere se está tocando
-            bruto = {"atalho_id": str(a.get("id", "")) if nome == "atalho_executar" else "",
-                     **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}
             log.info("Walter: %s abre vídeo/app; indo pelo executor (pacote, diálogos e conferência).", nome)
-            return await self._acoes_executar({"passos": [bruto], "confirmado": a.get("confirmado", False)}, quem)
+            return await self._acoes_executar({"passos": self._brutos(nome, a), "confirmado": a.get("confirmado", False)}, quem)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a, quem)
         if nome == "acoes_executar":
@@ -447,6 +448,43 @@ class Ferramentas:
         await self.mapa.ha.servico(dominio, servico, dados)
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
+
+    @staticmethod
+    def _brutos(nome: str, a: dict[str, Any]) -> list[dict[str, Any]]:
+        """Os passos do pedido no formato do acoes_executar, seja qual for a ferramenta."""
+        if nome in ("atalho_executar", "servico_chamar"):
+            return [{"atalho_id": str(a.get("id", "")) if nome == "atalho_executar" else "",
+                     **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}]
+        return [p for p in a.get("passos") or [] if isinstance(p, dict)]
+
+    def passos_do_pedido(self, nome: str, args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+        """O que o pedido roda, abre ou liga, no formato que as travas do Assist já entendem (22/12): script vira
+        `script__<nome>`; abrir, ligar ou apertar vira HassTurnOn. O que não abre nada (fechar, desligar, volume) e
+        luz ou TV ficam de fora."""
+        if self.acoes is None or nome not in ("atalho_executar", "servico_chamar", "acoes_executar", "depois_executar"):
+            return []
+        try:
+            passos, _ = self.acoes.montar(self._brutos(nome, args))
+        except (ValueError, TypeError):
+            return []  # pedido recusado: a própria ferramenta devolve o erro, sem executar nada
+        saida: list[tuple[str, dict[str, Any]]] = []
+        for p in passos:
+            ents, largos = alvos_da_acao(p.dados)
+            scripts = scripts_da_acao(p.dominio, p.servico, ents)
+            saida += [(e.replace("script.", "script__", 1), {}) for e in scripts]
+            if not _ABRE_OU_LIGA.search(p.servico):
+                continue
+            for e in ents:
+                info, dominio = self.mapa.mapa.entidades.get(e), e.split(".")[0]
+                texto = normalizar(f"{e} {info.nome if info else ''}")
+                if e in scripts or dominio in ("light", "media_player") or (
+                        _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")):
+                    continue
+                saida.append(("HassTurnOn", {"name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
+                                             "device_class": [info.classe] if info else []}))
+            if largos:  # só botão de painel chega aqui: área inteira, como o "liga tudo na garagem" do Assist
+                saida.append(("HassTurnOn", {"area": largos, "domain": [] if p.dominio == "homeassistant" else [p.dominio]}))
+        return saida
 
     def _abre_video_ou_app(self, nome: str, a: dict[str, Any]) -> bool:
         """'am start'/'monkey' na TV, ou botão de painel que abre o YouTube."""
@@ -669,7 +707,7 @@ class Ferramentas:
             d = desfazer_passo(p)
             if d is None or self.mapa.checar(*d, False, self.mapa.adb_dos_paineis())[0] != "ok":
                 return False
-            # o mapa não pega "porta de rolo" nem script de loja ou de "tudo": rotina nunca mexe neles (12/12)
+            # o mapa não pega luz da porta nem script de "tudo" ou das luzes da loja: rotina nunca mexe neles (12/12)
             alvo = normalizar(str(d[2].get("entity_id") or ""))
             if _SENSIVEL.search(alvo) or (d[0] == "script" and _LUGAR_INTEIRO.search(alvo)):
                 return False

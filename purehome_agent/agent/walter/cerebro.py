@@ -43,7 +43,9 @@ from .mapa import LUZES_PEDIDO, VIDEO, SENSIVEIS_CLASSES, SENSIVEIS_DOMINIOS, SE
 from .casa import MAX_OPCOES, Aparelho, Busca, Casa, listar
 from .ha import HAErro
 from .reserva import ErroReserva, Reserva
-from .rapido import CONSULTA, Decisao, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo, script_citado
+from .rapido import (CONSULTA, Decisao, abre_ou_fecha_lugar, combinado_do_script, desliga_tudo_sem_pedir, dominio_do_alvo,
+                     script_citado)
+from .voz import e_nao, e_sim
 from .persona import linha_agora, montar_sistema, texto_memoria
 
 log = logging.getLogger("purehome.walter")
@@ -192,7 +194,8 @@ class _Sessao:
     rapido: dict[str, Any] | None = None  # ação do caminho rápido aguardando o resultado do HA (1.12.0)
     opcoes: dict[str, Any] | None = None  # "qual você quer?" esperando a resposta: ação e aparelhos oferecidos
     prompt_ha: str = ""                   # lista de aparelhos deste pedido: a trava confere o tipo de verdade nela
-    abrir_perguntado: tuple[str, int] | None = None  # (ferramenta, turno) em que ele perguntou se era para abrir
+    # (ferramenta, alvo) -> turno em que ele perguntou se era para abrir; um pedido pode ter duas portas (22/12)
+    abrir_perguntado: dict[tuple[str, tuple[str, ...]], int] = field(default_factory=dict)
     perguntou: bool = False               # a última resposta foi uma pergunta: o próximo turno é a resposta dela
     ha_feitas: list[tuple[str, dict[str, Any], bool]] = field(default_factory=list)  # ferramentas do HA neste pedido
     pelo_rapido: tuple[str, str] | None = None  # (origem, o que rodou) quando o atalho resolveu este pedido
@@ -495,23 +498,44 @@ class Cerebro:
         """Abrir portão, porta, fechadura (1.16.6). 08/12, 19:01: nove segundos depois de uma resposta, na janela em
         que o aparelho segue ouvindo sem "Ei Walter", um som da sala foi transcrito como "Ape a porta de rolo" e a
         porta de rolo abriu. Sem o verbo claro, ou logo em seguida a outra resposta, ele pergunta antes; o sim no
-        pedido seguinte libera. Devolve o aviso quando não é para executar; None = pode seguir."""
+        pedido seguinte libera, só para o que foi perguntado (22/12: qualquer resposta, até "obrigado", liberava, e o
+        sim do portão valia para outra porta). Devolve o aviso quando não é para executar; None = pode seguir."""
         tipo = dominio_do_alvo(args, s.prompt_ha)
         alvo = {**args, "domain": [*_lista(args.get("domain")), tipo]} if tipo else args
         if not _ABRE.search(nome) or not e_sensivel_assist(nome, alvo):
             return None
-        if s.abrir_perguntado == (nome, s.turnos - 1):
-            return None  # ele perguntou no pedido anterior e a pessoa respondeu
+        pergunta = (nome, tuple(sorted(normalizar(v) for k in ("name", "entity_id", "area", "floor")
+                                       for v in _lista(args.get(k)))))
+        perguntou = s.turnos - 1 in s.abrir_perguntado.values()
+        verbo = _VERBO_ABRIR.search(normalizar(s.comando))
+        if s.abrir_perguntado.get(pergunta) == s.turnos - 1 and (e_sim(s.comando) or (verbo and not e_nao(s.comando))):
+            return None  # ele perguntou no pedido anterior e a pessoa disse que sim
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
-        if not _VERBO_ABRIR.search(normalizar(s.comando)):
+        if perguntou and e_nao(s.comando):
+            motivo = "a pessoa acabou de responder que não"
+        elif not verbo:
             motivo = "a frase que chegou não tem o verbo claro"
         elif anterior and time.monotonic() - anterior[2] < ABRIR_SEGUIDO_S:
             motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
         else:
             return None
-        s.abrir_perguntado = (nome, s.turnos)
+        s.abrir_perguntado[pergunta] = s.turnos
         quem = " ".join(_lista(args.get("name"))) or nome.split("__")[-1].replace("_", " ")
         return ABRIR_CONFIRMA.format(nome=quem, motivo=motivo)
+
+    def _travas_proprias(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
+        """servico_chamar, atalho_executar, acoes_executar e depois_executar passam pelas mesmas conferências da frase
+        que o Assist (22/12): por elas a porta de rolo abria e a loja fechava só com o confirmado=true do modelo.
+        Um passo barrado barra o pedido inteiro; o aviso junta todos, para a pergunta falar de todos."""
+        avisos = []
+        for ferramenta, alvo in self.ferramentas.passos_do_pedido(nome, args):
+            aviso = self._abrir(s, ferramenta, alvo)
+            if aviso is None and abre_ou_fecha_lugar(ferramenta) and not script_citado(
+                    ferramenta, self._falado(s), self._ensinado()):
+                aviso = NAO_DISSE.format(nome=ferramenta[8:].replace("_", " "))
+            if aviso:
+                avisos.append(aviso)
+        return "\n".join(dict.fromkeys(avisos)) or None
 
     async def _ar(self, s: _Sessao, nome: str, args: dict[str, Any]) -> str | None:
         """Temperatura do ar (1.16.4). 08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja, que estava fora
@@ -828,6 +852,11 @@ class Cerebro:
             for b in usos:
                 args = b.input if isinstance(b.input, dict) else {}
                 if b.name in NOMES:
+                    barrado = self._travas_proprias(s, b.name, args)
+                    if barrado:
+                        log.info("Ferramenta barrada (a frase não confere): %s %s", b.name, _curto(args, 300))
+                        resultados[b.id] = _tool_result(b.id, barrado, False)
+                        continue
                     conteudo, erro = await self.ferramentas.executar(b.name, args, s.quem)
                     resultados[b.id] = _tool_result(b.id, conteudo, erro)
                     if erro:

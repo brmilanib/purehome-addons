@@ -305,6 +305,27 @@ def combinado_do_script(ferramenta: str, combinado: str) -> bool:
     return bool(nome) and nome <= _ditas(combinado)
 
 
+_LUGAR = r"(?P<lugar>loja|casa|escritorio|empresa|apartamento)"
+_ABRE_OU_FECHA_LUGAR = re.compile(rf"(?:(?P<abrir>abrir)|fechar|encerrar) {_LUGAR}")
+_VERBO_DO_SENTIDO = {"abrir": r"abr\w*", "fechar": r"(?:fech|encerr)\w*"}
+
+
+def abre_ou_fecha_lugar(ferramenta: str) -> tuple[str, str] | None:
+    """("abrir" ou "fechar", lugar) quando o script abre ou fecha o lugar inteiro ("fechar_loja"); None nos outros."""
+    if not ferramenta.startswith("script__"):
+        return None
+    nome = re.sub(r"\b(?:de|da|do|a|o) ", "", normalizar(ferramenta[len("script__"):]))
+    m = _ABRE_OU_FECHA_LUGAR.fullmatch(nome)
+    return ("abrir" if m["abrir"] else "fechar", m["lugar"]) if m else None
+
+
+def _pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
+    """A pessoa mandou abrir/fechar o lugar: o verbo e, logo depois, o lugar. "Fecha a porta da loja" é só a porta."""
+    pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|toda|logo|essa|agora|ja) )*{lugar}\b")
+    return any(pedido.search(" ".join(re.sub(r"[^a-z0-9]", " ", normalizar(linha)).split()))
+               for linha in falado.splitlines())
+
+
 def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     """A pessoa disse o que o script mexe? (1.16.2) "Pode fechar, já saí" não cita "fechar_loja": falta "loja".
 
@@ -319,7 +340,9 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "") -> bool:
     if not alvo:
         return True  # nome sem nada próprio ("ligar_luzes"): não há o que conferir
     ditas = _ditas(falado)
-    if alvo & ditas:
+    inteiro = abre_ou_fecha_lugar(ferramenta)
+    # 22/12: "apaga o ar da loja" tem a palavra "loja" e bastava para fechar a loja: aqui o verbo também conta
+    if _pediu_o_lugar(*inteiro, falado) if inteiro else alvo & ditas:
         return True
     # frase a frase e sem palavrinhas: em 10/12 as regras da casa vinham numa linha só e o "as" de "as luzes do
     # administrativo" bastou para o pedido "citar" a diretoria (1.16.11)
