@@ -50,11 +50,48 @@ VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
 LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
 # 16/12: "o som tá um pouquinho alto" é reclamação e "mais alto" é um degrau; nenhum dos dois é o nível "alto" (75%)
 VOLUME_RELATIVO = re.compile(r"\b(ta|tava|esta|estava|ficou|acha|acho|muito|demais|mais|menos|pouco|pouquinho)\b")
+# 18/12: "aumenta o volume no 5%" foi para 5% (estava em ~30): com verbo de subir ou baixar, o número é quanto muda.
+# "aumenta para/pra/até 50" continua sendo o valor final
+PEDIDO_VOLUME = re.compile(r"\bvolume\b|\bsom\b")
+# só o pedido (imperativo), perto de "volume/som": "aumentou demais o volume, deixa em 20%" é valor final
+SUBIR = re.compile(r"\b(?:aumenta|aumente|aumentar|sobe|suba|subir)\b(?:\s+\S+){0,3}?\s+(?:volume|som)\b")
+BAIXAR = re.compile(r"\b(?:abaixa|abaixe|abaixar|baixa|baixe|baixar|diminui|diminua|diminuir|desce|desca|descer)\b"
+                    r"(?:\s+\S+){0,3}?\s+(?:volume|som)\b")
+NUMERO_VOLUME = re.compile(r"\b(\d{1,3})\s*(?:%|por cento|pontos?\b)")
+VALOR_FINAL = re.compile(r"\b(?:para|pra|pro|ate|ao|a|deixa\s+em|fica\s+em)\s+(?:uns\s+|umas\s+|tipo\s+|cerca\s+de\s+)?\d")  # "pra uns 10%"
 NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
 _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
               "abrir", "fire"}
 LED = re.compile(r"\bled\b|\bleds\b|\bfita\b|\bfitas\b")
 SENSIVEIS_NOMES = re.compile(r"port[aã]o|fechadura|alarme|garag|gate|lock|tranca")
+# 22/12: "porta de rolo" não estava em SENSIVEIS_NOMES (que o registro também usa) e abria pelo mapa sem confirmar
+PORTA = re.compile(r"(?<![a-z])portas?(?![a-z])")
+LUGAR_INTEIRO = "abrir ou fechar o lugar inteiro"
+# "Luz da porta de rolo", "Ligar luz da porta", "TV do portão": o nome diz que é luz ou TV, não a porta. "Suite 2 porta
+# Switch 1" é o interruptor de luz ao lado da porta (22/12); o "Motor do portão Switch 1" mexe no portão
+LUZ_OU_TV = re.compile(r"(?:(?:(?:des)?lig|acend|apag)\w* )?(?:luz(?:es)?|lampadas?|leds?|tv|televisao)\b"
+                       r"|(?!.*(?:motor|modulo|rele\b|port[ao]o|rolo|fechadura|tran?[cv]a|garag))\w.* porta switch \d")
+# cena "Receber produtos abrir": o nome não diz porta, mas ela abre alguma coisa
+CENA_ABRE_OU_FECHA = re.compile(r"\b(?:abr|fech|encerr)[aei]r?\b")
+
+
+def e_porta(entity_id: str, classe: str, *nomes: str) -> bool:
+    """Portão, porta, fechadura ou alarme? Pelo tipo, pela classe ou por qualquer nome: o do aparelho (o primeiro), os
+    apelidos e o do botão do painel. Todas as travas perguntam aqui (22/12): cada uma tinha a sua lista."""
+    dominio, _, objeto = entity_id.partition(".")
+    if dominio in ("light", "media_player"):
+        return False
+    if dominio in SENSIVEIS_DOMINIOS or classe in SENSIVEIS_CLASSES:
+        return True
+    textos = [normalizar(n).replace("_", " ") for n in nomes if n]
+    if dominio == "scene" and textos:
+        if textos[0].startswith("parar "):
+            return False  # não abre nem fecha, e quem manda parar a porta não pode esperar pergunta (22/12)
+        if any(map(CENA_ABRE_OU_FECHA.search, textos)):
+            return True
+    if not (textos and LUZ_OU_TV.match(textos[0])):  # o id só conta se o nome não disser que é luz
+        textos.append(objeto.replace("_", " "))
+    return any((SENSIVEIS_NOMES.search(t) or PORTA.search(t)) and not LUZ_OU_TV.match(t) for t in textos)
 
 ADB_TECLAS = re.compile(r"^(HOME|BACK|UP|DOWN|LEFT|RIGHT|CENTER|ENTER|MENU|SEARCH|SLEEP|WAKEUP|POWER|VOLUME_UP|"
                         r"VOLUME_DOWN|MUTE|PLAY|PAUSE|PLAY_PAUSE|NEXT|PREVIOUS|STOP|REWIND|FAST_FORWARD)$")
@@ -144,6 +181,26 @@ def _entidades_da_acao(dados: dict[str, Any]) -> list[str]:
     ent = dados.get("entity_id")
     lista = ent if isinstance(ent, list) else [ent] if ent else []
     return [str(e) for e in lista if isinstance(e, str) and "." in e]
+
+
+def alvos_da_acao(dados: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """(entidades, alvos largos) de uma ação, em dados ou em dados["target"]. Largo = pega aparelhos que ninguém disse
+    quais são: área, aparelho, andar, etiqueta ou "all"."""
+    alvo = dados.get("target")
+    ents, largos = [], []
+    for d in (dados, alvo if isinstance(alvo, dict) else {}):
+        ents += _entidades_da_acao(d)
+        for chave in ("entity_id", "area_id", "device_id", "floor_id", "label_id"):
+            v = d.get(chave)
+            largos += [str(x) for x in (v if isinstance(v, list) else [v]) if x and not (chave == "entity_id" and "." in str(x))]
+    return ents, largos
+
+
+def scripts_da_acao(dominio: str, servico: str, ents: list[str]) -> list[str]:
+    """Scripts que a ação roda: pelo entity_id (turn_on/toggle) ou pelo serviço com o nome dele (script.fechar_loja)."""
+    if dominio == "script" and servico not in ("turn_on", "turn_off", "toggle", "reload"):
+        return [f"script.{servico}"]
+    return [e for e in ents if e.startswith("script.")] if servico in ("turn_on", "toggle") else []
 
 
 def extrair_atalhos(painel: str, config: dict[str, Any]) -> list[Atalho]:
@@ -471,10 +528,22 @@ class MapaCasa:
             return no_comodo[0]
         return barras[0] if len(barras) == 1 and not no_comodo else None
 
-    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
-        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível."""
+    @staticmethod
+    def delta_volume(texto: str) -> int | None:
+        """'Aumenta o volume 5%' / 'baixa o som em 10 pontos': quantos pontos mudar (positivo ou negativo). None se não é
+        pedido relativo com número ('aumenta pra 50%' é valor final)."""
         t = normalizar(texto)
-        if not re.search(r"\bvolume\b|\bsom\b", t):
+        sobe, desce = SUBIR.search(t), BAIXAR.search(t)
+        n = NUMERO_VOLUME.search(t)
+        if not PEDIDO_VOLUME.search(t) or not (sobe or desce) or n is None or VALOR_FINAL.search(t):
+            return None
+        return int(n.group(1)) if sobe else -int(n.group(1))
+
+    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
+        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível,
+        e None no pedido relativo com número (quem trata é delta_volume)."""
+        t = normalizar(texto)
+        if not PEDIDO_VOLUME.search(t) or self.delta_volume(texto) is not None:
             return None
         n = re.search(r"\b(\d{1,3})\s*(%|por cento)", t)
         pct = int(n.group(1)) if n else (None if VOLUME_RELATIVO.search(t) else
@@ -483,7 +552,8 @@ class MapaCasa:
         if barra is None:
             return None
         if barra.entity_id.startswith("media_player."):  # receiver: 0 a 1, nunca acima do teto do cartão
-            return barra.entity_id, round(min(pct / 100, barra.extra["volume_max_painel"]), 2), min(pct, 100)
+            valor = round(min(pct / 100, barra.extra["volume_max_painel"]), 2)
+            return barra.entity_id, valor, round(valor * 100)  # o que fica: "volume 80%" com teto de 60 dizia 80 (22/12)
         lo, hi = float(barra.extra.get("min", 0)), float(barra.extra["max"])
         passo = float(barra.extra.get("step") or 1)
         valor = lo + round((hi - lo) * min(pct, 100) / 100 / passo) * passo
@@ -564,8 +634,8 @@ class MapaCasa:
 
     # ───────────── segurança ─────────────
     def checar(self, dominio: str, servico: str, dados: dict[str, Any], livre: bool,
-               adb_dos_paineis: set[str] | None = None) -> tuple[str, str]:
-        """('ok'|'confirmar'|'negado', motivo)."""
+               adb_dos_paineis: set[str] | None = None, botao: str = "") -> tuple[str, str]:
+        """('ok'|'confirmar'|'negado', motivo). botao: o nome do botão do painel, se veio de um."""
         if dominio in BLOQUEADOS or (dominio == "homeassistant" and servico not in SERVICOS_HOMEASSISTANT):
             return "negado", f"{dominio}.{servico} é um serviço de sistema; o Walter não aciona."
         if livre and dominio not in DOMINIOS_LIVRES:
@@ -580,18 +650,28 @@ class MapaCasa:
                                   "'monkey -p <pacote> -c android.intent.category.LAUNCHER 1' ou "
                                   "'am start -a android.intent.action.VIEW -d https://www.youtube.com/results?"
                                   "search_query=palavra+palavra'.")
-        ents = _entidades_da_acao(dados)
+        ents, largos = alvos_da_acao(dados)
+        if livre and largos:
+            # 22/12: "abrir tudo da área" levava o portão junto sem o nome dele aparecer em lugar nenhum
+            return "negado", ("Área, aparelho, andar, etiqueta ou \"all\" não valem aqui: diga o entity_id de cada "
+                              "aparelho (use mapa_buscar).")
         if livre:
             faltando = [e for e in ents if e not in self.mapa.entidades]
             if faltando and self.mapa.entidades:
                 return "negado", f"Não existe no Home Assistant: {', '.join(faltando)}. Use mapa_buscar."
         if dominio in SENSIVEIS_DOMINIOS:
             return "confirmar", "fechadura ou alarme"
-        for e in ents:
+        if largos and dominio in ("cover", "homeassistant"):
+            return "confirmar", "portão, porta, fechadura ou alarme"
+        scripts = scripts_da_acao(dominio, servico, ents)
+        from .rapido import abre_ou_fecha_lugar  # aqui dentro porque o rapido importa este módulo
+        for e in dict.fromkeys(ents + scripts):
             info = self.mapa.entidades.get(e)
-            nome = normalizar(f"{e} {info.nome if info else ''}")
-            if (info and info.classe in SENSIVEIS_CLASSES) or SENSIVEIS_NOMES.search(nome) or \
-                    e.split(".")[0] in SENSIVEIS_DOMINIOS:
+            # pelo nome também, e a cena igual ao script (22/12): "Abrir loja" é o script.ligar_loja
+            if (e in scripts or e.startswith("scene.")) and any(map(abre_ou_fecha_lugar, (
+                    e.partition(".")[2], *([info.nome, *info.apelidos] if info else ()), botao))):
+                return "confirmar", LUGAR_INTEIRO
+            if e_porta(e, info.classe if info else "", *([info.nome, *info.apelidos] if info else ()), botao):
                 return "confirmar", "portão, porta, fechadura ou alarme"
         return "ok", ""
 

@@ -14,7 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from .. import VERSION
-from .cerebro import Cerebro, ErroCerebro
+from .cerebro import SEM_ID, Cerebro, ErroCerebro
 
 log = logging.getLogger("purehome.walter")
 
@@ -59,7 +59,7 @@ def criar_app(cerebro: Cerebro, token: str,
         try:
             usuario = c.get("usuario") if isinstance(c.get("usuario"), dict) else None
             dispositivo = c.get("dispositivo") if isinstance(c.get("dispositivo"), dict) else None
-            r = await cerebro.conversar(str(c.get("conversa_id") or "sem-id"), texto,
+            r = await cerebro.conversar(str(c.get("conversa_id") or SEM_ID), texto,
                                         list(c.get("ferramentas") or []), str(c.get("prompt_ha") or ""),
                                         usuario=usuario, dispositivo=dispositivo,
                                         voz_token=str(c.get("voz_token") or "") or None)

@@ -42,6 +42,7 @@ class Quem:
     ha_admin: bool = False             # o usuário logado é administrador do HA (pode gravar cenas)
     dispositivo: str = ""              # satélite ou aparelho de onde veio a frase
     area: str = ""
+    origem: str = ""                   # id do aparelho ou, sem ele, a conversa: o "para" cancela só o que veio daí
     modo_conhecer: str | None = None
     ultima_sequencia: Any = None       # última sequência de ações desta conversa (para gravar como cena)
     pedido: str = ""                   # frase do pedido em andamento (para o registro de falhas)
@@ -58,7 +59,8 @@ def roteiro(modo: str, nome_assistente: str, genero: str, pessoa: Pessoa | None)
 def texto_quem(quem: Quem, pessoa: Pessoa | None, pessoas: list[Pessoa]) -> str:
     linhas = []
     if pessoa:
-        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}).")
+        linhas.append(f"Quem está falando: {pessoa.nome} (chame de {pessoa.chamar}; não diga o nome em toda "
+                      "resposta, só de vez em quando).")
     elif quem.ha_user_nome:
         linhas.append(f"Quem está falando: usuário do Home Assistant \"{quem.ha_user_nome}\", ainda não ligado a uma "
                       "pessoa da casa. Se ele disser o nome, use pessoa_identificar.")

@@ -41,13 +41,32 @@ def _tipos(banco: Any) -> list[str]:
 class TestDetectorCorrecao(unittest.TestCase):
     def test_correcoes(self) -> None:
         for frase in ("Não era isso", "não foi isso que eu pedi", "Walter, você errou", "tá errado", "errado!",
-                      "você entendeu errado", "não é esse não", "não pedi isso", "nada a ver"):
+                      "você entendeu errado", "não é esse não", "não pedi isso", "nada a ver",
+                      # 19/12, como foram ouvidas
+                      "Eu falei pra você desligar o ar-condicionado da loja só.",
+                      "Você ligou o ar de novo. É pra desligar o ar-condicionado.",
+                      "Falei pra desligar só o ar", "eu te falei pra desligar só a luz", "o ar ligou de novo"):
             self.assertTrue(e_correcao(frase), frase)
 
     def test_pedidos_comuns(self) -> None:
         for frase in ("liga a luz", "não liga a TV agora", "isso mesmo, obrigado", "não é para desligar o ar?",
-                      "fala mais curto", "esquece isso"):
+                      "fala mais curto", "esquece isso", "liga o ar de novo",
+                      "eu falei pra ele ligar a luz", "você ligou o ar?",
+                      "Eu pedi pra você me acordar às 7, cancela", "eu falei pra você que amanhã tem visita"):
             self.assertFalse(e_correcao(frase), frase)
+
+    def test_reclamacoes_de_15_12(self) -> None:  # frases como foram ouvidas; nenhuma virou correção no Portal
+        for frase in ("Não, eu quero que apague as luzes brancas da loja.", "Meu Deus, ele tá burro.",
+                      "Walter, não, eu falei para desligar", "que burro", "você é burro"):
+            self.assertTrue(e_correcao(frase), frase)
+        for frase in ("Não quero o ar ligado agora.", "Eu quero que apague as luzes brancas.",
+                      "liga a luz do burrinho", "não, eu acho que tá bom",
+                      "o cachorro é burro"):
+            self.assertFalse(e_correcao(frase), frase)
+        # depois de uma pergunta do Walter, "Não, eu quero..." é resposta; reclamação continua sendo correção
+        self.assertFalse(e_correcao("Não, eu quero ele ligado.", "Quer que eu desligue o ar?"))
+        self.assertTrue(e_correcao("Não, eu quero que apague as luzes brancas.", "Já estou acendendo as luzes brancas."))
+        self.assertTrue(e_correcao("Meu Deus, ele tá burro.", "Não peguei qual luz. É para apagar o backlight?"))
 
 
 class TestRegistro(Base):
@@ -96,6 +115,19 @@ class TestRegistro(Base):
         self.assertIn('pedido anterior ("põe uma música") não saiu como ela queria', _contexto_do_pedido(falso.pedidos[1]))
         await cer.conversar("c3", "não era isso", [], dispositivo={"id": "d2", "nome": "Outro"})  # outro aparelho
         self.assertEqual(len(self.banco.falhas_desde("2000")), 1)
+
+    async def test_resposta_a_pergunta_nao_e_correcao_mas_reclamacao_e(self) -> None:  # casos reais de 15/12
+        cer, falso = await self.cerebro([msg([texto("Quer que eu desligue o ar?")]), msg([texto("Combinado.")]),
+                                         msg([texto("É para apagar o backlight?")]), msg([texto("Desculpa, o quê?")])])
+        disp = {"id": "d1", "nome": "Satélite", "area": "Loja"}
+        await cer.conversar("c1", "o ar", [], dispositivo=disp)
+        await cer.conversar("c1", "Não, eu quero ele ligado.", [], dispositivo=disp)
+        corrigidos = lambda: [f["frase"] for f in self.banco.falhas_desde("2000") if f["tipo"] == "corrigido"]  # noqa: E731
+        self.assertEqual(corrigidos(), [])
+        await cer.conversar("c2", "Aplica o botão de luz.", [], dispositivo=disp)
+        await cer.conversar("c2", "Meu Deus, ele tá burro.", [], dispositivo=disp)
+        self.assertEqual(corrigidos(), ["Aplica o botão de luz."])
+        self.assertIn('Reclamação não é "sim"', _contexto_do_pedido(falso.pedidos[3]))
 
     async def test_correcao_velha_nao_conta(self) -> None:
         cer, _ = await self.cerebro([msg([texto("Vai um jazz.")]), msg([texto("Como assim?")])])

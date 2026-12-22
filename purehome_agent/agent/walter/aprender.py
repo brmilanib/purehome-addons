@@ -28,11 +28,32 @@ PREFERENCIA = re.compile(
     r"|\b(?:sempre|toda\s+vez)\s+que\s+(?:eu|for|tiver|a\s+gente)\b")
 # "Não, o letreiro pode acender. Esse fica aceso." (08/12): o aparelho que fica de fora quando apagam o resto.
 # Só aceso/ligado: memória nunca guarda portão, porta ou fechadura "aberto".
-FICA_ACESO = re.compile(r"\b(?:esse|essa|este|esta|ele|ela|[oa]\s+\w+)\s+fica\s+(?:sempre\s+)?(?:acesa?|aceso|ligad[oa])\b")
+# "o letreiro da loja fica aceso": o aparelho pode vir com o lugar ("da loja", "do banheiro")
+FICA_ACESO = re.compile(r"\b(?:esse|essa|este|esta|ele|ela|[oa]\s+\w+(?:\s+d[aoe]s?\s+\w+)?)\s+fica\s+(?:sempre\s+)?(?:acesa?|aceso|ligad[oa])\b")
 # "a luz fica acesa até eu voltar" é pedido para agora, não gosto duradouro
 _POR_ENQUANTO = re.compile(r"\b(?:ate|enquanto|agora|hoje|por\s+enquanto|mais\s+um\s+pouco)\b")
 # nunca vira gosto guardado: a mesma lista das travas (mapa.SENSIVEIS_NOMES), mais porta, cerca, trava, cadeado...
 _SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\bportas?\b|\bcerca\b|\btrava\b|\bcadeado\b|\bcancela\b")
+# combinado ou preferência nunca dispara portão, porta, fechadura, alarme, a loja ou "tudo" a partir de uma frase
+# curta (regras 1 e 2 da memória global): "quando eu disser tchau, fecha a loja" não é gravado. A loja só
+# conta quando é nela que o verbo mexe: "liga as luzes da loja" pode (22/12)
+_ACAO_SENSIVEL = re.compile(_SENSIVEL.pattern + r"|\b(?:tudo|rolo)\b|"
+                            r"\b(?:abr|fech|encerr|(?:des)?lig|apag)\w*"
+                            r"(?: (?:[ao]|tod[ao]|essa|nossa|minha|logo|agora|ja|ai|aqui))* loja\b")
+_VERBO_ACAO = re.compile(r"\b(?:abr(?:e|a|ir)|(?:fech|encerr)(?:a|e|ar)|deslig(?:a|ue|ar)|lig(?:a|ue|ar)|apag(?:a|ue|ar)|"
+                         r"(?:des)?tranc(?:a|ar)|destrav(?:a|ar)|(?:des)?ativ(?:a|e|ar)|(?:des)?arm(?:a|e|ar)|"
+                         r"acion(?:a|e|ar)|liber(?:a|e|ar)|sob(?:e|ir)|desc(?:e|er))\b")
+
+
+def _sensivel(texto: str) -> bool:
+    """Manda fazer algo (verbo) em portão, porta, fechadura, alarme, na loja ou em "tudo"."""
+    t = _limpo(texto)
+    return bool(_ACAO_SENSIVEL.search(t) and _VERBO_ACAO.search(t))
+
+
+NAO_COMBINO = ("Decidido para este pedido: não guardei. Combinado que mexe em portão, porta, fechadura, alarme, na loja "
+               "ou em \"tudo\" não vale por frase curta: isso só com o pedido dito na hora. Diga isso em uma frase, não "
+               "chame memoria_lembrar e não faça a ação agora.")
 # coisas momentâneas que parecem preferência mas são pedido para agora
 _MOMENTANEO = re.compile(r"\b(?:volume|tv|televisao|som|musica|video|caixa|luz|luzes|ar)\b.*\bmais\s+alto\b"
                          r"|\bmais\s+alto\b.*\b(?:volume|tv|televisao|som|musica|video|caixa)\b")
@@ -47,14 +68,25 @@ _LER_GATILHO = re.compile(r'disser "(?P<frase>[^"]+)": (?P<acao>.+)$')
 
 O_QUE_SABE = re.compile(r"\bo\s+que\s+(?:voce|vc|tu)\s+(?:ja\s+)?(?:sabe|lembra|conhece|guardou|aprendeu)\s+"
                         r"(?:de|sobre|a\s+respeito\s+de)\s+mim\b")
-ESQUECE_ISSO = re.compile(r"^(?:(?:pode|por\s+favor)\s+)?(?:esquece|esqueca|esquecer|apaga|apague|desconsidera)"
-                          r"(?:\s+(?:isso|isto|essa|esse|o\s+que\s+eu\s+(?:te\s+)?(?:disse|falei)|o\s+que\s+eu\s+acabei"
-                          r"\s+de\s+(?:dizer|falar)|ai|a[ií]))?(?:\s+por\s+favor)?$")
+_O_QUE_EU_DISSE = r"o\s+que\s+eu\s+(?:te\s+)?(?:disse|falei)|o\s+que\s+eu\s+acabei\s+de\s+(?:dizer|falar)"
+# "apaga"/"apaga aí" sozinho é pedido de luz (achado da revisão de 18/12: apagava a última lembrança). Apagar só é
+# esquecer com o que apagar dito: "apaga o que eu disse", "apaga isso da memória"
+ESQUECE_ISSO = re.compile(r"^(?:(?:pode|por\s+favor)\s+)?(?:"
+                          r"(?:esquece|esqueca|esquecer|desconsidera)(?:\s+(?:isso|isto|essa|esse|" + _O_QUE_EU_DISSE +
+                          r"|ai|a[ií]))?"
+                          r"|(?:apaga|apague|apagar)\s+(?:" + _O_QUE_EU_DISSE + r"|essa\s+lembranca"
+                          r"|(?:(?:isso|isto|essa|esse)\s+(?:ai\s+)?)?da\s+(?:sua\s+|tua\s+)?memoria(?:\s+.+)?)"
+                          r")(?:\s+por\s+favor)?$")
 _PONTUACAO = re.compile(r"[^\w\s]")
 
 
 def _limpo(texto: str) -> str:
     return " ".join(_PONTUACAO.sub(" ", normalizar(texto)).split())
+
+
+# "sempre que eu fechar a loja, desliga o backlight": a loja é QUANDO, não o que fazer (22/12)
+_CONDICAO = re.compile(r"\b(?:quando|sempre que|toda vez que) (?:eu|alguem|a gente) (?:for )?\w+r\b"
+                       r"(?: [ao] \w+(?: d[aeo] \w+)?)?")
 
 
 def e_preferencia(comando: str) -> bool:
@@ -86,6 +118,8 @@ def frase_do_gatilho(m: Lembranca) -> tuple[str, str] | None:
 
 
 def texto_combinados(combinados: list[Lembranca], nome: str) -> str:
+    # combinado sensível gravado antes da trava (17/12) não vai ao modelo como "siga sempre"
+    combinados = [m for m in combinados if not ((fg := frase_do_gatilho(m)) and _sensivel(fg[1]))]
     if not combinados:
         return ""
     quem = f"com {nome}" if nome else "nesta casa"
@@ -132,6 +166,8 @@ def aprender(banco: Banco, comando: str, pessoa_id: int | None, nome: str, ultim
     g = ler_gatilho(comando)
     if g is not None:
         frase, acao = g
+        if _sensivel(acao):
+            return Aprendizado([NAO_COMBINO])
         m = banco.lembrar(FORMATO_GATILHO.format(quem=nome or "alguém da casa", frase=frase, acao=acao), "gatilho",
                           pessoa_id)
         return Aprendizado([f"Decidido para este pedido: combinado guardado na memória {escopo} como [{m.id}]: quando "
@@ -139,6 +175,8 @@ def aprender(banco: Banco, comando: str, pessoa_id: int | None, nome: str, ultim
                             "novo e não faça a ação agora."], m)
 
     if e_preferencia(comando):
+        if _sensivel(_CONDICAO.sub(" ", t)) and not FICA_ACESO.search(t):
+            return Aprendizado([NAO_COMBINO])
         texto = f"Preferência{' de ' + nome if nome else ''}: {' '.join(comando.split()).rstrip('.!')}"
         m = banco.lembrar(texto, "preferencia", pessoa_id)
         return Aprendizado([f"Decidido para este pedido: é uma preferência permanente e já está guardada na memória "
@@ -150,7 +188,7 @@ def aprender(banco: Banco, comando: str, pessoa_id: int | None, nome: str, ultim
         if c.categoria != "gatilho":
             continue
         fg = frase_do_gatilho(c)
-        if fg and fg[0] == t:
+        if fg and fg[0] == t and not _sensivel(fg[1]):  # gravado antes desta trava: não dispara
             return Aprendizado([f"Decidido para este pedido: \"{fg[0]}\" é um combinado [{c.id}]: {fg[1]}. Faça isso "
                                 "agora, sem perguntar."])
     return Aprendizado([])

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent.walter.casa import Casa, listar  # noqa: E402
 from agent.walter.cerebro import Resposta  # noqa: E402
 from agent.walter.ha import HAErro  # noqa: E402
-from agent.walter.mapa import Entidade, Mapa  # noqa: E402
+from agent.walter.mapa import Entidade, Mapa, MapaCasa  # noqa: E402
 from agent.walter.rapido import VARIADAS, Rapido  # noqa: E402
 from test_rapido import FERR, ModeloFalso, decisao  # noqa: E402
 from test_walter import Base, msg, texto  # noqa: E402
@@ -69,6 +69,9 @@ class MapaFalso:
         return None
 
     def decidir_volume(self, *_a: Any) -> None:
+        return None
+
+    def delta_volume(self, *_a: Any) -> None:
         return None
 
     def receiver_do_pedido(self, *_a: Any) -> None:
@@ -344,6 +347,77 @@ class TestNoCerebro(Base):
         self.assertEqual(len(ha.chamadas), 1)
         self.assertTrue(claude.pedidos)
 
+    async def volume(self, frase: str, antes: Any = None) -> tuple[str, list[Any], list[Any]]:
+        """O pedido com o decidir_volume de verdade e um receiver com teto de 60%: (fala, chamadas ao HA, ao Claude)."""
+        cer, claude, ha, _ = await self.montar([msg([texto("Fica com o Claude.")])])
+        real = MapaCasa(ha, None)
+        real.mapa.entidades["media_player.denon"] = Entidade("media_player.denon", "Receiver", "Loja", "", [], "on", False,
+                                                             extra={"volume_max_painel": 0.6}, vistas=["Loja"])
+        real.mapa.areas = ["Loja"]
+        cer.ferramentas.mapa.decidir_volume, cer.ferramentas.mapa.comodo_citado = real.decidir_volume, real.comodo_citado
+        if antes is not None:
+            antes(cer)
+        r = await cer.conversar("c1", frase, FERR, "ctx")
+        return r.texto, ha.chamadas, claude.pedidos
+
+    async def test_volume_so_vai_direto_se_a_frase_for_so_isso(self) -> None:
+        # 22/12: a lista do que barrava sempre esquecia uma palavra ("fecha o portão, volume 30%" punha o som em 30 e
+        # largava o portão). Agora só age se não sobrar nada na frase. Número = direto; None = Claude
+        for frase, ficou in {
+            "volume 50%": 50, "coloca o som em 30 por cento": 30, "abaixa o som pra 20%": 20, "aumenta o volume até 50%": 50,
+            "Aumenta o volume para 50%": 50, "som baixinho": 20, "volume da TV em 30%": 30, "por favor, volume 40%": 40,
+            "volume 80%": 60, "som da loja em 30%": 30, "volume 30% agora, Walter.": 30,
+            "me deixa o som em 35%": 35, "volta o volume para 30%": 30,
+            "reduz o volume para 30%": 30, "reduza o som pra 20%": 20, "som alto": 60, "deixa o som alto": 60,
+            "som baixo": 20, "deixa o som baixo": 20,
+            # a casa pode ter uma rotina com esse nome
+            "boa noite, volume 30%": None, "bom dia, volume 30%": None, "boa tarde, volume 30%": None,
+            # outro pedido junto
+            "fecha o portão, volume 30%": None, "apaga a luz do teto, volume 30%": None, "volume 50% e apaga a luz": None,
+            "coloca a luz em 50% sem mexer no som": None, "toca um samba com volume 30%": None, "coloca um som alto": None,
+            # relativo
+            "aumenta o volume em 5%": None, "o som, aumenta em 5%": None, "reduz o volume em 10%": None,
+            "volume mais 10%": None, "acrescenta 10% no volume": None, "corta o volume em 10%": None,
+            "volume 10% pra baixo": None, "volume 10% pra cima": None, "muda o volume em 10%": None,
+            "abaixa o som dos 50% pra 30%": None,
+            # negado, reclamação ou só contando
+            "não deixa o som alto": None, "Nunca põe o volume em 50%.": None, "para de deixar o som alto": None,
+            "para o som alto": None, "Walter, para a TV, som alto": None, "chega de som alto": None,
+            "desliga o som alto": None, "abaixa esse som alto": None,
+            "O som alto.": None, "o som da TV alto": None, "o som alto, por favor": None,  # sobra de "o som tá alto" sem o "tá"
+            "o som baixo": None, "o volume da TV baixinho": None,
+            "o vizinho reclamou do som alto": None, "o volume está em 50%": None, "volume 50%?": None,
+            # para outra hora
+            "volume 50% daqui a 10 minutos": None, "volume 30% daqui 5 min": None, "volume 30% às 22 horas": None,
+            "volume 30% às 22h": None, "volume 30% às 22:30": None, "volume 30% às oito": None,
+            "som em 30% hoje à noite": None, "volume 30% amanhã": None, "volume para 30% mais tarde": None,
+            "quando o jogo acabar volume 30%": None, "assim que o jogo acabar volume 30%": None,
+            "antes de dormir volume 20%": None,
+            "volume 300%": None,  # número que não existe é erro de transcrição
+        }.items():
+            with self.subTest(frase):
+                fala, chamadas, claude = await self.volume(frase)
+                if ficou is None:
+                    self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+                else:
+                    self.assertEqual((fala, claude), (f"Volume em {ficou} por cento.", []))
+                    self.assertEqual(chamadas, [("media_player", "volume_set",
+                                                 {"entity_id": "media_player.denon", "volume_level": ficou / 100})])
+
+    async def test_volume_recusado_nao_vai_direto(self) -> None:
+        # 22/12: "não era isso" valia para os outros atalhos, não para o volume
+        fala, chamadas, claude = await self.volume("som em 50% na loja",
+                                                   lambda cer: cer.rapido.recusar("som em 50% na loja", ""))
+        self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+
+    async def test_volume_com_gatilho_da_casa_nao_vai_direto(self) -> None:
+        # 22/12: a casa combinou outra coisa para esta frase; o "%" do combinado não atrapalha a comparação
+        self.banco.lembrar("Quando eu disser som em 50% na loja, liga a sanca", "gatilho")
+        fala, chamadas, claude = await self.volume("som em 50% na loja")
+        self.assertEqual((fala, chamadas, len(claude)), ("Fica com o Claude.", [], 1))
+        fala, chamadas, _ = await self.volume("som em 40% na loja")  # outra frase: segue direto
+        self.assertEqual((fala, len(chamadas)), ("Volume em 40 por cento.", 1))
+
     async def test_aparelho_que_demora_a_avisar_o_ha_nao_engana_o_estado(self) -> None:
         cer, _, ha, _ = await self.montar([])
 
@@ -442,11 +516,6 @@ class TestNoCerebro(Base):
         self.assertEqual((r.texto, ha.chamadas), ("Pela voz não dá.", []))
 
 
-if __name__ == "__main__":
-    import unittest
-    unittest.main()
-
-
 class TestAr(Base):
     """08/12, 16:02: "coloca o ar em 24 graus" foi para o ar da loja (fora do ar) e a resposta foi "Pronto". 1.16.4."""
 
@@ -530,3 +599,106 @@ class TestAbrir(Base):
         await cer.conversar("c1", "Que horas são?", FERR, "ctx", dispositivo={"nome": "Mac"})
         r = await cer.conversar("c1", "Pode fechar o portão.", FERR, "ctx", dispositivo={"nome": "Mac"})
         self.assertEqual(r.chamadas[0]["nome"], "script__fechar_portao")
+
+
+class TestSimDepoisDaPerguntaDoPortao(Base):
+    """21/12, 17:59: "Abrir portãozinho." virou pergunta ("o sistema pediu uma confirmação"), o "Isso. Sim." foi
+    barrado ("o sistema precisa de um pedido mais claro") e a pessoa teve de pedir a terceira vez. O sim só liberava
+    a mesma ferramenta que fez a pergunta; quando a pergunta veio de outro caminho, o sim não valia."""
+
+    PORTAO = "script__abrir_portao_pedestres"
+    montar = TestNoCerebro.montar
+
+    async def com(self, *respostas: Any) -> Any:
+        cer, _, _, _ = await self.montar(list(respostas), ['{"rota": "claude"}'] * 6)
+        return cer
+
+    def pede(self, nome: str = PORTAO, args: dict[str, Any] | None = None) -> Any:
+        from test_walter import uso
+        return msg([uso("t1", nome, args or {})], "tool_use")
+
+    @staticmethod
+    def confirmar_no_mapa(cer: Any) -> None:
+        """A primeira tentativa foi por uma ferramenta nossa que exige confirmado=true no portão."""
+        original = cer.ferramentas.executar
+
+        async def executar(nome: str, args: dict[str, Any], quem: Any) -> tuple[str, bool]:
+            if nome == "servico_chamar" and not args.get("confirmado"):
+                return ("Precisa de confirmação (portão ou fechadura). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+                        "com confirmado=true.", False)
+            return await original(nome, args, quem)
+
+        cer.ferramentas.executar = executar
+
+    @staticmethod
+    def pede_pelo_mapa() -> Any:
+        from test_walter import uso
+        return msg([uso("t0", "servico_chamar", {"dominio": "script", "servico": "turn_on",
+                                             "entity_id": "script.abrir_portao_pedestres", "dados_json": "",
+                                             "confirmado": False})], "tool_use")
+
+    async def test_sim_depois_da_pergunta_de_outro_caminho_abre(self) -> None:
+        cer = await self.com(self.pede_pelo_mapa(), msg([texto("É para abrir o portãozinho de pedestres?")]),
+                             self.pede())
+        self.confirmar_no_mapa(cer)
+        r = await cer.conversar("c1", "Abrir portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir o portãozinho de pedestres?", True))
+        r = await cer.conversar("c1", "Isso. Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], self.PORTAO)
+
+    async def test_sim_libera_mesmo_com_outra_ferramenta_para_o_mesmo_pedido(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]),
+                             self.pede("HassTurnOn", {"name": "Portãozinho", "domain": ["cover"]}))
+        r = await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir o portãozinho?", True))
+        r = await cer.conversar("c1", "Isso. Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r.chamadas[0]["nome"], "HassTurnOn")
+
+    async def test_reclamacao_depois_da_pergunta_nao_abre(self) -> None:
+        # 16/12: reclamação não é "sim"
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                             msg([texto("Não entendi. Quer que eu abra o portãozinho?")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Tá burro, hein.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("Não entendi. Quer que eu abra o portãozinho?", True))
+
+    async def test_resposta_que_nao_e_sim_nao_abre(self) -> None:
+        for frase in ("Isso tá errado.", "Pode deixar.", "Ok, deixa fechado.", "Abre só quando eu chegar."):
+            with self.subTest(frase=frase):
+                cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                                     msg([texto("Tudo bem.")]))
+                await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+                r = await cer.conversar("c1", frase, FERR, "ctx", dispositivo={"nome": "Mac"})
+                self.assertEqual(r, Resposta("Tudo bem.", False))
+
+    async def test_sim_para_um_portao_nao_abre_outro(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]),
+                             self.pede("script__abrir_porta_rolo"), msg([texto("É para abrir a porta de rolo?")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir a porta de rolo?", True))
+
+    async def test_sim_para_trancar_nao_libera_abrir(self) -> None:
+        from test_walter import uso
+        cer = await self.com(msg([uso("t0", "servico_chamar", {"dominio": "lock", "servico": "lock",
+                                                                "entity_id": "lock.social", "dados_json": "",
+                                                                "confirmado": False})], "tool_use"),
+                             msg([texto("É para trancar a porta social?")]),
+                             self.pede("HassTurnOn", {"name": "Social", "domain": ["lock"]}),
+                             msg([texto("É para abrir a porta social?")]))
+        self.confirmar_no_mapa(cer)
+        await cer.conversar("c1", "Tranca a social.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Sim.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("É para abrir a porta social?", True))
+
+    async def test_nao_depois_da_pergunta_nao_abre(self) -> None:
+        cer = await self.com(self.pede(), msg([texto("É para abrir o portãozinho?")]), self.pede(),
+                             msg([texto("Tudo bem, não abro.")]))
+        await cer.conversar("c1", "Apear portãozinho.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        r = await cer.conversar("c1", "Não, não abre não.", FERR, "ctx", dispositivo={"nome": "Mac"})
+        self.assertEqual(r, Resposta("Tudo bem, não abro.", False))
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

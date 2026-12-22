@@ -17,17 +17,20 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+from aiohttp.test_utils import TestClient, TestServer
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agent.walter import acoes  # noqa: E402
-from agent.walter.cerebro import Resposta  # noqa: E402
+from agent.walter.cerebro import SEM_ID, Resposta  # noqa: E402
 from agent.walter.config import carregar  # noqa: E402
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.ferramentas import DEFINICOES, Ferramentas  # noqa: E402
 from agent.walter.ha import ListaCompras  # noqa: E402
 from agent.walter.mapa import MapaCasa  # noqa: E402
 from agent.walter.persona import montar_sistema  # noqa: E402
+from agent.walter.servidor import criar_app  # noqa: E402
 from test_mapa import ESTADOS, REGISTRO, WSFalso  # noqa: E402
 from test_walter import LUZ, Base, HAFalso, msg, texto, uso  # noqa: E402
 
@@ -102,6 +105,15 @@ class HACasa(HAFalso):
         """Como uma Fire TV: link sem app = "Abrir com"; YouTube a frio = "Quem está assistindo?" (OK escolhe o
         perfil, mas o vídeo do link se perde); dumpsys/uiautomator respondem em adb_response."""
         at = self._tv().setdefault("attributes", {})
+        if getattr(self, "descanso", False):  # descanso de tela na frente: WAKEUP tira; o link abre atrás e não aparece
+            if cmd == "input keyevent KEYCODE_WAKEUP":
+                self.descanso = "saindo"  # o descanso ainda aparece na primeira olhada depois de acordar
+            elif cmd.startswith("dumpsys window") and self.descanso == "saindo":
+                at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
+                self.descanso, self.foco = False, "com.amazon.tv.launcher/.ui.HomeActivity"
+                return
+            elif cmd.startswith("am start"):
+                return
         ok = cmd in ("input keyevent KEYCODE_DPAD_CENTER", "CENTER")
         play = cmd in ("input keyevent KEYCODE_MEDIA_PLAY_PAUSE", "PLAY_PAUSE", "input keyevent KEYCODE_MEDIA_PLAY")
         self.teclas += ["ok"] if ok else ["play"] if play else []
@@ -217,6 +229,97 @@ class TestAcoes(Base):
         self.assertEqual(self.servicos(), [])
         await asyncio.gather(*self.ferr._depois)
         self.assertEqual(self.servicos(), [("light", "turn_off")])
+
+    async def marcar(self, conversa: str, dispositivo: dict[str, str] | None, segundos: int = 600) -> Any:
+        """Pede para fechar o portão e apagar a luz daqui a pouco e devolve o cérebro, para depois dizer "para"."""
+        passo = {"atalho_id": "", "dados_json": "{}"}
+        cer, _ = await self.cerebro([msg([uso("t1", "depois_executar", {"segundos": segundos, "passos": [
+            {**passo, "dominio": "cover", "servico": "close_cover", "entity_id": "cover.portao_garagem"},
+            {**passo, "dominio": "light", "servico": "turn_off", "entity_id": "light.teto_escritorio"}]})], "tool_use"),
+            msg([texto("Marcado.")])])
+        await cer.conversar(conversa, "daqui a pouco fecha o portão e apaga a luz", [], dispositivo=dispositivo)
+        self.assertEqual(len(self.ferr._depois), 1)
+        self.addCleanup(lambda: [t.cancel() for t in self.ferr._depois])
+        return cer
+
+    async def test_para_cancela_o_que_este_aparelho_marcou_e_diz_o_que(self) -> None:
+        # 22/12: o portão marcado para fechar continuava marcado depois do "para"; cancelado, pode ter ficado aberto
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"})
+        r = await cer.conversar("c2", "Para!", [], dispositivo={"id": "d1", "nome": "Tablet"})  # outra conversa
+        self.assertEqual(r, Resposta("Tá. Cancelei o que estava marcado: Portão, Luz do teto.", False))
+        self.assertEqual(cer.diario[-1]["resposta"], r.texto)
+        await asyncio.gather(*self.ferr._depois, return_exceptions=True)
+        self.assertEqual((self.ferr._depois, self.servicos()), (set(), []))
+        r = await cer.conversar("c2", "para", [], dispositivo={"id": "d1", "nome": "Tablet"})  # não sobrou nada
+        self.assertEqual(r, Resposta("Tá.", False))
+
+    async def test_para_sem_aparelho_vale_pela_conversa(self) -> None:
+        cer = await self.marcar("c1", None)
+        self.assertEqual((await cer.conversar("c2", "para", [])).texto, "Tá.")
+        self.assertIn("Portão", (await cer.conversar("c1", "para", [])).texto)
+
+    async def test_para_de_outro_aparelho_nao_cancela(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"})
+        for outro in ({"id": "d2", "nome": "Tablet"}, None):  # dois aparelhos podem ter o mesmo nome
+            self.assertEqual(await cer.conversar("c9", "para", [], dispositivo=outro), Resposta("Tá.", False))
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+
+    async def test_pedir_silencio_nao_cancela_o_marcado(self) -> None:
+        # 22/12: "cala a boca" só quer silêncio; cancelar deixaria o portão aberto sem ninguém ter pedido
+        d1 = {"id": "d1", "nome": "Tablet"}
+        cer = await self.marcar("c1", d1)
+        for frase in ("Silêncio", "Cala a boca", "fica quieto", "quieto, Walter", "Para de falar", "Para de falar, silêncio"):
+            self.assertEqual(await cer.conversar("c1", frase, [], dispositivo=d1), Resposta("Tá.", False), frase)
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+        self.assertIn("Cancelei", (await cer.conversar("c1", "Para, cala a boca!", [], dispositivo=d1)).texto)
+        for frase in ("para", "Pare", "chega", "para com isso", "para tudo", "stop"):
+            cer = await self.marcar("c1", d1)
+            self.assertIn("Cancelei", (await cer.conversar("c1", frase, [], dispositivo=d1)).texto, frase)
+            await asyncio.gather(*self.ferr._depois, return_exceptions=True)
+
+    async def test_para_sem_aparelho_nem_conversa_nao_cancela_nada(self) -> None:
+        # 22/12: sem os dois, o servidor chama todo mundo de "sem-id": um cancelaria o que o outro marcou
+        for conversa in (SEM_ID, ""):
+            cer = await self.marcar(conversa, None)
+            async with TestClient(TestServer(criar_app(cer, "segredo"))) as c:
+                r = await (await c.post("/v1/conversa", json={"texto": "para"},
+                                        headers={"Authorization": "Bearer segredo"})).json()
+            self.assertEqual(r["texto"], "Tá.")
+            self.assertEqual((await cer.conversar(conversa, "para", [])).texto, "Tá.")
+            for t in self.ferr._depois:
+                t.cancel()
+            await asyncio.gather(*self.ferr._depois, return_exceptions=True)
+
+    async def test_nao_para_nao_cancela_o_marcado(self) -> None:
+        # 22/12: "não para" é o contrário de "para"; "não, para" é parar. Os dois continuam calando a fala
+        d1 = {"id": "d1", "nome": "Tablet"}
+        cer = await self.marcar("c1", d1)
+        for frase in ("não para", "Não pare.", "não pode parar", "não chega", "Walter, não para"):
+            self.assertEqual(await cer.conversar("c1", frase, [], dispositivo=d1), Resposta("Tá.", False), frase)
+        self.assertFalse([t for t in self.ferr._depois if t.cancelling()])
+        self.assertIn("Cancelei", (await cer.conversar("c1", "Não, para.", [], dispositivo=d1)).texto)
+
+    async def test_para_sem_nome_do_aparelho_nao_fala_o_nome_do_servico(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1"})
+        passo = {"atalho_id": "", "dominio": "light", "servico": "turn_off", "entity_id": "", "dados_json": "{}"}
+        await self.ferr.executar("depois_executar", {"segundos": 600, "passos": [passo]}, Quem(origem="d1"))
+        r = await cer.conversar("c1", "para", [], dispositivo={"id": "d1"})
+        self.assertEqual(r.texto, "Tá. Cancelei o que estava marcado: Portão, Luz do teto, uma ação sem nome.")
+
+    async def test_para_nao_interrompe_o_que_ja_comecou(self) -> None:
+        cer = await self.marcar("c1", {"id": "d1", "nome": "Tablet"}, segundos=1)
+        comecou, segue = asyncio.Event(), asyncio.Event()
+
+        async def executar(_ex: Any) -> None:
+            comecou.set()
+            await segue.wait()
+        self.ferr.acoes.executar = executar
+        await asyncio.wait_for(comecou.wait(), 5)
+        r = await cer.conversar("c1", "para", [], dispositivo={"id": "d1", "nome": "Tablet"})
+        # 22/12: só "Tá." parecia que tinha parado, e o portão fechava
+        self.assertEqual(r, Resposta("Tá. Já tinha começado e não parei: Portão, Luz do teto.", False))
+        segue.set()
+        self.assertEqual(await asyncio.gather(*self.ferr._depois), [None])
 
     async def test_depois_executar_nao_abre_portao_nem_porta_mas_fecha(self) -> None:
         def passo(dominio: str, servico: str, entidade: str) -> dict[str, str]:
@@ -466,6 +569,20 @@ class TestAcoes(Base):
         self.assertEqual(cmds.count("input keyevent KEYCODE_WAKEUP"), 1)
         primeiro_video = next(i for i, c in enumerate(cmds) if c.startswith("am start"))
         self.assertLess(cmds.index("input keyevent KEYCODE_WAKEUP"), primeiro_video, cmds)  # confere e acorda antes de abrir
+
+    async def test_descanso_de_tela_sai_antes_do_video(self) -> None:
+        # 18/12: "toca no telão alguma música no YouTube" não apareceu: o descanso de tela do Fire TV estava na frente
+        # (tela com foco, então não contava como dormindo); a pessoa teve de reclamar e só então ele acordou a tela
+        ha = HACasa(tv_disponivel=True)
+        ha.frio, ha.descanso, ha.foco = False, True, "com.amazon.bueller.photos/.daydream.ScreenSaverActivity"
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        cmds = [str(d.get("command", "")) for dm, s, d in ha.chamadas if dm == "androidtv"]
+        primeiro_video = next(i for i, c in enumerate(cmds) if c.startswith("am start"))
+        self.assertLess(cmds.index("input keyevent KEYCODE_WAKEUP"), primeiro_video, cmds)
 
     async def test_video_parado_recebe_play(self) -> None:
         ha = HACasa(tv_disponivel=True)

@@ -16,7 +16,8 @@ from .clima import QUANDO, Clima, SemPrevisao
 from .conhecer import MODOS, PERGUNTA_GUARDAR, Quem, roteiro
 from .ha import HAErro, ListaCompras
 from .habitos import automacao, desfazer_passo, passo
-from .mapa import SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, normalizar
+from .mapa import (LUGAR_INTEIRO, PORTA, SENSIVEIS_DOMINIOS, SENSIVEIS_NOMES, MapaCasa, alvos_da_acao, e_porta, normalizar,
+                   scripts_da_acao)
 from .persona import PERSONAS
 from .registro import _gravar_comodo, protegida
 from .voz import Voz
@@ -150,8 +151,8 @@ DEFINICOES: list[dict[str, Any]] = [
     {
         "name": "atalho_executar",
         "description": "Aperta um botão de painel do cliente (o mesmo efeito do toque na tela), pelo id que veio de "
-                       "mapa_buscar. Portão, porta, fechadura e alarme: confirme com a pessoa antes e só então chame com "
-                       "confirmado=true.",
+                       "mapa_buscar. Fechadura e alarme: confirme com a pessoa antes e só então chame com "
+                       "confirmado=true. Portão e porta com pedido claro: chame direto.",
         "input_schema": _obj({"id": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["id", "confirmado"]),
         "strict": True,
     },
@@ -162,7 +163,8 @@ DEFINICOES: list[dict[str, Any]] = [
                        "select_source, media_play_pause...), remote, androidtv (adb_command: teclas, abrir app ou link "
                        "do YouTube/Netflix/Spotify), light, switch, climate, cover, fan, script, scene, button, input_*, "
                        "select, number. dados_json: os dados extras em JSON (ex.: '{\"volume_level\": 0.4}') ou '{}'. "
-                       "Portão, porta, fechadura e alarme: confirme antes e use confirmado=true.",
+                       "Fechadura e alarme: confirme antes e use confirmado=true. Portão e porta com pedido claro: "
+                       "chame direto.",
         "input_schema": _obj({
             "dominio": {"type": "string"}, "servico": {"type": "string"},
             "entity_id": {"type": "string", "description": "Entidade alvo (ex.: media_player.tv_sala)."},
@@ -177,8 +179,8 @@ DEFINICOES: list[dict[str, Any]] = [
                        "dominio + servico + entity_id + dados_json (mesmas regras do servico_chamar). Para uma pausa, "
                        "dominio='esperar' e dados_json='{\"segundos\": 5}'. Aparelho desligado na tomada: ponha "
                        "primeiro o passo que liga a tomada; o Walter espera o aparelho voltar e reconecta a integração "
-                       "sozinho (pode levar até 2 minutos, em segundo plano). Portão, porta, fechadura e alarme: "
-                       "confirme antes e use confirmado=true. Use os campos que não se aplicam como string vazia.",
+                       "sozinho (pode levar até 2 minutos, em segundo plano). Fechadura e alarme: confirme "
+                       "antes e use confirmado=true. Portão e porta com pedido claro: chame direto. Use os campos que não se aplicam como string vazia.",
         "input_schema": _obj({
             "passos": {"type": "array", "items": _obj({
                 "atalho_id": {"type": "string"}, "dominio": {"type": "string"}, "servico": {"type": "string"},
@@ -260,16 +262,34 @@ DEFINICOES: list[dict[str, Any]] = [
 
 NOMES = {d["name"] for d in DEFINICOES}
 MAX_DEPOIS_S = 3600
-_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|porta(?![a-z])")
+_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + "|" + PORTA.pattern)
 _LUGAR_INTEIRO = re.compile(r"(?<![a-z])(loja|tudo)(?![a-z])")
 _ABRE = re.compile(r"open|unlock|disarm|abr|destranc|destrav|desarm|liber")
 _FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
+_ABRE_OU_LIGA = re.compile(_ABRE.pattern + r"|turn_on|toggle|press|position")
+_BOTAO_DE_FECHAR = re.compile(r"(?<![a-z])fechar?(?![a-z])")  # botão ou cena "Fechar portão": apertar não abre
 
 
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
-NAO_EXECUTOU = ("Precisa de confirmação", "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
+PEDE_CONFIRMACAO = "Precisa de confirmação"  # o cérebro lê esse começo: o sim seguinte vale para o mesmo alvo
+NAO_EXECUTOU = (PEDE_CONFIRMACAO, "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
                 "Só administradores", "Pelos satélites", "Nada no mapa", "Nada foi feito", "Não conheço",
                 "Para atualizar", "A sequência não terminou", "Ficou aguardando", "Sugestão não encontrada")
+
+# 21/12, 17:48: "quando eu mandar desligar a diretoria, precisa desligar tudo" foi guardado como "desligar tudo, sem
+# perguntar" e o Walter prometeu o que a trava do código não deixa (08/12: a fala perdeu "o ar" e a sala toda apagou).
+# Lembrança que manda pular a pergunta em "tudo", no lugar inteiro, na loja, portão, porta, fechadura ou alarme não entra.
+_PULA_PERGUNTA = re.compile(r"\bsem (?:precisar )?(?:de )?(?:me |te )?(?:pedir )?(?:pergunt|confirm)\w*"
+                            r"|\bnao (?:precisa|precisar) (?:de )?(?:me |te )?(?:pedir )?(?:pergunt|confirm)\w*"
+                            r"|\bnunca (?:me |te )?pergunt\w*|\bdireto\b")
+# "loja" e "porta" só com verbo de abrir, fechar ou desligar: "ligar o ar da loja sem perguntar a temperatura" fica
+_LUGAR_OU_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\btudo\b|\binteir[oa]\b"
+                                r"|\b(?:deslig|apag|fech|abr)\w*\b.*\b(?:loja|portas?)\b"
+                                r"|\b(?:loja|portas?)\b.*\b(?:deslig|apag|fech|abr)\w*")
+NAO_PULA_PERGUNTA = ("Nada foi feito: não guardei. Pular a pergunta em \"tudo\", na loja, portão, porta, fechadura ou "
+                     "alarme vai contra a trava de segurança: a fala às vezes chega sem uma palavra. Diga à pessoa, em uma "
+                     "frase curta, que é só falar \"tudo\" no pedido (por exemplo \"desliga tudo da diretoria\") que ele "
+                     "faz direto, e não prometa fazer sem perguntar.")
 
 SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
               "algo de todos.")
@@ -287,6 +307,8 @@ class Ferramentas:
         self.cenas_pela_voz = cenas_pela_voz  # satélite (sem usuário do HA) pode gravar cena
         self.voz: Voz | None = None  # reconhecimento de voz (1.8.0); None = desligado
         self._depois: set[asyncio.Task[None]] = set()  # o que está marcado para daqui a pouco (1.16.7)
+        # de cada marcado: de onde veio o pedido, o que é, e se já começou; para o "para" (22/12)
+        self._marcados: dict[asyncio.Task[None], tuple[str, list[str], asyncio.Event]] = {}
 
     async def executar(self, nome: str, args: dict[str, Any], quem: Quem | None = None) -> tuple[str, bool]:
         """Devolve (conteúdo para o tool_result, é_erro). `quem` é atualizado quando a pessoa se identifica."""
@@ -303,7 +325,7 @@ class Ferramentas:
 
     def _identidade(self, quem: Quem, motivo: str) -> str | None:
         """Portão, porta, fechadura e alarme: só com a identidade confirmada, se a casa exigir (1.8.0)."""
-        if self.voz is None:
+        if self.voz is None or motivo == LUGAR_INTEIRO:  # 22/12: abrir e fechar a loja confere a frase, não a pessoa
             return None
         return self.voz.bloqueio(quem.voz, bool(quem.ha_user_id), motivo)
 
@@ -320,6 +342,10 @@ class Ferramentas:
                 return "O reconhecimento de voz está desligado nesta casa. Dá para ligar nas opções do add-on PureHome."
             return self.voz.iniciar(quem.voz, quem.pessoa_id, ha_user=bool(quem.ha_user_id))
         if nome == "memoria_lembrar":
+            t = normalizar(str(a.get("texto", "")))
+            if _PULA_PERGUNTA.search(t) and _LUGAR_OU_SENSIVEL.search(t):
+                log.info("Walter: lembrança que pula a pergunta em algo sensível não foi guardada.")
+                return NAO_PULA_PERGUNTA
             pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
             m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)
             quem.ultima_lembranca = m.id
@@ -387,10 +413,8 @@ class Ferramentas:
             return json.dumps(luzes, ensure_ascii=False)
         if nome in ("atalho_executar", "servico_chamar") and self._abre_video_ou_app(nome, a):
             # abrir vídeo ou app só pelo executor: põe o pacote, passa dos diálogos e confere se está tocando
-            bruto = {"atalho_id": str(a.get("id", "")) if nome == "atalho_executar" else "",
-                     **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}
             log.info("Walter: %s abre vídeo/app; indo pelo executor (pacote, diálogos e conferência).", nome)
-            return await self._acoes_executar({"passos": [bruto], "confirmado": a.get("confirmado", False)}, quem)
+            return await self._acoes_executar({"passos": self._brutos(nome, a), "confirmado": a.get("confirmado", False)}, quem)
         if nome in ("mapa_buscar", "atalho_executar", "servico_chamar"):
             return await self._mapa(nome, a, quem)
         if nome == "acoes_executar":
@@ -421,7 +445,7 @@ class Ferramentas:
             if atalho is None:
                 raise ValueError("Atalho não encontrado. Use mapa_buscar para achar o id certo.")
             dominio, servico, dados = atalho.dominio, atalho.servico, dict(atalho.dados)
-            rotulo = f"o botão '{atalho.nome}'"
+            rotulo, botao = f"o botão '{atalho.nome}'", atalho.nome
             livre = False
         else:
             dominio, servico = str(a.get("dominio", "")).strip(), str(a.get("servico", "")).strip()
@@ -433,12 +457,12 @@ class Ferramentas:
                 raise ValueError("dados_json precisa ser um objeto JSON.")
             if str(a.get("entity_id", "")).strip():
                 dados["entity_id"] = str(a["entity_id"]).strip()
-            rotulo, livre = f"{dominio}.{servico}", True
-        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis())
+            rotulo, botao, livre = f"{dominio}.{servico}", "", True
+        veredito, motivo = self.mapa.checar(dominio, servico, dados, livre, self.mapa.adb_dos_paineis(), botao)
         if veredito == "negado":
             raise ValueError(motivo)
         if veredito == "confirmar" and not a.get("confirmado"):
-            return (f"Precisa de confirmação ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+            return (f"{PEDE_CONFIRMACAO} ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
                     "com confirmado=true.")
         if veredito == "confirmar":
             barrado = self._identidade(quem or Quem(), motivo)
@@ -447,6 +471,62 @@ class Ferramentas:
         await self.mapa.ha.servico(dominio, servico, dados)
         log.info("Walter acionou %s (%s.%s)", rotulo, dominio, servico)
         return f"Feito: {rotulo} foi acionado."
+
+    @staticmethod
+    def _brutos(nome: str, a: dict[str, Any]) -> list[dict[str, Any]]:
+        """Os passos do pedido no formato do acoes_executar, seja qual for a ferramenta."""
+        if nome in ("atalho_executar", "servico_chamar"):
+            return [{"atalho_id": str(a.get("id", "")) if nome == "atalho_executar" else "",
+                     **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}]
+        return [p for p in a.get("passos") or [] if isinstance(p, dict)]
+
+    def passos_do_pedido(self, nome: str, args: dict[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
+        """O que o pedido roda, abre ou liga, no formato que as travas do Assist já entendem (22/12): script vira
+        `script__<nome>`; abrir, ligar ou apertar vira HassTurnOn; o resto, só se o mapa pede confirmação, HassTurnOff.
+        Luz e TV ficam de fora. O terceiro item diz o que confirmar: "abrir" ou "fechar" (porta, portão ou lugar
+        inteiro), "outro" (fechadura, alarme, parar a porta) ou "" (nada). aliases: os outros nomes (apelidos, botão)."""
+        if self.acoes is None or nome not in ("atalho_executar", "servico_chamar", "acoes_executar", "depois_executar"):
+            return []
+        try:
+            passos, _ = self.acoes.montar(self._brutos(nome, args))
+        except (ValueError, TypeError):
+            return []  # pedido recusado: a própria ferramenta devolve o erro, sem executar nada
+        saida: list[tuple[str, dict[str, Any], str]] = []
+
+        def confirmar(p: Passo, dados: dict[str, Any], sentido: str) -> str:
+            tranca = p.dominio in SENSIVEIS_DOMINIOS or str(dados.get("entity_id", "")).split(".")[0] in SENSIVEIS_DOMINIOS
+            livre = self.mapa.checar(p.dominio, p.servico, dados, False, botao=p.botao)[0] == "ok"
+            return "" if livre else "outro" if tranca else sentido
+        for p in passos:
+            ents, largos = alvos_da_acao(p.dados)
+            scripts = scripts_da_acao(p.dominio, p.servico, ents)
+            for e in scripts:
+                info = self.mapa.mapa.entidades.get(e)  # "Abrir loja" é o script.ligar_loja: o nome conta (22/12)
+                texto = normalizar(" ".join([e, p.botao, *([info.nome, *info.apelidos] if info else ())]))
+                sentido = "abrir" if _ABRE.search(texto) else "fechar" if _FECHA.search(texto) else "outro"
+                saida.append((e.replace("script.", "script__", 1), {"aliases": [p.botao]} if p.botao else {},
+                              confirmar(p, {"entity_id": e}, sentido)))
+            abre = _ABRE_OU_LIGA.search(p.servico)
+            sentido = "abrir" if abre else "fechar" if _FECHA.search(p.servico) else "outro"
+            for e in ents:
+                info, dominio = self.mapa.mapa.entidades.get(e), e.split(".")[0]
+                texto = normalizar(f"{e} {info.nome if info else ''} {p.botao}")
+                outros = [*(info.apelidos if info else ()), *([p.botao] if p.botao else ())]
+                if e in scripts or dominio in ("light", "media_player", "script"):
+                    continue
+                botao_de_fechar = abre and _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")
+                qual = confirmar(p, {"entity_id": e}, "fechar" if botao_de_fechar else sentido)
+                if (abre and not botao_de_fechar) or qual:
+                    saida.append(("HassTurnOn" if abre and not botao_de_fechar else
+                                  "HassStopMoving" if qual == "outro" else "HassTurnOff", {  # parar não é fechar
+                        "name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
+                        "device_class": [info.classe] if info else [], **({"aliases": outros} if outros else {})}, qual))
+            if largos:  # só botão de painel chega aqui: área inteira, como o "liga tudo na garagem" do Assist
+                qual = confirmar(p, {"area_id": largos}, sentido)
+                if abre or qual:
+                    saida.append(("HassTurnOn" if abre else "HassTurnOff", {
+                        "area": largos, "domain": [] if p.dominio == "homeassistant" else [p.dominio]}, qual))
+        return saida
 
     def _abre_video_ou_app(self, nome: str, a: dict[str, Any]) -> bool:
         """'am start'/'monkey' na TV, ou botão de painel que abre o YouTube."""
@@ -481,7 +561,7 @@ class Ferramentas:
         await self.mapa.atualizar()
         passos, confirmar = self.acoes.montar([p for p in a.get("passos") or [] if isinstance(p, dict)])
         if confirmar and not a.get("confirmado"):
-            return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
+            return (f"{PEDE_CONFIRMACAO} ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
                     "sim, chame de novo com confirmado=true.")
         if confirmar:
             barrado = self._identidade(quem, confirmar[0])
@@ -529,8 +609,9 @@ class Ferramentas:
         for p in passos:
             entidades = [self.mapa.mapa.entidades.get(e) for e in p.entidades]
             texto = normalizar(" ".join([p.servico, p.rotulo, *p.entidades, *(e.nome for e in entidades if e)]))
-            sensivel = (p.dominio in SENSIVEIS_DOMINIOS or bool(_SENSIVEL.search(texto))
-                        or any(e is not None and e.classe in ("garage", "gate", "door") for e in entidades))
+            sensivel = p.dominio in SENSIVEIS_DOMINIOS or any(
+                e_porta(i, e.classe if e else "", *([e.nome, *e.apelidos] if e else ()), p.botao)
+                for i, e in zip(p.entidades, entidades)) or (not entidades and bool(_SENSIVEL.search(texto)))
             if sensivel and (_ABRE.search(texto) or not _FECHA.search(texto)):
                 return ("Nada foi marcado: abrir portão, porta, fechadura ou desarmar alarme com atraso não é permitido; "
                         "abrir é só na hora, com a pessoa pedindo. Explique isso em uma frase curta.")
@@ -541,8 +622,11 @@ class Ferramentas:
         ex = Execucao(passos)
         frase, pid = quem.pedido, quem.pessoa_id
 
+        comecou = asyncio.Event()
+
         async def rodar() -> None:
             await asyncio.sleep(seg)
+            comecou.set()  # daqui em diante o "para" não corta no meio
             log.info("Depois: passaram %d s; executando %s", seg, ", ".join(p.rotulo for p in passos))
             await self.acoes.executar(ex)
             if ex.erro or ex.falhas:
@@ -551,9 +635,29 @@ class Ferramentas:
         t = asyncio.create_task(rodar())
         self._depois.add(t)
         t.add_done_callback(self._depois.discard)
+        # o "para" fala isto em voz alta: o nome do aparelho, nunca "cover.close_cover"
+        nomes = self.mapa.mapa.entidades
+        self._marcados[t] = (quem.origem, [r for p in passos if p.dominio != "esperar" for r in (
+            [p.rotulo] if p.botao else [nomes[e].nome if e in nomes else "uma ação sem nome"
+                                        for e in p.entidades or [p.rotulo]])], comecou)
+        t.add_done_callback(lambda feito: self._marcados.pop(feito, None))
         log.info("Depois: marcado para daqui a %d s: %s", seg, ", ".join(p.rotulo for p in passos))
         return (f"Marcado: daqui a {seg} segundos o Walter executa sozinho ({len(passos)} passo(s)). Ainda NÃO foi feito: "
                 "diga em uma frase curta o que vai acontecer e em quanto tempo.")
+
+    def cancelar_marcados(self, origem: str) -> tuple[list[str], list[str]]:
+        """Desmarca o que este aparelho (ou conversa) deixou para depois e ainda não começou. Devolve (o que cancelou, o
+        que já tinha começado e segue) (22/12)."""
+        cancelou: list[str] = []
+        andando: list[str] = []
+        for t, (de, oque, comecou) in list(self._marcados.items()):
+            if origem and de == origem:
+                if comecou.is_set():
+                    andando += oque
+                elif t.cancel():
+                    del self._marcados[t]
+                    cancelou += oque
+        return list(dict.fromkeys(cancelou)), list(dict.fromkeys(andando))
 
     async def _cena_gravar(self, a: dict[str, Any], quem: Quem) -> str:
         if self.acoes is None:
@@ -669,7 +773,7 @@ class Ferramentas:
             d = desfazer_passo(p)
             if d is None or self.mapa.checar(*d, False, self.mapa.adb_dos_paineis())[0] != "ok":
                 return False
-            # o mapa não pega "porta de rolo" nem script de loja ou de "tudo": rotina nunca mexe neles (12/12)
+            # o mapa não pega luz da porta nem script de "tudo" ou das luzes da loja: rotina nunca mexe neles (12/12)
             alvo = normalizar(str(d[2].get("entity_id") or ""))
             if _SENSIVEL.search(alvo) or (d[0] == "script" and _LUGAR_INTEIRO.search(alvo)):
                 return False

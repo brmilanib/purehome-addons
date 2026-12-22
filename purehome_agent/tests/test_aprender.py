@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.walter.aprender import aprender, e_preferencia, ler_gatilho  # noqa: E402
+from agent.walter.aprender import aprender, e_preferencia, ler_gatilho, texto_combinados  # noqa: E402
 from agent.walter.conhecer import Quem  # noqa: E402
 from agent.walter.persona import montar_sistema  # noqa: E402
 from test_walter import Base, _contexto_do_pedido, msg, texto, uso  # noqa: E402
@@ -43,6 +43,44 @@ class TestDetector(unittest.TestCase):
 
 
 class TestAprender(Base):
+    def test_combinado_sensivel_nao_e_guardado_nem_disparado(self) -> None:
+        # achado da revisão de 17/12 (regras 1 e 2): "quando eu disser tchau, fecha a loja" virava combinado que o
+        # Walter fazia "sem perguntar" ao ouvir só "tchau"
+        for frase in ("quando eu disser 'tchau', fecha a loja", "quando eu falar boa noite, você apaga tudo",
+                      "sempre que eu disser 'cheguei', abre o portão",
+                      "nunca mais me pergunta antes de abrir o portão", "sempre que eu sair, ativa o alarme"):
+            self.assertIn("não guardei", aprender(self.banco, frase, None, "", None).linhas[0], frase)
+        self.assertEqual(self.banco.buscar(), [])
+        # o que não mexe em nada sensível continua sendo aprendido
+        self.assertIsNotNone(aprender(self.banco, "quando eu disser 'cinema', acende só os LEDs", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "prefiro que você não fale da loja", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "o letreiro fica aceso na loja", None, "", None).guardada)
+        self.assertIsNotNone(aprender(self.banco, "quando eu disser 'cinema', me fala se a loja tá fechada", None, "",
+                                      None).guardada)  # fala da loja, mas não manda mexer nela
+        # gravado antes desta trava: não dispara nem vai ao modelo como "siga sempre"
+        velho = self.banco.lembrar('Quando alguém da casa disser "tchau": fecha a loja', "gatilho", None)
+        self.assertEqual(aprender(self.banco, "tchau", None, "", None).linhas, [])
+        self.assertNotIn("tchau", texto_combinados(self.banco.combinados(None), ""))
+        self.assertIn("cinema", texto_combinados(self.banco.combinados(None), ""))
+        # combinado da casa que não é frase curta (fechar loja também desliga o backlight) continua valendo
+        self.banco.esquecer([velho.id])
+        self.banco.lembrar("Ao fechar a loja (script Fechar loja), também desligar o backlight da loja.", "gatilho", None)
+        self.assertIn("backlight", texto_combinados(self.banco.combinados(None), ""))
+
+    def test_a_loja_so_trava_quando_e_ela_que_o_verbo_mexe(self) -> None:
+        # 22/12: "liga as luzes da loja" era recusado, e o combinado já guardado parava de valer, só pela palavra "loja"
+        for acao, guarda in (("liga as luzes da loja", True), ("liga o ar da loja", True), ("apaga o letreiro da loja", True),
+                             ("fecha a loja", False), ("desliga a loja", False), ("abre a loja", False),
+                             ("apaga a loja toda", False), ("fecha toda a loja", False), ("encerra a nossa loja", False),
+                             ("fecha logo a loja", False), ("desliga tudo da loja", False), ("abre a porta da loja", False)):
+            with self.subTest(acao):
+                a = aprender(self.banco, f"quando eu disser 'cheguei', {acao}", None, "", None)
+                self.assertEqual(a.guardada is not None, guarda)
+                self.banco.esquecer([m.id for m in self.banco.buscar()])
+                self.banco.lembrar(f'Quando alguém da casa disser "cheguei": {acao}', "gatilho", None)
+                self.assertEqual(bool(aprender(self.banco, "cheguei", None, "", None).linhas), guarda)
+                self.banco.esquecer([m.id for m in self.banco.buscar()])
+
     async def test_correcao_guardada_sem_o_modelo_chamar_a_ferramenta(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno", ha_user_id="u-bruno")
         cer, falso = await self.cerebro([msg([texto("Combinado, vou ser breve.")]), msg([texto("Liguei.")])])
@@ -90,6 +128,12 @@ class TestAprender(Base):
         ctx = _contexto_do_pedido(falso.pedidos[0])
         self.assertIn("Mudanças que já foram pedidas e feitas nesta casa", ctx)
         self.assertEqual(ctx.count("também desliga Backlight"), 1)  # só no bloco fixo, não repetida nas recentes
+
+    def test_mudanca_de_uma_pessoa_nao_vira_memoria_fixa_de_todos(self) -> None:
+        # o modelo pode gravar "mudanca" com escopo pessoa; o bloco fixo entra no contexto de todo mundo
+        casa = self.banco.lembrar("A cena Fechar loja também desliga Backlight (incluído por voz).", "mudanca", None)
+        self.banco.lembrar("Desligar a TV junto com a luz do quarto.", "mudanca", 7)
+        self.assertEqual([x.id for x in self.banco.mudancas()], [casa.id])
 
     def test_inclusao_antiga_vira_mudanca(self) -> None:
         from agent.walter.banco import Banco
@@ -147,6 +191,18 @@ class TestAprender(Base):
         ap = aprender(self.banco, "esquece isso", bruno.id, "Bruno", m.id)
         self.assertNotIn("samba", ap.linhas[0])
 
+    async def test_apaga_sozinho_e_luz_nao_esquecer(self) -> None:
+        # achado da revisão de 18/12: "apaga aí" (pedido de luz) caía no "esquece isso" e apontava a última lembrança
+        m = self.banco.lembrar("O portão é o da esquerda", "fato")
+        for frase in ("Apaga aí.", "apaga", "Apague isso", "pode apagar aí"):
+            ap = aprender(self.banco, frase, None, "", m.id)
+            self.assertFalse(any("esquerda" in x or "esqueça" in x for x in ap.linhas), (frase, ap.linhas))
+        for frase in ("apaga o que eu disse", "Apaga isso da memória", "esquece aí", "desconsidera isso",
+                      "pode apagar o que eu disse", "apaga isso aí da tua memória", "apaga da memória o que eu falei",
+                      "apaga essa lembrança"):
+            ap = aprender(self.banco, frase, None, "", m.id)
+            self.assertTrue(any("esquerda" in x for x in ap.linhas), (frase, ap.linhas))
+
     async def test_o_que_voce_sabe_de_mim(self) -> None:
         bruno = self.banco.salvar_pessoa("Bruno")
         ana = self.banco.salvar_pessoa("Ana")
@@ -201,6 +257,46 @@ class TestPessoaNova(Base):
         s = montar_sistema("walter")
         self.assertIn("viram preferência permanente sem a pessoa pedir \"lembra\"", s)
         self.assertIn("O bloco \"Combinados\" vale sempre", s)
+
+
+class TestSoAAcaoConta(Base):
+    def test_i9_a_condicao_nao_e_a_acao(self) -> None:
+        # 22/12: "sempre que eu fechar a loja" é quando, não o que fazer
+        from agent.walter.aprender import NAO_COMBINO, aprender
+        for frase, guarda in (("Sempre que eu fechar a loja, desliga o backlight também.", True),
+                              ("Desliga o backlight sempre que eu fechar a loja.", True),
+                              ("Sempre que eu sair, fecha a loja.", False), ("Fecha a loja sempre que eu sair.", False),
+                              ("Sempre que eu sair fecha a loja.", False),
+                              ("A partir de agora, sempre que eu chegar abre o portão.", False)):
+            linhas = aprender(self.banco, frase, None, "", None).linhas
+            self.assertEqual(linhas != [NAO_COMBINO], guarda, frase)
+
+
+class TestLembrarQuePulaPergunta(Base):
+    """21/12, 17:48: "quando eu mandar desligar a diretoria, precisa desligar tudo" virou a lembrança "desligar tudo,
+    sem perguntar" e o Walter prometeu o que a trava não deixa. Esse tipo de lembrança não é guardado."""
+
+    async def lembrar(self, t: str) -> str:
+        c, erro = await self.ferr.executar("memoria_lembrar", {"texto": t, "categoria": "preferencia", "escopo": "casa"},
+                                           Quem())
+        self.assertFalse(erro)
+        return c
+
+    async def test_pular_pergunta_em_tudo_ou_sensivel_nao_guarda(self) -> None:
+        for t in ('Quando eu disser "desligar a diretoria", é para desligar tudo da diretoria, sem perguntar.',
+                  "Pode abrir o portão sem confirmar.", "Fechar a loja não precisa perguntar.",
+                  "Desligar a sala inteira sem confirmação.", "Desligar tudo sem me perguntar.",
+                  "Desliga tudo da diretoria sem precisar perguntar.", "Abrir o portão direto.",
+                  "Nunca pergunte antes de fechar a loja."):
+            with self.subTest(t=t):
+                self.assertTrue((await self.lembrar(t)).startswith("Nada foi feito"))
+        self.assertEqual(self.banco.buscar(limite=10), [])
+
+    async def test_outras_lembrancas_continuam(self) -> None:
+        for t in ("Ligar a luz da sala sem perguntar a cor.", "O portão é o da esquerda.", "Prefere tudo em 23 graus.",
+                  "Ligar o ar da loja sem perguntar a temperatura."):
+            with self.subTest(t=t):
+                self.assertTrue((await self.lembrar(t)).startswith("Guardado"))
 
 
 if __name__ == "__main__":
