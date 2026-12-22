@@ -39,11 +39,14 @@ CONFERIR_APP_S = 5.0      # depois de abrir um link na TV, espera isto e confere
 COMANDO_FOCO = "dumpsys window | grep mCurrentFocus"
 COMANDO_MIDIA = 'dumpsys media_session | grep -E "package=|state=PlaybackState|description="'
 COMANDO_TELA = "uiautomator dump /dev/tty"
+COMANDO_ACORDAR = "input keyevent KEYCODE_WAKEUP"  # tira o descanso de tela; com a tela acordada não faz nada
 TENTATIVAS_TOCAR = 4
 ESPERA_PERFIL_S = 3.0
 ESPERA_ACORDAR_S = 10.0   # Fire TV saindo do descanso (telão acabou de ligar): sem janela em foco por uns segundos
 ACORDAR_MAX = 2
 FOCO_NULO = re.compile(r"mCurrentFocus=null")
+# descanso de tela ainda na frente logo depois do WAKEUP (Fire TV: "bueller"; Android: DreamActivity)
+DESCANSO = re.compile(r"dream|screen_?saver|bueller", re.I)
 # tela de escolher a conta do YouTube (aparece quando o app abre a frio)
 # outros diálogos que aparecem logo depois de ligar a TV e saem com OK (ex.: Fire TV sem controle pareado)
 AVISO_OK = re.compile(r"detectar o seu controle|detectar seu controle|controle remoto nao|couldn.?t detect your remote|"
@@ -255,7 +258,7 @@ class Acoes:
                     acordou += 1
                     log.info("Walter: %s ainda acordando (sem tela em foco); acordando e abrindo de novo.", tv)
                     await self.ha.servico("androidtv", "adb_command",
-                                          {"entity_id": tv, "command": "input keyevent KEYCODE_WAKEUP"})
+                                          {"entity_id": tv, "command": COMANDO_ACORDAR})
                     await asyncio.sleep(ESPERA_ACORDAR_S)
                     await self.ha.servico(passo.dominio, passo.servico, passo.dados)
                     continue
@@ -336,23 +339,24 @@ class Acoes:
         return False
 
     async def esperar_acordar(self, tv: str) -> None:
-        """17/12: Fire TV/Android TV demora a acordar depois que o telão liga, e nesse meio tempo não tem tela em foco.
-        Confere antes de abrir o vídeo: dormindo, manda acordar e espera responder (vale para qualquer casa)."""
+        """Antes de abrir o vídeo: manda acordar (tira o descanso de tela, 18/12) e, se ainda não há tela em foco (Fire TV
+        acabando de ligar, 17/12), espera responder. Vale para qualquer casa."""
         if await self._indisponivel(tv):
             return  # desligado na tomada: quem espera é o preparar
-        fim, acordou = time.monotonic() + ESPERA_ACORDAR_S * 3, False
+        # 18/12: o descanso de tela ficou na frente e o vídeo não apareceu (a tela tinha foco, então não contava como
+        # dormindo). WAKEUP tira o descanso de tela e não faz nada com a tela já acordada: vai sempre, antes de olhar
+        try:
+            await self.ha.servico("androidtv", "adb_command", {"entity_id": tv, "command": COMANDO_ACORDAR})
+        except HAErro as e:
+            log.warning("Walter: acordar %s falhou (%s); abrindo assim mesmo.", tv, e)
+        fim = time.monotonic() + ESPERA_ACORDAR_S * 3
         while True:
             try:
                 foco = await self._adb(tv, COMANDO_FOCO)
             except HAErro:
                 return
-            if not FOCO_NULO.search(foco):
+            if not FOCO_NULO.search(foco) and not DESCANSO.search(foco):
                 return
-            if not acordou:
-                log.info("Walter: %s ainda dormindo; acordando antes de abrir.", tv)
-                await self.ha.servico("androidtv", "adb_command",
-                                      {"entity_id": tv, "command": "input keyevent KEYCODE_WAKEUP"})
-                acordou = True
             if time.monotonic() >= fim:
                 log.warning("Walter: %s não acordou em %.0f s; abrindo assim mesmo.", tv, ESPERA_ACORDAR_S * 3)
                 return

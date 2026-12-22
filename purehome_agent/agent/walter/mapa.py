@@ -50,6 +50,15 @@ VIDEO = re.compile(r"youtube|\bvideo\b|\bclipe\b|\bshow\b")
 LUZES_PEDIDO = re.compile(r"\bleds?\b|\bluz\b|\bluzes\b|\bfitas?\b|\blampadas?\b")
 # 16/12: "o som tá um pouquinho alto" é reclamação e "mais alto" é um degrau; nenhum dos dois é o nível "alto" (75%)
 VOLUME_RELATIVO = re.compile(r"\b(ta|tava|esta|estava|ficou|acha|acho|muito|demais|mais|menos|pouco|pouquinho)\b")
+# 18/12: "aumenta o volume no 5%" foi para 5% (estava em ~30): com verbo de subir ou baixar, o número é quanto muda.
+# "aumenta para/pra/até 50" continua sendo o valor final
+PEDIDO_VOLUME = re.compile(r"\bvolume\b|\bsom\b")
+# só o pedido (imperativo), perto de "volume/som": "aumentou demais o volume, deixa em 20%" é valor final
+SUBIR = re.compile(r"\b(?:aumenta|aumente|aumentar|sobe|suba|subir)\b(?:\s+\S+){0,3}?\s+(?:volume|som)\b")
+BAIXAR = re.compile(r"\b(?:abaixa|abaixe|abaixar|baixa|baixe|baixar|diminui|diminua|diminuir|desce|desca|descer)\b"
+                    r"(?:\s+\S+){0,3}?\s+(?:volume|som)\b")
+NUMERO_VOLUME = re.compile(r"\b(\d{1,3})\s*(?:%|por cento|pontos?\b)")
+VALOR_FINAL = re.compile(r"\b(?:para|pra|pro|ate|ao|a|deixa\s+em|fica\s+em)\s+(?:uns\s+|umas\s+|tipo\s+|cerca\s+de\s+)?\d")  # "pra uns 10%"
 NIVEIS_VOLUME = ((r"\bbaixinho\b|\bbaixo\b", 20), (r"\bmedio\b|\bmeio\b", 50), (r"\balto\b|\baltinho\b", 75))
 _GENERICAS = {"youtube", "media", "player", "script", "botao", "painel", "casa", "the", "tela", "telas", "tvs", "ligar",
               "abrir", "fire"}
@@ -494,10 +503,22 @@ class MapaCasa:
             return no_comodo[0]
         return barras[0] if len(barras) == 1 and not no_comodo else None
 
-    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
-        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível."""
+    @staticmethod
+    def delta_volume(texto: str) -> int | None:
+        """'Aumenta o volume 5%' / 'baixa o som em 10 pontos': quantos pontos mudar (positivo ou negativo). None se não é
+        pedido relativo com número ('aumenta pra 50%' é valor final)."""
         t = normalizar(texto)
-        if not re.search(r"\bvolume\b|\bsom\b", t):
+        sobe, desce = SUBIR.search(t), BAIXAR.search(t)
+        n = NUMERO_VOLUME.search(t)
+        if not PEDIDO_VOLUME.search(t) or not (sobe or desce) or n is None or VALOR_FINAL.search(t):
+            return None
+        return int(n.group(1)) if sobe else -int(n.group(1))
+
+    def decidir_volume(self, texto: str, area: str = "") -> tuple[str, float, int] | None:
+        """'Volume médio/baixinho/alto' ou 'volume N por cento': (barra, valor, percentual). None sem barra ou sem nível,
+        e None no pedido relativo com número (quem trata é delta_volume)."""
+        t = normalizar(texto)
+        if not PEDIDO_VOLUME.search(t) or self.delta_volume(texto) is not None:
             return None
         n = re.search(r"\b(\d{1,3})\s*(%|por cento)", t)
         pct = int(n.group(1)) if n else (None if VOLUME_RELATIVO.search(t) else

@@ -102,6 +102,15 @@ class HACasa(HAFalso):
         """Como uma Fire TV: link sem app = "Abrir com"; YouTube a frio = "Quem está assistindo?" (OK escolhe o
         perfil, mas o vídeo do link se perde); dumpsys/uiautomator respondem em adb_response."""
         at = self._tv().setdefault("attributes", {})
+        if getattr(self, "descanso", False):  # descanso de tela na frente: WAKEUP tira; o link abre atrás e não aparece
+            if cmd == "input keyevent KEYCODE_WAKEUP":
+                self.descanso = "saindo"  # o descanso ainda aparece na primeira olhada depois de acordar
+            elif cmd.startswith("dumpsys window") and self.descanso == "saindo":
+                at["adb_response"] = f"  mCurrentFocus=Window{{1a2b u0 {self.foco}}}"
+                self.descanso, self.foco = False, "com.amazon.tv.launcher/.ui.HomeActivity"
+                return
+            elif cmd.startswith("am start"):
+                return
         ok = cmd in ("input keyevent KEYCODE_DPAD_CENTER", "CENTER")
         play = cmd in ("input keyevent KEYCODE_MEDIA_PLAY_PAUSE", "PLAY_PAUSE", "input keyevent KEYCODE_MEDIA_PLAY")
         self.teclas += ["ok"] if ok else ["play"] if play else []
@@ -466,6 +475,20 @@ class TestAcoes(Base):
         self.assertEqual(cmds.count("input keyevent KEYCODE_WAKEUP"), 1)
         primeiro_video = next(i for i, c in enumerate(cmds) if c.startswith("am start"))
         self.assertLess(cmds.index("input keyevent KEYCODE_WAKEUP"), primeiro_video, cmds)  # confere e acorda antes de abrir
+
+    async def test_descanso_de_tela_sai_antes_do_video(self) -> None:
+        # 18/12: "toca no telão alguma música no YouTube" não apareceu: o descanso de tela do Fire TV estava na frente
+        # (tela com foco, então não contava como dormindo); a pessoa teve de reclamar e só então ele acordou a tela
+        ha = HACasa(tv_disponivel=True)
+        ha.frio, ha.descanso, ha.foco = False, True, "com.amazon.bueller.photos/.daydream.ScreenSaverActivity"
+        self.montar(ha)
+        quem = Quem()
+        await self.ferr.executar("acoes_executar", {"passos": PASSOS[1:2], "confirmado": False}, quem)
+        await self.esperar_fundo()
+        self.assertEqual(quem.ultima_sequencia.confirmados, ["tocando no YouTube: Vídeo de teste"])
+        cmds = [str(d.get("command", "")) for dm, s, d in ha.chamadas if dm == "androidtv"]
+        primeiro_video = next(i for i, c in enumerate(cmds) if c.startswith("am start"))
+        self.assertLess(cmds.index("input keyevent KEYCODE_WAKEUP"), primeiro_video, cmds)
 
     async def test_video_parado_recebe_play(self) -> None:
         ha = HACasa(tv_disponivel=True)
