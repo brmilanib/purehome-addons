@@ -457,6 +457,8 @@ class TestFerramentasProprias(Base):
 class TestRevisao(TestFerramentasProprias):
     """Achados da revisão de 22/12, com a frase que reproduziu cada um. Só os testes daqui (os da mãe já rodam lá)."""
 
+    apelidos_portal: Any = {}
+
     def ferramentas(self, *nomes: str) -> list[dict[str, Any]]:
         return [{"name": n, "description": "", "input_schema": {"type": "object", "properties": {}}} for n in nomes]
 
@@ -470,6 +472,7 @@ class TestRevisao(TestFerramentasProprias):
             roteiro += [msg([texto(passo)])] if isinstance(passo, str) else [
                 msg([uso(f"t{i}", *passo)], "tool_use"), msg([texto("É isso?")])]
         cer, self.claude = await self.cerebro(roteiro)
+        cer.casa.apelidos_portal = self.apelidos_portal
         disp = {"id": aparelho, "nome": aparelho} if aparelho else None
         for frase, _ in trocas:
             self.ha.chamadas.clear()
@@ -679,21 +682,63 @@ class TestRevisao(TestFerramentasProprias):
         ("N6", "um", [("oi", "Quer que eu feche a loja quando você sair?")], "sim", "loja", False),
         ("N6", "um", [("oi", "Você quer fechar a loja mais tarde?")], "sim", "loja", False),
         ("N6", "um", [("oi", "Quer que eu feche a loja?")], "sim", "loja", True),
+        *(("R1", "um", [("Bicha isso", q)], f, a, roda) for q in ("loja", "É para fechar a loja?") for a in ("loja", "lojaA")
+          for f, roda in (("pode fechar, só a porta de rolo", False), ("pode fechar, mas só a porta", False),
+                          ("pode fechar, só a cortina", False), ("pode fechar, apenas a porta mesmo", False),
+                          ("pode fechar, só a loja", True), ("pode fechar, só um minuto", True),
+                          ("pode fechar somente a loja", True))),
+        ("R1", "um", [("oi", "Quer que eu abra o portão social?")], "pode abrir, só a cortina", "social", False),
+        ("R1", "um", [("oi", "Quer que eu abra o portão social?")], "pode abrir, só o portão social", "social", True),
+        *(("R2", "um", [(p, "Quer que eu feche?")], "sim", a, roda) for a in ("loja", "lojaA") for p, roda in (
+            ("a loja está com a janela aberta", False), ("fecha a loja", True), ("dá pra fechar a loja?", True))),
+        *(("R3", "um", [], f, "loja", False) for f in ("nem o gerente pode fechar a loja", "nunca mais pode fechar a loja",
+                                                       "não, nem o gerente pode fechar a loja")),
+        *(("R4", "um", [], f, "roloA", False) for f in (
+            "abre a porta do banheiro", "abre a cortina", "abre a janela, estou na porta de rolo", "abre o portão")),
+        *(("R4", "um", [], f, a, False) for a in ("socialA", "socialN") for f in (
+            "abre o portão azul", "abre o portão da garagem", "abre a cortina")),
+        *(("R4", "um", [], f, "roloA", True) for f in (
+            "abre a porta", "abre a porta da loja", "abre a porta aí", "sobe a porta de rolo", "libera a porta de rolo",
+            "abre pra mim a porta", "abre", "abre a porta e a luz", "abre a porta toda", "abre a porta inteira",
+            "abre a porta até a metade", "abre a porta bem rápido", "abre a porta hoje mais cedo")),
+        *(("R4", "um", [], f, a, True) for a in ("socialA", "socialN") for f in ("abre o portão", "abre o portão social")),
+        ("R4", "dois", [], "abre o portão da garagem", "socialA", False),
+        *(("R4", c, [], f, a, True) for c in ("apelido", "portal") for a in ("roloA", "rolo") for f in (
+            "abre o portão grande", "abre a vitrine", "abre a porta")),
+        ("R4", "um", [], "abre o portão", "entradaN", True),
+        ("R4", "um", [], "abre a porta", "trancaN", True),
+        ("R4", "um", [], "abre a cortina", "trancaN", False),
+        ("R4", "um", [], "abre as portas da loja", "areaN", True),
+        ("R4", "um", [], "abre a cortina", "areaN", False),
     )
 
     async def test_frases_do_dia_a_dia(self) -> None:
         alvos = {"loja": self.proprio("script.turn_on", "script.fechar_loja"),
                  "rolo": self.proprio("cover.open_cover", "cover.rolo"),
                  "social": self.proprio("cover.open_cover", "cover.portao_social"),
-                 "social-": self.proprio("cover.close_cover", "cover.portao_social")}
+                 "social-": self.proprio("cover.close_cover", "cover.portao_social"),
+                 # A: pelo Assist, com o script ou o nome; N: pelo nome
+                 "lojaA": ("script__fechar_loja", {}), "roloA": ("HassTurnOn", {"name": "Porta de rolo"}),
+                 "socialA": ("script__abrir_portao_social", {}), "socialN": ("HassTurnOn", {"name": "Portão social"}),
+                 "entradaN": ("HassTurnOn", {"name": "Entrada"}), "areaN": ("HassTurnOn", {"area": "Loja", "domain": ["cover"]}),
+                 "trancaN": ("HassTurnOn", {"name": "Fundos", "domain": ["lock"]})}
         for achado, casa_, antes, frase, alvo, roda in self.FRASES:
             with self.subTest(achado, casa=casa_, antes=antes, frase=frase):
                 self.ferr.mapa = casa(self.ha)
                 self.ferr.acoes = Acoes(self.ferr.mapa)
-                if casa_ == "um":
-                    self.so_um_portao()
-                else:
+                self.apelidos_portal = {"cover.rolo": ["Portão grande", "Vitrine"]} if casa_ == "portal" else {}
+                if casa_ == "dois":
                     self.entidade("cover.portao_garagem", "Portão da garagem")
+                else:
+                    self.so_um_portao()
+                if casa_ == "apelido":
+                    self.ferr.mapa.mapa.entidades["cover.rolo"].apelidos = ["Portão grande", "Vitrine"]
+                if alvo == "entradaN":  # o único portão da casa só é portão pela classe
+                    for e in ("cover.portao_social", "script.abrir_portao_social"):
+                        del self.ferr.mapa.mapa.entidades[e]
+                    self.entidade("cover.entrada", "Entrada", classe="gate")
+                if alvo == "trancaN":
+                    self.entidade("lock.fundos", "Fundos")
                 self.assertEqual(await self.turnos(*((f, alvos.get(r, r)) for f, r in antes), (frase, alvos[alvo])), roda)
 
     async def test_n7_o_aviso_diz_o_nome_da_porta(self) -> None:

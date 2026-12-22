@@ -326,7 +326,7 @@ def o_que_manda(frase: str) -> str:
         duvida = False
         for i, p in enumerate(palavras):
             if p in ("nao", "nunca", "nem"):
-                nega, duvida = True, False
+                nega, duvida = True, p != "nao"  # "nem o gerente pode fechar" segue negado
             elif p == "ninguem" and not nega and palavras[i + 1:i + 2] == ["pode"]:
                 nega = duvida = True
             elif p in _DUVIDA:
