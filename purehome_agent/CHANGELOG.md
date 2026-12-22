@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.16.29
+
+- **"Volume 50%" sem passar pelo modelo.** Volume com número ou nível ("volume 50%", "som baixinho", "volume médio")
+  vai direto ao Home Assistant: o código já escolhia a barra e o valor, mas mandava o pedido ao Claude (cerca de 77 mil
+  tokens) só para ele repetir a escolha. Volume relativo ("aumenta um pouco", "tá alto"), dois pedidos na mesma frase
+  ou volume junto de YouTube continuam com o Claude.
+- **A lista da casa fica no cache por 1 hora.** As regras do Walter e a lista de aparelhos do Home Assistant agora são a
+  parte fixa do pedido, guardada no cache da Anthropic por 1 hora. Antes a lista ia na mensagem, depois do horário, e
+  era gravada de novo a cada conversa: a revisão de 22/12 estimou que cerca de 73% do custo era essa regravação.
+- **No Portal, pedido resolvido no código aparece como "Frase decorada"** (antes aparecia como Claude), sem custo.
+- O custo de cada pedido passa a contar a gravação de 1 hora pelo preço certo (o dobro da entrada).
+
 ## 1.16.28
 
 - **Custo de cada pedido no Portal.** Cada pedido que passa pelo modelo (Claude ou a reserva da OpenAI) agora vai ao

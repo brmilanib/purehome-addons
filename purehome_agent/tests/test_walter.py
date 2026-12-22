@@ -273,11 +273,14 @@ class TestCerebro(Base):
         p = falso.pedidos[0]
         self.assertEqual(p["model"], "claude-haiku-5-5")
         self.assertEqual(p["output_config"], {"effort": "low"})
-        self.assertEqual(p["system"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(p["system"][0]["cache_control"], {"type": "ephemeral", "ttl": "1h"})
         self.assertIn("Walter", p["system"][0]["text"])
-        self.assertEqual(len(p["system"]), 1)  # nada dinâmico no system
+        # 22/12: a lista da casa do HA é a segunda parte fixa, no cache de 1 hora; nada de hora nem memória no system
+        self.assertEqual(len(p["system"]), 2)
+        self.assertIn("Entidades: escritório", p["system"][1]["text"])
+        self.assertEqual(p["system"][1]["cache_control"], {"type": "ephemeral", "ttl": "1h"})
         contexto, frase = p["messages"][0]["content"]
-        self.assertIn("Entidades: escritório", contexto["text"])
+        self.assertNotIn("Entidades: escritório", contexto["text"])
         self.assertIn("Agora:", contexto["text"])
         self.assertEqual(frase, {"type": "text", "text": "liga a luz"})
         self.assertEqual([t["name"] for t in p["tools"]][:1], ["HassTurnOn"])
@@ -374,8 +377,8 @@ class TestCerebro(Base):
         respostas = []
         for i, (frase, tid) in enumerate([("abre o portão", "a1"), ("confere pela câmera se abriu", "b1"),
                                           ("e agora fecha", "c1")]):
-            # a hora e o texto do HA mudam a cada turno, como no HA de verdade
-            r = await cer.conversar("c1", frase, ferramentas, f"Entidades: portão (turno {i})")
+            # a lista da casa do HA é a mesma; a hora vai no contexto de cada turno
+            r = await cer.conversar("c1", frase, ferramentas, "Entidades: portão")
             assert isinstance(r, PedidoFerramentas), r
             self.assertEqual(r.chamadas[0]["id"], tid)
             respostas.append(await cer.continuar(r.rodada, [{"id": tid, "conteudo": {"ok": True}, "erro": False}]))
@@ -388,7 +391,7 @@ class TestCerebro(Base):
         tipos = [[b["type"] for b in m["content"]] for m in ultimo if m["role"] == "assistant"]
         # turnos anteriores sem thinking; o ciclo de ferramentas do turno atual com o thinking intacto
         self.assertEqual(tipos, [["tool_use"], ["text"], ["tool_use"], ["text"], ["thinking", "tool_use"]])
-        self.assertIn("turno 2", ultimo[-3]["content"][0]["text"])  # contexto do turno, na mensagem do usuário
+        self.assertIn("Agora:", ultimo[-3]["content"][0]["text"])  # contexto do turno, na mensagem do usuário
 
     async def test_400_de_thinking_tenta_de_novo_sem_os_blocos(self) -> None:
         cer, falso = await self.cerebro([

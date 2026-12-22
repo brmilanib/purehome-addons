@@ -20,6 +20,8 @@ class TestCusto(Base):
         # Sonnet: 1M de entrada (US$ 2) + 100 mil de saída (US$ 1) + 1M lido do cache (US$ 0,10) + 2 buscas
         self.assertAlmostEqual(custo_usd("claude-sonnet-5-5", 1_000_000, 100_000, 1_000_000, 0, 2), 3.12)
         self.assertIsNone(custo_usd("modelo-desconhecido", 10, 10))
+        # gravação de 1 hora custa o dobro da entrada (Sonnet: US$ 4 por milhão); a de 5 minutos, 1,25x
+        self.assertAlmostEqual(custo_usd("claude-sonnet-5-5", 0, 0, 0, 1_000_000, 0, 1_000_000), 4.0)
 
     async def test_soma_as_rodadas_do_pedido_e_zera_no_proximo(self) -> None:
         cer, _ = await self.cerebro([

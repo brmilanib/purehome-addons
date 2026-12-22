@@ -88,13 +88,19 @@ PRECOS = {
 BUSCA_USD = 0.01
 
 
-def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: int = 0, buscas: int = 0) -> float | None:
+def custo_usd(modelo: str, entrada: int, saida: int, leitura: int = 0, escrita: int = 0, buscas: int = 0,
+              escrita_1h: int = 0) -> float | None:
+    """escrita = gravação de 5 min; escrita_1h (parte da gravação que fica 1 hora) custa o dobro da entrada."""
     p = PRECOS.get(modelo)
     if p is None:
         return None
-    return (entrada * p[0] + saida * p[1] + leitura * p[2] + escrita * p[3]) / 1e6 + buscas * BUSCA_USD
+    return ((entrada * p[0] + saida * p[1] + leitura * p[2] + (escrita - escrita_1h) * p[3] + escrita_1h * 2 * p[0]) / 1e6
+            + buscas * BUSCA_USD)
 
 
+# "volume 50% e liga a luz", "depois": mais de um pedido na mesma frase fica com o Claude
+CACHE_1H = {"type": "ephemeral", "ttl": "1h"}
+MAIS_DE_UM_PEDIDO = re.compile(r"\b(e|depois|tambem|enquanto)\b")
 MAX_DIARIO = 500         # pedidos guardados na memória enquanto o portal não recebe
 RECENTES_MAX = 12        # pedidos de qualquer aparelho que outra conversa pode ver (16/12)
 RECENTES_S = 1800        # e por quanto tempo valem
@@ -163,7 +169,6 @@ class _Sessao:
     mensagens: list[dict[str, Any]] = field(default_factory=list)
     atualizada: float = field(default_factory=time.monotonic)
     ferramentas_ha: list[dict[str, Any]] | None = None  # congeladas no primeiro turno da conversa
-    ultimo_prompt_ha: str | None = None   # o texto do HA só volta ao contexto quando muda
     ultima_memoria: str | None = None     # idem para a memória
     ultimo_quem: str | None = None        # idem para quem está falando
     ultimo_mapa: str | None = None        # idem para o resumo do mapa da casa
@@ -291,6 +296,9 @@ class Cerebro:
             resposta = await self._agir(s, comando, busca.acao, busca.achados)
             if resposta is not None:
                 return resposta
+        resposta = await self._volume_direto(s, comando)
+        if resposta is not None:
+            return resposta
         pedido = await self._tentar_rapido(conversa_id, s, comando, prompt_ha)
         if pedido is not None:
             return pedido
@@ -397,9 +405,39 @@ class Cerebro:
             return None
         ids_todos = ", ".join(a.entity_id for a in itens)
         log.info("Casa: %s %s -> %s", acao, ids_todos, fala)
+        s.pelo_rapido = ("memória", "")  # no Portal: resolvido no código, sem modelo (o que fez já está em outras_feitas)
         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
             f"{comando}\n<nota>Já resolvido direto no Home Assistant ({acao}: {ids_todos}). Não execute de novo."
             "</nota>")}]})
+        s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
+        return self._final(s, fala)
+
+    async def _volume_direto(self, s: _Sessao, comando: str) -> Resposta | None:
+        """"Volume 50%", "som baixinho": o código já escolhe a barra e o valor; ia ao Claude só para ele repetir a
+        escolha (22/12, cerca de 77 mil tokens por pedido). Volume relativo ("aumenta um pouco") segue pelo Claude."""
+        mapa = self.ferramentas.mapa
+        if (mapa is None or s.quem.modo_conhecer or e_correcao(comando) or MAIS_DE_UM_PEDIDO.search(normalizar(comando))
+                or self._tem_combinado_pessoal(s) or mapa.decidir_youtube(comando, s.quem.area) is not None):
+            return None
+        vol = mapa.decidir_volume(comando, mapa.comodo_citado(comando) or s.quem.area)
+        if vol is None:
+            return None
+        barra, valor, pct = vol
+        dominio = barra.split(".")[0]
+        servico, dados = (("volume_set", {"entity_id": barra, "volume_level": valor}) if dominio == "media_player"
+                          else ("set_value", {"entity_id": barra, "value": valor}))
+        try:
+            await mapa.ha.servico(dominio, servico, dados)
+        except HAErro as e:
+            log.info("Volume: o Home Assistant recusou %s (%s); segue pelo Claude", barra, e)
+            return None
+        fala = f"Volume em {pct} por cento."
+        feito = f"{dominio}.{servico} {json.dumps(dados, ensure_ascii=False)}"[:400]
+        log.info("Volume direto: %s -> %s", comando[:80], feito)
+        s.acoes_turno += 1
+        s.pelo_rapido = ("memória", feito)
+        s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
+            f"{comando}\n<nota>Já resolvido direto no Home Assistant ({feito}). Não execute de novo.</nota>")}]})
         s.mensagens.append({"role": "assistant", "content": [{"type": "text", "text": fala}]})
         return self._final(s, fala)
 
@@ -666,9 +704,6 @@ class Cerebro:
                               else OFERECER_NOVA_PESSOA.format(nome=s.quem.ha_user_nome or "sem nome"))
         elif s.turnos == 1 and pessoa is not None and random.random() < CHANCE_AOS_POUCOS:
             partes.append(CONHECER_AOS_POUCOS.format(quem=pessoa.chamar))
-        if prompt_ha.strip() and prompt_ha != s.ultimo_prompt_ha:
-            partes.append("Informações do Home Assistant:\n" + prompt_ha.strip())
-            s.ultimo_prompt_ha = prompt_ha
         return "<contexto>\n" + "\n\n".join(partes) + "\n</contexto>"
 
     async def continuar(self, rodada: str, resultados: list[dict[str, Any]]) -> Resposta | PedidoFerramentas:
@@ -885,7 +920,7 @@ class Cerebro:
         inicio = time.monotonic()
         try:
             try:
-                msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens), max_tokens)
+                msg = await self._criar(ferramentas, mensagens_para_envio(s.mensagens), max_tokens, s.prompt_ha)
             except anthropic.BadRequestError as e:
                 if s.busca and "web_search" in str(e):
                     # busca desligada na organização da Anthropic (ou indisponível): segue sem ela até reiniciar
@@ -893,12 +928,12 @@ class Cerebro:
                     self.pesquisa_web, s.busca = False, False
                     ferramentas = ferramentas[:-1]
                     s.mensagens = [_sem_thinking(m) for m in s.mensagens]
-                    msg = await self._criar(ferramentas, s.mensagens, max_tokens)
+                    msg = await self._criar(ferramentas, s.mensagens, max_tokens, s.prompt_ha)
                 elif "thinking" in str(e):
                     # assinatura de thinking recusada: tira todos os blocos de thinking (permitido) e tenta mais uma vez
                     log.warning("A Anthropic recusou um bloco de thinking; repetindo sem os blocos: %s", e)
                     s.mensagens = [_sem_thinking(m) for m in s.mensagens]
-                    msg = await self._criar(ferramentas, s.mensagens, max_tokens)
+                    msg = await self._criar(ferramentas, s.mensagens, max_tokens, s.prompt_ha)
                 else:
                     raise
         except anthropic.AuthenticationError as e:
@@ -919,7 +954,8 @@ class Cerebro:
         self._somar_custo(s, custo_usd(self.modelo, u.input_tokens or 0, u.output_tokens or 0,
                                        getattr(u, "cache_read_input_tokens", 0) or 0,
                                        getattr(u, "cache_creation_input_tokens", 0) or 0,
-                                       int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0)),
+                                       int(getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0),
+                                       getattr(getattr(u, "cache_creation", None), "ephemeral_1h_input_tokens", 0) or 0),
                           veloz=getattr(u, "speed", None) == "fast")
         self.banco.registrar_uso(
             "claude", self.modelo + (" veloz" if getattr(u, "speed", None) == "fast" else ""), u.input_tokens or 0, u.output_tokens or 0,
@@ -941,7 +977,7 @@ class Cerebro:
             raise erro from causa
         inicio = time.monotonic()
         try:
-            msg = await self.reserva.criar(self.sistema_fixo, ferramentas, mensagens_para_envio(s.mensagens), max_tokens)
+            msg = await self.reserva.criar(self.sistema_fixo + ("\n\nInformações do Home Assistant:\n" + s.prompt_ha.strip() if s.prompt_ha.strip() else ""), ferramentas, mensagens_para_envio(s.mensagens), max_tokens)
         except ErroReserva as e2:
             log.error("A reserva da OpenAI também falhou: %s", e2)
             raise erro from causa
@@ -955,11 +991,17 @@ class Cerebro:
         return msg
 
     async def _criar(self, ferramentas: list[dict[str, Any]], mensagens: list[dict[str, Any]],
-                     max_tokens: int = MAX_TOKENS) -> Any:
+                     max_tokens: int = MAX_TOKENS, prompt_ha: str = "") -> Any:
+        # 22/12: a parte fixa (ferramentas, regras e a lista da casa do HA) fica no cache por 1 hora. Antes a lista da
+        # casa ia na mensagem, depois do horário, e era gravada de novo a cada conversa (cerca de 73% do custo).
+        sistema = [{"type": "text", "text": self.sistema_fixo, "cache_control": CACHE_1H}]
+        if prompt_ha.strip():
+            sistema.append({"type": "text", "text": "Informações do Home Assistant:\n" + prompt_ha.strip(),
+                            "cache_control": CACHE_1H})
         args: dict[str, Any] = dict(
             model=self.modelo,
             max_tokens=max_tokens,
-            system=[{"type": "text", "text": self.sistema_fixo, "cache_control": {"type": "ephemeral"}}],
+            system=sistema,
             tools=ferramentas,
             messages=mensagens,
             output_config={"effort": self.esforco},
