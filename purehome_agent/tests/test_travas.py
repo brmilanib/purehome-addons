@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent.walter.cerebro import PedidoFerramentas, _Sessao  # noqa: E402
+from agent.walter.acoes import Acoes  # noqa: E402
 from agent.walter.casa import Aparelho  # noqa: E402
 from agent.walter.ferramentas import Ferramentas  # noqa: E402
 from agent.walter.ha import HAErro, ListaCompras  # noqa: E402
@@ -618,6 +619,91 @@ class TestRevisao(TestFerramentasProprias):
     async def test_m5_palavras_de_enchimento(self) -> None:
         for frase in ("fecha aí a loja", "fecha pra mim a loja", "fecha a minha loja", "fecha a loja aí pra mim"):
             self.assertTrue(script_citado("script__fechar_loja", frase), frase)
+
+    # (achado, casa, turnos anteriores, frase, alvo, roda?). Casa: "um" = só o Portão social, "dois" = com o da garagem.
+    # Turno anterior: (frase, o que o Walter respondeu) ou (frase, alvo pedido por ferramenta)
+    FRASES: Any = (
+        ("N1", "um", [("Bicha isso", "loja")], "pode fechar, já estou indo embora", "loja", True),
+        ("N1", "um", [("Bicha isso", "loja")], "pode fechar sim, estou saindo", "loja", True),
+        ("N1", "um", [("Bicha isso", "loja")], "o pessoal já saiu, pode fechar", "loja", True),
+        ("N1", "um", [("Bicha isso", "social")], "pode abrir, cheguei", "social", True),
+        ("N1", "um", [("Bicha isso", "loja")], "fecha a cortina", "loja", False),
+        ("N1", "um", [("Bicha isso", "loja")], "a cortina, pode fechar", "loja", False),
+        ("N1", "um", [("Bicha isso", "loja")], "fecha pra mim a cortina", "loja", False),
+        ("N2", "dois", [("abre o portão", "Qual portão?")], "o social", "social", True),
+        ("N2", "dois", [("abre o portão", "Tenho dois: social e garagem. Qual você quer?")], "o social", "social", True),
+        ("N2", "dois", [("abre o portão", "Qual portão?")], "o da garagem", "social", False),
+        ("N2", "dois", [("abre o portão", "Qual portão?")], "sim", "social", False),
+        ("N2", "dois", [("fecha o portão", "Qual portão?")], "o social", "social", False),
+        ("N2", "dois", [("abre a cortina", "Qual cortina?")], "a social", "social", False),
+        ("N2", "dois", [("fecha a porta", "Qual porta?")], "a da loja", "loja", False),
+        ("N2", "dois", [("O portão social", "Quer que eu abra?")], "sim", "social", True),
+        ("N2", "dois", [("O portão social", "Quer que eu feche?")], "sim", "social", False),
+        ("N2", "dois", [("O portão da garagem", "Quer que eu abra?")], "sim", "social", False),
+        ("N2", "dois", [("fecha o portão social", "Quer que eu abra?")], "sim", "social", False),
+        ("N3", "um", [], "abre o portão, cheguei", "social", True),
+        ("N3", "um", [], "abre o portão que eu cheguei", "social", True),
+        ("N3", "um", [], "abre o portão para o entregador", "social", True),
+        ("N3", "um", [], "abre o portão rapidinho", "social", True),
+        ("N3", "um", [], "consegue abrir o portão?", "social", True),
+        ("N3", "um", [], "abre o portão da garagem", "social", False),
+        ("N3", "um", [], "abre o portão azul", "social", False),
+        ("N3", "dois", [], "abre o portão, cheguei", "social", False),
+        ("N3", "um", [("abre o portão", "social")], "pode fechar, já entrei", "social-", True),
+        ("N3", "um", [("abre o portão", "social")], "já entrei, fecha o portão", "social-", True),
+        ("N3", "um", [("abre o portão", "social")], "o carro já entrou, pode fechar", "social-", True),
+        ("N3", "um", [("abre o portão", "social")], "fecha a cortina", "social-", False),
+        ("N3", "um", [("abre o portão", "social")], "a cortina, pode fechar", "social-", False),
+        ("N3", "um", [("abre o portão", "social")], "fecha, a cortina", "social-", False),
+        ("N3", "um", [], "abre a porta, a do banheiro", "rolo", False),
+        ("N3", "dois", [], "abre o portão, o social", "social", True),
+        ("N4", "um", [], "abre a porta de rolo e a luz", "rolo", True),
+        ("N4", "um", [], "abre a porta de rolo, a luz está apagada", "rolo", True),
+        ("N4", "um", [], "a luz apagou, abre a porta de rolo", "rolo", True),
+        ("N4", "um", [], "abre a luz da porta de rolo", "rolo", False),
+        ("N4", "um", [], "abre a cortina, a porta de rolo está quebrada", "rolo", False),
+        ("N5", "um", [], "não tem ninguém pode fechar a loja", "loja", True),
+        ("N5", "um", [], "não vou voltar hoje pode fechar a loja", "loja", True),
+        ("N5", "um", [], "não precisa perguntar fecha a loja", "loja", True),
+        ("N5", "um", [], "não sei se pode fechar a loja", "loja", False),
+        ("N5", "um", [], "não acho que você pode fechar a loja", "loja", False),
+        ("N5", "um", [], "não sei quem pode fechar a loja", "loja", False),
+        ("N5", "um", [], "não precisa deixar fechada a loja", "loja", False),
+        ("N5", "um", [], "não tem ninguém pode fechar a loja não", "loja", False),
+        ("N5", "um", [], "ninguém pode fechar a loja", "loja", False),
+        ("N5", "um", [], "ninguém pode abrir o portão", "social", False),
+        ("N5", "um", [], "não pode fechar a loja", "loja", False),
+        ("N5", "um", [], "não precisa fechar a loja", "loja", False),
+        ("N6", "um", [("oi", "Quer que eu avise quando fechar a loja?")], "sim", "loja", False),
+        ("N6", "um", [("oi", "Quer saber que horas fecha a loja?")], "sim", "loja", False),
+        ("N6", "um", [("oi", "Quer que eu feche a loja quando você sair?")], "sim", "loja", False),
+        ("N6", "um", [("oi", "Você quer fechar a loja mais tarde?")], "sim", "loja", False),
+        ("N6", "um", [("oi", "Quer que eu feche a loja?")], "sim", "loja", True),
+    )
+
+    async def test_frases_do_dia_a_dia(self) -> None:
+        alvos = {"loja": self.proprio("script.turn_on", "script.fechar_loja"),
+                 "rolo": self.proprio("cover.open_cover", "cover.rolo"),
+                 "social": self.proprio("cover.open_cover", "cover.portao_social"),
+                 "social-": self.proprio("cover.close_cover", "cover.portao_social")}
+        for achado, casa_, antes, frase, alvo, roda in self.FRASES:
+            with self.subTest(achado, casa=casa_, antes=antes, frase=frase):
+                self.ferr.mapa = casa(self.ha)
+                self.ferr.acoes = Acoes(self.ferr.mapa)
+                if casa_ == "um":
+                    self.so_um_portao()
+                else:
+                    self.entidade("cover.portao_garagem", "Portão da garagem")
+                self.assertEqual(await self.turnos(*((f, alvos.get(r, r)) for f, r in antes), (frase, alvos[alvo])), roda)
+
+    async def test_n7_o_aviso_diz_o_nome_da_porta(self) -> None:
+        self.entidade("switch.rele_3", "Relé 3")
+        self.ferr.mapa.mapa.atalhos["r3"] = Atalho("r3", "Abrir portão", "switch", "turn_on",
+                                                   {"entity_id": "switch.rele_3"}, "Casa", ["switch.rele_3"])
+        self.assertFalse(await self.turnos(("Bicha isso", ("atalho_executar", {"id": "r3", "confirmado": True}))))
+        aviso = str(self.claude.pedidos[1]["messages"][-1]["content"])
+        self.assertIn("isso abre Abrir portão", aviso)
+        self.assertNotIn("Relé 3", aviso)
 
 
 for _nome in [n for n in dir(TestFerramentasProprias) if n.startswith("test_")]:

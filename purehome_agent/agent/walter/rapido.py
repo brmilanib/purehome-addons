@@ -306,27 +306,40 @@ _FALA_OUTRO = re.compile(r"\b(?:coloc|bot|toc|rod|mostr|pass)(?:a|ar|que|e)\b|\b
 _VERBO_DE_COMANDO = re.compile(r"(?:abr|fech|encerr|(?:des)?tranc|destrav|liber|levant|sob[ei]|sub|a?baix|desc|desarm|"
                                r"(?:des)?lig|acend|apag)\w*")
 
+_ORDEM_DIRETA = re.compile(r"(?:abr|fech|encerr)[ae]")
+_DUVIDA = frozenset("se que sei quem quando como onde".split())
+
 
 def o_que_manda(frase: str) -> str:
     """A frase sem acento nem pontuação, com "nao" no lugar de todo verbo negado (22/12): "não é para abrir o portão",
     "não pode fechar a loja" e "abre o portão não" abriam e fechavam, porque só contava o "não" colado no verbo. Todas
     as travas leem a frase por aqui. O "não" vale até a pontuação ou o "e" seguido de outra ordem ("não fecha a loja e
-    abre o portão"); sozinho depois do pedido, desfaz ("fecha a loja. Não.")."""
+    abre o portão"); sozinho depois do pedido, desfaz ("fecha a loja. Não."). Sem vírgula na transcrição, acaba também no
+    "pode" que não é dele ("não tem ninguém pode fechar a loja", mas não "não sei se pode") e na ordem direta colada em
+    outro verbo ("não precisa perguntar fecha a loja"). Entre os trechos fica uma vírgula solta."""
     trechos: list[list[str]] = []
     for trecho in re.split(r"[.,;:!?\n]+", normalizar(frase)):
         palavras = re.findall(r"[a-z0-9]+", trecho)
         if palavras == ["nao"] and trechos:
             trechos[-1] = ["nao" if _VERBO_DE_COMANDO.fullmatch(p) else p for p in trechos[-1]]
         nega = no_fim = palavras[-1:] == ["nao"]
+        duvida = False
         for i, p in enumerate(palavras):
             if p in ("nao", "nunca", "nem"):
-                nega = True
+                nega, duvida = True, False
+            elif p == "ninguem" and not nega and palavras[i + 1:i + 2] == ["pode"]:
+                nega = duvida = True
+            elif p in _DUVIDA:
+                duvida = True
+            elif p == "pode" and nega and not duvida and palavras[i - 1] not in ("nao", "nunca", "nem"):
+                nega = no_fim
             elif _VERBO_DE_COMANDO.fullmatch(p):
-                if i and palavras[i - 1] in ("e", "mas") and not p.endswith("r"):
+                if i and palavras[i - 1] in ("e", "mas") and not p.endswith("r") or (
+                        i and _ORDEM_DIRETA.fullmatch(p) and re.fullmatch(r"\w{2,}[aei]r", palavras[i - 1])):
                     nega = no_fim
                 palavras[i] = "nao" if nega or palavras[i - 1:i] == ["sem"] else p
         trechos.append(palavras)
-    return " ".join(p for t in trechos for p in t)
+    return " , ".join(" ".join(t) for t in trechos)
 
 
 def verbo_contrario(ferramenta: str, comando: str) -> bool:
@@ -378,7 +391,7 @@ def pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
     """A pessoa mandou abrir/fechar o lugar: o verbo e, logo depois, o lugar. "Fecha a porta da loja" é só a porta."""
     pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|minha|toda|logo|essa|agora|ja|ai|"
                         rf"p(?:a)?ra (?:mim|gente|nos)|tudo [nd][ao]) )*{re.escape(lugar)}\b")
-    return any(pedido.search(o_que_manda(linha)) for linha in falado.splitlines())
+    return any(pedido.search(o_que_manda(linha).replace(" , ", " ")) for linha in falado.splitlines())
 
 
 def script_citado(ferramenta: str, falado: str, ensinado: str = "", pedido: str | None = None) -> bool:

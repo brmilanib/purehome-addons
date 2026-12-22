@@ -27,6 +27,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from collections.abc import Collection
 from typing import Any
 
 import anthropic
@@ -138,8 +139,6 @@ _HORA = re.compile(r"(?:(?:walter|jarvis|luna) )?(?:(?:voce )?(?:sabe|pode me di
 # burro" é reclamação, 16/12), nem "isso tá errado", "pode deixar" ou "ok, deixa fechado", nem só "Walter" ou "ai"
 _SIM = r"(?:sim|isso|pode|claro|com certeza|ok|okay|positivo|exato|exatamente|uhum|aham|por favor)"
 _SIM_CURTO = re.compile(rf"(?:(?:e|ai|mesmo|walter) )*{_SIM}(?: (?:{_SIM}|ai|mesmo|walter))*")
-# o verbo dito na resposta também vale, mas só o do sentido perguntado: "pode fechar" não abre
-_DITO = {"abrir": re.compile(r"\b(?:abr|destranc|destrav|desarm)\w*"), "fechar": re.compile(r"\b(?:fech|encerr)\w*")}
 _NAO_ABRIR = re.compile(r"\b(?:nao|nunca|negativo|espera|calma|cancela|deixa\w*|depois|quando|nada|esquece)\b")
 # palavras que não dizem QUAL portão: o "sim" vale só para o alvo da pergunta
 _ALVO_GENERICO = _GENERICAS | frozenset("turn open close cover button press scene domain name entity id area floor servico "
@@ -155,7 +154,13 @@ _MANDA = (("abrir", re.compile(r"(?:abr|sub|destranc|destrav|desarm|liber|levant
           ("nao", re.compile(r"nao|nunca|nem")))  # verbo negado: ver o_que_manda
 _SEM_OBJETO = frozenset(_singular(p) for p in ("ele ela isso daqui por favor logo agora depois segundo minuto novo "
                                                "sozinho mesmo pra mim walter pode voce sai obrigado obrigada minha meu quero "
-                                               "gentileza").split())
+                                               "gentileza sim claro certeza okay positivo exato exatamente uhum aham "
+                                               "que para pra quando porque pois quer consegue gente estou cheguei esta fica "
+                                               "rapido rapidinho devagar urgente tambem").split())
+# o que vem depois disto não é a coisa que o verbo manda mexer: "abre o portão para o entregador", "que eu cheguei"
+_FIM_DO_OBJETO = re.compile(r" (?:que\b|porque\b|pois\b|quando\b|se\b|p(?:a)?ra\b(?! (?:mim|a gente|nos)\b))")
+# "quer que eu avise quando fechar a loja?", "quer saber que horas fecha?": o sim não é para fechar agora (22/12)
+_NAO_E_AGORA = re.compile(r"\b(?:quando|horas?|depois|antes|mais tarde|assim que|avis\w+|saber)\b")
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
@@ -566,7 +571,7 @@ class Cerebro:
         perguntou = s.turnos - 1 in s.porta_perguntada.values()
         # "liga" só abre dizendo a porta: com "liga a luz da frente", a porta de rolo abria (22/12)
         verbo = _VERBO_ABRIR.search(o_que_manda(s.comando)) or any(
-            _frase_clara("ligar", p, s.comando, set()) for p in (palavras, palavras & _TIPOS_DE_PORTA)) or (
+            _frase_clara("ligar", p, s.comando, aqui=palavras | _LUGARES) for p in (palavras, palavras & _TIPOS_DE_PORTA)) or (
             args.get("area") and not args.get("name") and "lig" in o_que_manda(s.comando))
         agora, chave = time.monotonic(), _chave_aberto(nome, args)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
@@ -574,8 +579,8 @@ class Cerebro:
             motivo = None
         elif perguntou and _NAO_ABRIR.search(normalizar(s.comando)):
             motivo = "a pessoa acabou de responder que não"
-        elif not verbo or (_frase_clara("nao", palavras, s.comando, set())
-                           and not _frase_clara("abrir", palavras, s.comando, set())):
+        elif not verbo or (_frase_clara("nao", palavras, s.comando)
+                           and not _frase_clara("abrir", palavras, s.comando)):
             motivo = "a frase que chegou não tem o verbo claro"
         elif anterior and agora - anterior[2] < ABRIR_SEGUIDO_S:
             motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
@@ -601,7 +606,9 @@ class Cerebro:
 
     def _perguntar(self, s: _Sessao, sentido: str, nome: str, args: dict[str, Any], motivo: str) -> str:
         s.porta_perguntada[sentido, self._alvo(nome, args)] = s.turnos
-        quem = " ".join(_lista(args.get("name")) or _lista(args.get("area"))) or nome.split("__")[-1].replace("_", " ")
+        # o nome que faz dele uma porta: "Abrir portão" (o botão), não "Relé 3"
+        quem = next((n for k in ("name", "aliases") for n in _lista(args.get(k)) if e_porta("", "", n)), "") or " ".join(
+            _lista(args.get("name")) or _lista(args.get("area"))) or nome.split("__")[-1].replace("_", " ")
         if abre_ou_fecha_lugar(nome):
             return NAO_DISSE.format(nome=quem)
         return ABRIR_CONFIRMA.format(faz={"abrir": "abre", "fechar": "fecha"}[sentido], acao=sentido, nome=quem, motivo=motivo)
@@ -653,13 +660,19 @@ class Cerebro:
         pedido, _, fala = self._anterior(s).partition("\n")
         if not fala.rstrip().endswith("?"):
             return False
-        pergunta = re.split(r"[.!?]\s", fala.rstrip())[-1]
-        if re.search(r"\bou\b", pergunta):  # duas opções: "sim" não diz qual
-            ditas = _objetos(s.comando) - _TIPOS_DE_PORTA
-            return bool(ditas) and ditas <= palavras and not _NAO_ABRIR.search(normalizar(s.comando)) and (
-                ditas <= set(_palavras(pergunta)) and sentido in [v for v, _ in _ordens(pedido)])
+        pergunta = normalizar(re.split(r"[.!?]\s", fala.rstrip())[-1])
+        if re.search(r"\b(?:ou|qual|quais)\b", pergunta):  # "sim" não diz qual; o nome próprio da porta diz
+            ditas = _nomes(o_que_manda(s.comando)) - _TIPOS_DE_PORTA
+            return bool(ditas) and ditas <= palavras and not abre_ou_fecha_lugar(ferramenta) and not (
+                _NAO_ABRIR.search(normalizar(s.comando))) and (
+                pedidos := _objetos(pedido, sentido)) is not None and pedidos <= palavras
+        if not sim or _NAO_E_AGORA.search(pergunta):
+            return False
         # "Abro o portão?" é ele falando de si; na frase da pessoa, "abro" não é ordem
-        return sim and self._clara(sentido, ferramenta, alvo, re.sub(r"\b([Aa]br|[Ff]ech|[Ee]ncerr)o\b", r"\1a", pergunta))
+        pergunta = re.sub(r"\b(abr|fech|encerr)o\b", r"\1a", pergunta)
+        if _objetos(pergunta, sentido) == set():  # "Quer que eu abra?": a porta é a que a pessoa disse
+            pergunta = f"{sentido} {pedido}"
+        return self._clara(sentido, ferramenta, alvo, pergunta)
 
     def _clara(self, sentido: str, ferramenta: str, alvo: dict[str, Any], frase: str, citou: bool = False) -> bool:
         """A frase manda abrir/fechar este alvo, por qualquer um dos nomes dele?"""
@@ -670,17 +683,15 @@ class Cerebro:
         if any(self._clara(sentido, "", {"name": n}, frase) for n in _lista(alvo.get("aliases"))):
             return True
         palavras = self._alvo(ferramenta, alvo)
-        tipos, outras = palavras & _TIPOS_DE_PORTA, set().union(*self._portas(palavras)) - _TIPOS_DE_PORTA
-        if _frase_clara(sentido, palavras, frase, outras if palavras == tipos else set(), citou):
-            return True
-        # "abre o portão" quando a casa só tem o "Portão social"; com outro nome junto ("da garagem"), pergunta. O cômodo
-        # da própria porta não é outro nome: "a porta da loja" é a de rolo, que fica na loja
+        tipos, outras = palavras & _TIPOS_DE_PORTA, set().union(*self._portas(palavras)) - palavras
+        # o cômodo da própria porta não é outro nome: "a porta da loja" é a de rolo, que fica na loja
         mapa = self.ferramentas.mapa
-        aqui = {p for e in _lista(alvo.get("entity_id")) if mapa is not None and e in mapa.mapa.entidades
-                for p in _palavras(mapa.mapa.entidades[e].area)}
-        ditas = {p for p in _palavras(frase) if len(p) > 2} - _SEM_OBJETO - palavras - aqui
-        return any(self._alvo("", {"name": t}) == palavras and _frase_clara(sentido, frozenset([t]), frase, ditas)
-                   for t in tipos)
+        aqui = palavras.union(*(_palavras(mapa.mapa.entidades[e].area) for e in _lista(alvo.get("entity_id"))
+                                if mapa is not None and e in mapa.mapa.entidades))
+        # "abre o portão" quando a casa só tem o "Portão social" também diz qual é
+        return _frase_clara(sentido, palavras, frase, outras, citou, aqui) or any(
+            self._alvo("", {"name": t}) == palavras and _frase_clara(sentido, frozenset([t]), frase, outras, False, aqui)
+            for t in tipos)
 
     def _portas(self, palavras: frozenset[str]) -> set[frozenset[str]]:
         """As portas da casa do mesmo tipo ("portao"), pelas palavras do nome; o tipo pode estar só num apelido."""
@@ -1400,24 +1411,41 @@ def _mesmo_alvo(a: frozenset[str], b: frozenset[str]) -> bool:
     return bool(pa and pb and (pa <= pb or pb <= pa)) or (not pa and not pb and bool(ta & tb))
 
 
-def _ordens(frase: str) -> list[tuple[str, set[str]]]:
-    """O que a frase manda, na ordem: (sentido do verbo, palavras do trecho dele). "A porta, abre": o que veio antes do
-    primeiro verbo é dele."""
-    trechos: list[tuple[str, set[str]]] = [("", set())]
-    for p in _palavras(o_que_manda(frase)):
+def _ordens(frase: str) -> list[tuple[str, str, str]]:
+    """O que a frase manda, na ordem: (sentido do verbo, o que veio antes do primeiro verbo, o que veio depois dele). A
+    vírgula solta de o_que_manda continua no texto."""
+    ordens = [("", "", "")]
+    for p in " , ".join(" ".join(_palavras(t)) for t in o_que_manda(frase).split(",")).split():
+        sentido, antes, depois = ordens[-1]
         verbo = next((v for v, r in _MANDA if r.fullmatch(p)), "")
-        if verbo and trechos[-1][0]:
-            trechos.append((verbo, set()))
+        if verbo and sentido:
+            ordens.append((verbo, "", ""))
         elif verbo:
-            trechos[-1] = (verbo, trechos[-1][1])
+            ordens[-1] = (verbo, antes, "")
         else:
-            trechos[-1][1].add(p)
-    return trechos
+            ordens[-1] = (sentido, antes, f"{depois} {p}") if sentido else ("", f"{antes} {p}", "")
+    return ordens
 
 
-def _objetos(frase: str) -> set[str]:
-    """As palavras da frase que podem dizer de que coisa se fala: sem os verbos de comando e o enchimento."""
-    return {p for _, ditas in _ordens(frase) for p in ditas if len(p) > 2 and not p.isdigit()} - _SEM_OBJETO
+def _nomes(texto: str) -> set[str]:
+    """As palavras que podem dizer de que coisa se fala: sem o enchimento."""
+    return {p for p in _palavras(texto) if len(p) > 2 and not p.isdigit()} - _SEM_OBJETO
+
+
+def _objeto(antes: str, depois: str) -> str:
+    """O pedaço que diz em que o verbo mexe (22/12): o que vem logo depois dele, até a vírgula, "que" ou "para", e o nome
+    com artigo colado nele ou sozinho entre vírgulas ("a cortina, fecha", "abre a porta, a do banheiro"). O resto é conversa: "pode fechar, já estou indo embora"."""
+    *longe, perto = antes.split(",")
+    nome = re.search(r"\b(?:[ao]s?|ess[ae]|aquel[ae]) \w.*", perto)
+    logo, *resto = depois.split(",")
+    soltos = [t for t in [*longe[-1:], *resto[:1]] if re.fullmatch(r" ?[ao](?: d[aeo])? \w+(?: d[aeo] \w+)* ?", t)]
+    return " ".join([nome[0] if nome else "", _FIM_DO_OBJETO.split(logo)[0], *soltos])
+
+
+def _objetos(frase: str, sentido: str) -> set[str] | None:
+    """Em que a frase manda abrir/fechar; None se ela não manda isso."""
+    objetos = [_nomes(_objeto(antes, depois)) for v, antes, depois in _ordens(frase) if v == sentido]
+    return set().union(*objetos) if objetos else None
 
 
 def _aceitou(comando: str, sentido: str, alvo: frozenset[str]) -> bool:
@@ -1426,21 +1454,34 @@ def _aceitou(comando: str, sentido: str, alvo: frozenset[str]) -> bool:
     t = " ".join(re.findall(r"\w+", normalizar(comando)))
     if _NAO_ABRIR.search(t):
         return False
-    return bool(_SIM_CURTO.fullmatch(t)) or bool(_DITO[sentido].search(t)) and not _objetos(
-        re.sub(rf"\b{_SIM}\b", " ", re.split(r" (?:que|porque|pois) ", t)[0])) - alvo - (
-        {"tudo"} if alvo <= _LUGARES else set())  # "fecha tudo" é o sim da loja inteira, não o de uma porta
+    objetos = _objetos(comando, sentido)
+    # "fecha tudo" é o sim da loja inteira, não o de uma porta
+    return bool(_SIM_CURTO.fullmatch(t)) or objetos is not None and not objetos - alvo - (
+        {"tudo"} if alvo <= _LUGARES else set())
 
 
-def _frase_clara(sentido: str, alvo: frozenset[str], frase: str, outras: set[str], citou: bool = False) -> bool:
+def _frase_clara(sentido: str, alvo: frozenset[str], frase: str, outras: Collection[str] = (), citou: bool = False,
+                 aqui: Collection[str] = ()) -> bool:
     """O verbo do sentido certo e o alvo dele no mesmo trecho: "fecha a porta de rolo e liga a luz" não abre a porta.
-    Com palavra própria no nome ("rolo"), é ela que conta; "porta" sozinha pode ser outra. outras: palavras das
-    portas parecidas, que descartam o alvo sem palavra própria. citou: o alvo já vem do pedido anterior."""
+    Com palavra própria no nome ("rolo"), é ela que conta; "porta" sozinha pode ser outra: não vale com palavra de outra
+    porta da casa (outras) nem com outro nome colado no tipo ("portão azul"), salvo as deste alvo (aqui). citou: o alvo já
+    vem do pedido anterior."""
     proprias, tipos = alvo - _TIPOS_DE_PORTA, alvo & _TIPOS_DE_PORTA
-    for verbo, ditas in _ordens(frase):
-        if any(len(p) > 2 and not p.isdigit() and p not in _SEM_OBJETO for p in ditas):  # "e fecha": o mesmo de antes
-            citou = bool(proprias & ditas - _LUGARES or proprias & ditas and tipos & ditas) if proprias else (
-                bool(tipos & ditas) and not outras & ditas)
-            citou = citou and not any(LUZ_OU_TV.fullmatch(p) for p in ditas - alvo)  # "a luz da porta" é a luz
+    for verbo, antes, depois in _ordens(frase):
+        objeto = _objeto(antes, depois)
+        # sem dizer a coisa, ou só "a porta", o resto da frase ajuda: "o portão social está fechado, abre"
+        texto = objeto if _nomes(objeto) - _TIPOS_DE_PORTA else f"{objeto} , {antes} , {depois}"
+        ditas = texto.split()
+        achadas = alvo.intersection(ditas)
+        if achadas or _nomes(objeto):  # senão é "e fecha", "fecha, já entrei": o mesmo de antes
+            if proprias:
+                citou = bool(achadas & proprias - _LUGARES or achadas & proprias and achadas & tipos)
+            else:
+                colado = re.findall(rf"\b(?:{'|'.join(tipos) or '$'}) +(?:[dn]?[aeo]s? )*(\w+)", texto)
+                citou = bool(achadas) and not {*outras} & {*ditas} and not _nomes(" ".join(colado)) - {*aqui}
+            # "a luz da porta" é a luz; "a porta e a luz" é a porta
+            citou = citou and not any(LUZ_OU_TV.fullmatch(p) and p not in alvo
+                                      for p in ditas[:min(map(ditas.index, achadas))])
         if citou and verbo == sentido:
             return True
     return False
