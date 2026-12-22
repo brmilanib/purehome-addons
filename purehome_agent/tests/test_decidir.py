@@ -191,6 +191,23 @@ class TestDecidir(Base):
         linhas = cer.decisoes(Quem(), "Aumenta o som do telão em 50%.")
         self.assertTrue(any("antes pergunte" in x for x in linhas), linhas)  # salto grande: pergunta
 
+    async def test_volume_direto_nao_confunde_o_quanto_com_o_valor(self) -> None:
+        # 22/12: "aumenta o volume em 5%" é somar 5, não pôr em 5%; o atalho sem modelo não pode mandar 0,05
+        self._barra()
+        self.mapa.mapa.entidades["media_player.denon"] = Entidade(
+            "media_player.denon", "Receiver Denon", "Estúdio", "", [], "on", False,
+            extra={"volume_max_painel": 0.6}, vistas=["Estúdio"])
+        for frase in ("aumenta o volume em 5%", "abaixa o som 10%", "sobe 5% o volume do telão"):
+            cer, claude = await self.cerebro([msg([texto("Qual aparelho?")])] * 2)
+            await cer.conversar("c1", frase, [], dispositivo={"nome": "Mac", "area": "Estúdio"})
+            self.assertEqual([c for c in self.ha.chamadas if c[1] in ("volume_set", "set_value")], [], frase)
+            self.assertTrue(claude.pedidos, frase)
+        cer, claude = await self.cerebro([])
+        await cer.conversar("c2", "volume 50%", [], dispositivo={"nome": "Mac", "area": "Estúdio"})
+        self.assertEqual([c for c in self.ha.chamadas if c[0] != "GET"],
+                         [("media_player", "volume_set", {"entity_id": "media_player.denon", "volume_level": 0.5})])
+        self.assertEqual(claude.pedidos, [])
+
     def test_receiver_lido_do_cartao(self) -> None:
         from agent.walter.mapa import receivers_dos_cartoes
         cfg = {"views": [{"title": "Diretoria", "cards": [

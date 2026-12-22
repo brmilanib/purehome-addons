@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from agent.walter.cerebro import PedidoFerramentas, _Sessao  # noqa: E402
 from agent.walter.ferramentas import Ferramentas  # noqa: E402
-from agent.walter.ha import ListaCompras  # noqa: E402
+from agent.walter.ha import HAErro, ListaCompras  # noqa: E402
 from agent.walter.mapa import Atalho, Entidade, Mapa, MapaCasa  # noqa: E402
-from agent.walter.rapido import abre_ou_fecha_lugar, script_citado  # noqa: E402
+from agent.walter.rapido import abre_ou_fecha_lugar, combinado_do_script, script_citado  # noqa: E402
 from agent.walter.voz import Voz  # noqa: E402
 from test_walter import Base, HAFalso, msg, texto, uso  # noqa: E402
 
@@ -33,7 +33,8 @@ def casa(ha: HAFalso) -> MapaCasa:
              "switch.portao": "Portão", "light.entrada": "Luz da porta", "switch.telao": "Telão",
              "script.abrir_porta_rolo": "Abrir porta de rolo", "script.abrir_loja": "Abrir loja",
              "script.fechar_loja": "Fechar loja", "script.abrir_youtube_telao": "Abrir YouTube no telão",
-             "button.fechar_portao": "Fechar portão", "lock.social": "Social"}
+             "button.fechar_portao": "Fechar portão", "lock.social": "Social",
+             "cover.portao_social": "Portão social", "script.abrir_portao_social": "Abrir portão social"}
     botao = Atalho("rolo", "Rolo", "switch", "turn_on", {"entity_id": "switch.porta_de_rolo"}, "Casa", ["switch.porta_de_rolo"])
     tudo = Atalho("tudo", "Tudo", "cover", "open_cover", {"area_id": "loja"}, "Casa", [])
     m.mapa = Mapa({e: Entidade(e, n, "Loja", "", [], "off", True) for e, n in nomes.items()},
@@ -88,15 +89,24 @@ class TestLugarInteiro(unittest.TestCase):
     def test_a_frase_precisa_do_verbo_e_do_lugar(self) -> None:
         def c(script: str, frase: str, ensinado: str = "") -> bool:
             return script_citado("script__" + script, frase, ensinado)
-        for frase in ("fecha a loja", "Pode fechar a loja.", "encerra a loja", "fecha logo a nossa loja", "Fecha, já, a loja"):
+        for frase in ("fecha a loja", "Pode fechar a loja.", "encerra a loja", "fecha logo a nossa loja", "Fecha, já, a loja",
+                      "fecha tudo na loja", "fecha tudo da loja"):
             self.assertTrue(c("fechar_loja", frase), frase)
         for frase in ("desliga a loja", "apaga o ar da loja", "acende a luz da loja", "fecha a porta da loja", "abre a loja",
-                      "pode fechar\nloja vazia"):
+                      "pode fechar\nloja vazia", "não fecha a loja", "fecha tudo", "desliga tudo da loja"):
             self.assertFalse(c("fechar_loja", frase), frase)
         self.assertTrue(c("abrir_loja", "abre a loja"))
         self.assertFalse(c("abrir_loja", "acende a luz da loja"))
         self.assertTrue(c("abrir_youtube_telao", "coloca o youtube no telão"))
-        self.assertTrue(c("fechar_loja", "encerra o expediente", "- encerrar o expediente é fechar a loja"))
+
+    def test_o_que_a_casa_ensinou_nao_fecha_o_lugar_inteiro(self) -> None:
+        # 22/12: "ao fechar a loja, desligar também o backlight" fazia "desliga o backlight da loja" citar fechar_loja
+        combinado = "Ao fechar a loja, desligar também o backlight."
+        self.assertFalse(script_citado("script__fechar_loja", "desliga o backlight da loja", combinado))
+        self.assertTrue(script_citado("script__fechar_loja", "fecha a loja", combinado))
+        self.assertTrue(combinado_do_script("script__fechar_loja", combinado))  # fechou de fato: o combinado vale
+        self.assertTrue(script_citado("script__diretoria_desligar_luzes", "apaga o escritório",
+                                      "escritório e diretoria são o mesmo lugar"))  # os outros scripts seguem iguais
 
 
 class TestSimDoAbrir(Base):
@@ -112,7 +122,8 @@ class TestSimDoAbrir(Base):
 
     async def test_so_o_sim_claro_ou_o_verbo_libera(self) -> None:
         for resposta, abriu in (("Sim.", True), ("abre", True), ("pode abrir", True), ("obrigado", False),
-                                ("não abre", False), ("não", False)):
+                                ("não abre", False), ("não", False), ("Isso. Sim.", True), ("tá alto", False),
+                                ("pode deixar", False), ("Walter.", False), ("ai", False), ("pode fechar", False)):
             self.assertEqual(await self.abre(resposta), abriu, resposta)
 
     async def test_o_sim_do_portao_nao_abre_outra_porta(self) -> None:
@@ -121,6 +132,26 @@ class TestSimDoAbrir(Base):
         self.assertTrue(await self.abre("sim", "HassTurnOn", {"name": "portao", "domain": ["switch"]}, portao))
         self.assertFalse(await self.abre("sim", "HassTurnOn", {"name": "Porta de rolo"}, portao))
         self.assertFalse(await self.abre("não abre", "HassTurnOn", {"name": "Porta de rolo"}, portao))
+
+    async def test_o_mesmo_portao_por_outra_rota(self) -> None:
+        # o mesmo portão é script__abrir_x no Assist e cover.x nas ferramentas próprias
+        script, cover = "script__abrir_portao_social", {"name": "Portão social", "entity_id": ["cover.portao_social"],
+                                                        "domain": ["cover"], "device_class": ["gate"]}
+        self.assertTrue(await self.abre("Isso. Sim.", script, {}, ("HassTurnOn", cover)))
+        self.assertTrue(await self.abre("Isso. Sim.", "HassTurnOn", cover, (script, {})))
+        self.assertTrue(await self.abre("sim", "HassTurnOn", {"name": "Portãozinho", "domain": ["cover"]},
+                                        ("script__abrir_portao_pedestres", {})))
+
+    async def test_palavra_em_comum_nao_basta_para_ser_a_mesma_porta(self) -> None:
+        for um, outro in (("Portão social", "Portão da garagem"), ("Porta de rolo", "Porta social"), ("Portão", "Portãozinho"),
+                          ("Porta social", "Portão social"), ("Portão 1", "Portão 2"), ("Portão da rua", "Portão")):
+            for a, b in ((um, outro), (outro, um)):
+                self.assertFalse(await self.abre("sim", "HassTurnOn", {"name": b}, ("HassTurnOn", {"name": a})), (a, b))
+
+    async def test_nome_sem_palavra_propria_tambem_aceita_o_sim(self) -> None:
+        botao = ("HassTurnOn", {"name": "Abrir", "domain": ["button"], "device_class": ["gate"]})
+        self.assertTrue(await self.abre("sim", *botao, botao))
+        self.assertFalse(await self.abre("sim", "HassTurnOn", {"name": "Portão"}, botao))
 
     async def test_o_sim_vale_so_no_pedido_seguinte(self) -> None:
         self.assertFalse(await self.abre("sim", turnos=2))
@@ -212,6 +243,131 @@ class TestFerramentasProprias(Base):
             self.ha.chamadas.clear()
             feitos, *_ = await self.pede([frase], "servico_chamar", self.servico(servico, eid))
             self.assertEqual(feitos, [tuple(servico.split("."))], frase)
+
+    async def test_frase_clara_executa_sem_perguntar(self) -> None:
+        """22/12: quem comanda na casa pode abrir; frase clara funciona de primeira, mesmo com confirmado=false."""
+        for frase, servico, eid in (("abre a porta de rolo", "switch.turn_on", "switch.porta_de_rolo"),
+                                    ("Walter, o portão social, abre por favor", "cover.open_cover", "cover.portao_social"),
+                                    ("abre o portão", "switch.turn_on", "switch.portao"),
+                                    ("sobe a porta de rolo", "cover.open_cover", "cover.rolo"),
+                                    ("fecha a porta de rolo", "cover.close_cover", "cover.rolo"),
+                                    ("fecha o portão", "button.press", "button.fechar_portao"),
+                                    ("fecha a loja", "script.turn_on", "script.fechar_loja"),
+                                    ("fecha tudo na loja", "script.turn_on", "script.fechar_loja"),
+                                    ("abre a loja", "script.turn_on", "script.abrir_loja")):
+            self.ha.chamadas.clear()
+            args = {**self.servico(servico, eid), "confirmado": False}
+            feitos, *_ = await self.pede([frase], "servico_chamar", args)
+            self.assertEqual(feitos, [tuple(servico.split("."))], frase)
+        self.ha.chamadas.clear()
+        passos = {**self.passos(("switch.turn_on", "switch.portao"), ("cover.close_cover", "cover.portao_social")),
+                  "confirmado": False}
+        feitos, *_ = await self.pede(["abre o portão, espera 5 segundos e fecha o social"], "acoes_executar", passos)
+        self.assertEqual(feitos, [("switch", "turn_on"), ("cover", "close_cover")])
+        self.ha.chamadas.clear()
+        feitos, *_ = await self.pede(["abre a porta de rolo"], "atalho_executar", {"id": "rolo", "confirmado": False})
+        self.assertEqual(feitos, [("switch", "turn_on")])
+
+    async def test_frase_que_nao_e_clara_pergunta_mesmo_confirmado(self) -> None:
+        for frase, servico, eid in (("liga a luz", "switch.turn_on", "switch.porta_de_rolo"),
+                                    ("abre a porta social", "switch.turn_on", "switch.porta_de_rolo"),
+                                    ("fecha a porta de rolo e liga a luz", "cover.open_cover", "cover.rolo"),
+                                    ("abre a cortina e acende a luz da porta de rolo", "cover.open_cover", "cover.rolo"),
+                                    ("abre o portão social", "switch.turn_on", "switch.portao"),
+                                    ("pode fechar, já saí", "cover.close_cover", "cover.rolo"),
+                                    ("não fecha a porta de rolo", "cover.close_cover", "cover.rolo"),
+                                    ("pode fechar, já saí", "script.turn_on", "script.fechar_loja")):
+            self.ha.chamadas.clear()
+            args = self.servico(servico, eid)
+            feitos, _, claude = await self.pede([frase], "servico_chamar", args)
+            self.assertEqual(feitos, [], frase)
+            self.assertIn("Não executei", str(claude.pedidos[1]["messages"][-1]["content"]), frase)
+        self.assertEqual((await self.pede(["Ape a porta de rolo"], "atalho_executar", {"id": "tudo", "confirmado": True}))[0], [])
+
+    async def test_fechar_sem_objeto_vale_para_o_que_acabou_de_ser_dito(self) -> None:
+        args = {"confirmado": False, "passos": self.passos(("switch.turn_on", "switch.portao"),
+                                                            ("switch.turn_off", "switch.portao"))["passos"]}
+        feitos, *_ = await self.pede(["abre o portão e fecha depois de 20 segundos"], "acoes_executar", args)
+        self.assertEqual(feitos, [("switch", "turn_on"), ("switch", "turn_off")])
+
+    async def test_o_sim_executa_o_que_foi_perguntado(self) -> None:
+        for servico, eid in (("cover.close_cover", "cover.rolo"), ("script.turn_on", "script.fechar_loja"),
+                             ("switch.turn_on", "switch.porta_de_rolo")):
+            self.ha.chamadas.clear()
+            args = {**self.servico(servico, eid), "confirmado": False}
+            feitos, *_ = await self.pede(["Pode, já saí", "Isso. Sim."], "servico_chamar", args)
+            self.assertEqual(feitos, [tuple(servico.split("."))], servico)
+            self.ha.chamadas.clear()
+            feitos, *_ = await self.pede(["Pode, já saí", "obrigado"], "servico_chamar", {**args, "confirmado": True})
+            self.assertEqual(feitos, [], servico)
+
+    async def test_o_sim_para_a_pergunta_que_o_walter_fez_sozinho_fecha_a_loja(self) -> None:
+        for pergunta, resposta, fechou in (("É para fechar a loja?", "sim", True), ("É para fechar a loja?", "pode fechar", True),
+                                           ("É para fechar a loja?", "não", False), ("Quer que eu apague a luz?", "sim", False)):
+            self.ha.chamadas.clear()
+            cer, _ = await self.cerebro([msg([texto(pergunta)]), msg([uso("t0", "servico_chamar", self.servico(
+                "script.turn_on", "script.fechar_loja"))], "tool_use"), msg([texto("Certo?")])])
+            await cer.conversar("c1", "já vou embora", FERR, "")
+            await cer.conversar("c1", resposta, FERR, "")
+            self.assertEqual(self.feitos(), [("script", "turn_on")] if fechou else [], (pergunta, resposta))
+
+    async def test_a_pergunta_da_ferramenta_propria_vale_no_assist(self) -> None:
+        # 22/12: a ferramenta própria perguntou do portãozinho, "Isso. Sim." e o script do Assist foi barrado
+        for primeiro, abre in (("cover.open_cover", True), ("cover.close_cover", False)):
+            cer, _ = await self.cerebro([
+                msg([uso("t0", "servico_chamar", self.servico(primeiro, "cover.portao_social"))], "tool_use"),
+                msg([texto("É isso mesmo?")]), msg([uso("t1", "script__abrir_portao_social", {})], "tool_use"),
+                msg([texto("É para abrir?")])])
+            await cer.conversar("c1", "Ape o portão social", FERR, "")
+            r = await cer.conversar("c1", "Isso. Sim.", FERR, "")
+            self.assertEqual(isinstance(r, PedidoFerramentas), abre, primeiro)
+        self.assertEqual(self.feitos(), [])
+
+    async def test_fechadura_continua_pedindo_confirmacao(self) -> None:
+        args = {**self.servico("lock.unlock", "lock.social"), "confirmado": False}
+        feitos, _, claude = await self.pede(["destranca a social"], "servico_chamar", args)
+        self.assertEqual(feitos, [])
+        self.assertIn("Precisa de confirmação", str(claude.pedidos[1]["messages"][-1]["content"]))
+        juntos = {**self.passos(("switch.turn_on", "switch.portao"), ("lock.unlock", "lock.social")), "confirmado": False}
+        self.assertEqual((await self.pede(["abre o portão e destranca a social"], "acoes_executar", juntos))[0], [])
+
+    async def test_repetido_em_15_s_pergunta_seja_qual_for_a_rota(self) -> None:
+        args = {**self.servico("cover.open_cover", "cover.portao_social"), "confirmado": False}
+        cer, claude = await self.cerebro([
+            msg([uso("t0", "servico_chamar", args)], "tool_use"), msg([texto("Mandei.")]),
+            msg([uso("t1", "servico_chamar", args)], "tool_use"), msg([texto("De novo?")]),
+            msg([uso("t2", "script__abrir_portao_social", {})], "tool_use"), msg([texto("De novo?")])])
+        for i in range(3):
+            r = await cer.conversar(f"c{i}", "abre o portão social", FERR, "")
+            self.assertNotIsInstance(r, PedidoFerramentas)
+        self.assertEqual(self.feitos(), [("cover", "open_cover")])
+        self.assertIn("há poucos segundos", str(claude.pedidos[3]["messages"][-1]["content"]))
+        self.assertIn("há poucos segundos", str(claude.pedidos[5]["messages"][-1]["content"]))
+
+    async def test_logo_depois_de_outra_resposta_pergunta(self) -> None:
+        args = {**self.servico("cover.open_cover", "cover.portao_social"), "confirmado": True}
+        cer, claude = await self.cerebro([msg([texto("São dez horas.")]), msg([uso("t0", "servico_chamar", args)], "tool_use"),
+                                          msg([texto("É para abrir?")])])
+        await cer.conversar("c1", "conta uma coisa", FERR, "", dispositivo={"id": "d1", "nome": "d1"})
+        await cer.conversar("c1", "abre o portão social", FERR, "", dispositivo={"id": "d1", "nome": "d1"})
+        self.assertEqual(self.feitos(), [])
+
+    async def test_o_que_nao_rodou_nao_conta_como_repetido(self) -> None:
+        dois = self.passos(("switch.turn_on", "switch.portao"), ("switch.turn_on", "switch.porta_de_rolo"))
+        _, cer, _ = await self.pede(["abre o portão"], "acoes_executar", dois)  # a porta de rolo barrou o pedido inteiro
+        self.assertEqual((self.feitos(), cer.abertos), ([], {}))
+
+        async def fora(*_a: Any, **_k: Any) -> Any:
+            raise HAErro("fora")
+        self.ha.servico = fora  # type: ignore[method-assign]
+        _, cer, _ = await self.pede(["abre o portão"], "servico_chamar", self.servico("switch.turn_on", "switch.portao"))
+        self.assertEqual(cer.abertos, {})
+
+    async def test_recusado_pelo_ha_no_assist_nao_conta_como_repetido(self) -> None:
+        cer, _ = await self.cerebro([msg([uso("t0", "script__abrir_portao", {})], "tool_use"), msg([texto("Não deu.")])])
+        r = await cer.conversar("c1", "abre o portão", FERR, "")
+        await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": "erro", "erro": True}])
+        self.assertEqual(cer.abertos, {})
 
     async def test_fechar_a_loja_nao_ganha_trava_de_pessoa(self) -> None:
         """Pelo Assist, fechar a loja nunca pediu identidade; pelo mapa também não. A fechadura no mesmo pedido pede."""

@@ -151,8 +151,8 @@ DEFINICOES: list[dict[str, Any]] = [
     {
         "name": "atalho_executar",
         "description": "Aperta um botão de painel do cliente (o mesmo efeito do toque na tela), pelo id que veio de "
-                       "mapa_buscar. Portão, porta, fechadura e alarme: confirme com a pessoa antes e só então chame com "
-                       "confirmado=true.",
+                       "mapa_buscar. Fechadura e alarme: confirme com a pessoa antes e só então chame com "
+                       "confirmado=true. Portão e porta com pedido claro: chame direto.",
         "input_schema": _obj({"id": {"type": "string"}, "confirmado": {"type": "boolean"}}, ["id", "confirmado"]),
         "strict": True,
     },
@@ -163,7 +163,8 @@ DEFINICOES: list[dict[str, Any]] = [
                        "select_source, media_play_pause...), remote, androidtv (adb_command: teclas, abrir app ou link "
                        "do YouTube/Netflix/Spotify), light, switch, climate, cover, fan, script, scene, button, input_*, "
                        "select, number. dados_json: os dados extras em JSON (ex.: '{\"volume_level\": 0.4}') ou '{}'. "
-                       "Portão, porta, fechadura e alarme: confirme antes e use confirmado=true.",
+                       "Fechadura e alarme: confirme antes e use confirmado=true. Portão e porta com pedido claro: "
+                       "chame direto.",
         "input_schema": _obj({
             "dominio": {"type": "string"}, "servico": {"type": "string"},
             "entity_id": {"type": "string", "description": "Entidade alvo (ex.: media_player.tv_sala)."},
@@ -178,8 +179,8 @@ DEFINICOES: list[dict[str, Any]] = [
                        "dominio + servico + entity_id + dados_json (mesmas regras do servico_chamar). Para uma pausa, "
                        "dominio='esperar' e dados_json='{\"segundos\": 5}'. Aparelho desligado na tomada: ponha "
                        "primeiro o passo que liga a tomada; o Walter espera o aparelho voltar e reconecta a integração "
-                       "sozinho (pode levar até 2 minutos, em segundo plano). Portão, porta, fechadura e alarme: "
-                       "confirme antes e use confirmado=true. Use os campos que não se aplicam como string vazia.",
+                       "sozinho (pode levar até 2 minutos, em segundo plano). Fechadura e alarme: confirme "
+                       "antes e use confirmado=true. Portão e porta com pedido claro: chame direto. Use os campos que não se aplicam como string vazia.",
         "input_schema": _obj({
             "passos": {"type": "array", "items": _obj({
                 "atalho_id": {"type": "string"}, "dominio": {"type": "string"}, "servico": {"type": "string"},
@@ -477,33 +478,46 @@ class Ferramentas:
                      **{k: str(a.get(k, "")) for k in ("dominio", "servico", "entity_id", "dados_json")}}]
         return [p for p in a.get("passos") or [] if isinstance(p, dict)]
 
-    def passos_do_pedido(self, nome: str, args: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    def passos_do_pedido(self, nome: str, args: dict[str, Any]) -> list[tuple[str, dict[str, Any], str]]:
         """O que o pedido roda, abre ou liga, no formato que as travas do Assist já entendem (22/12): script vira
-        `script__<nome>`; abrir, ligar ou apertar vira HassTurnOn. O que não abre nada (fechar, desligar, volume) e
-        luz ou TV ficam de fora."""
+        `script__<nome>`; abrir, ligar ou apertar vira HassTurnOn; o resto, só se o mapa pede confirmação, HassTurnOff.
+        Luz e TV ficam de fora. O terceiro item diz o que confirmar: "abrir" ou "fechar" (porta, portão ou lugar
+        inteiro), "outro" (fechadura, alarme, parar a porta) ou "" (nada)."""
         if self.acoes is None or nome not in ("atalho_executar", "servico_chamar", "acoes_executar", "depois_executar"):
             return []
         try:
             passos, _ = self.acoes.montar(self._brutos(nome, args))
         except (ValueError, TypeError):
             return []  # pedido recusado: a própria ferramenta devolve o erro, sem executar nada
-        saida: list[tuple[str, dict[str, Any]]] = []
+        saida: list[tuple[str, dict[str, Any], str]] = []
+
+        def confirmar(p: Passo, dados: dict[str, Any], sentido: str) -> str:
+            tranca = p.dominio in SENSIVEIS_DOMINIOS or str(dados.get("entity_id", "")).split(".")[0] in SENSIVEIS_DOMINIOS
+            return "" if self.mapa.checar(p.dominio, p.servico, dados, False)[0] == "ok" else "outro" if tranca else sentido
         for p in passos:
             ents, largos = alvos_da_acao(p.dados)
             scripts = scripts_da_acao(p.dominio, p.servico, ents)
-            saida += [(e.replace("script.", "script__", 1), {}) for e in scripts]
-            if not _ABRE_OU_LIGA.search(p.servico):
-                continue
+            for e in scripts:
+                sentido = "abrir" if _ABRE.search(e) else "fechar" if _FECHA.search(e) else "outro"
+                saida.append((e.replace("script.", "script__", 1), {}, confirmar(p, {"entity_id": e}, sentido)))
+            abre = _ABRE_OU_LIGA.search(p.servico)
+            sentido = "abrir" if abre else "fechar" if _FECHA.search(p.servico) else "outro"
             for e in ents:
                 info, dominio = self.mapa.mapa.entidades.get(e), e.split(".")[0]
                 texto = normalizar(f"{e} {info.nome if info else ''}")
-                if e in scripts or dominio in ("light", "media_player") or (
-                        _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")):
+                if e in scripts or dominio in ("light", "media_player", "script"):
                     continue
-                saida.append(("HassTurnOn", {"name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
-                                             "device_class": [info.classe] if info else []}))
+                botao_de_fechar = abre and _BOTAO_DE_FECHAR.search(texto) and not _ABRE.search(f"{p.servico} {texto}")
+                qual = confirmar(p, {"entity_id": e}, "fechar" if botao_de_fechar else sentido)
+                if (abre and not botao_de_fechar) or qual:
+                    saida.append(("HassTurnOff" if botao_de_fechar or not abre else "HassTurnOn", {
+                        "name": info.nome if info else e, "entity_id": [e], "domain": [dominio],
+                        "device_class": [info.classe] if info else []}, qual))
             if largos:  # só botão de painel chega aqui: área inteira, como o "liga tudo na garagem" do Assist
-                saida.append(("HassTurnOn", {"area": largos, "domain": [] if p.dominio == "homeassistant" else [p.dominio]}))
+                qual = confirmar(p, {"area_id": largos}, sentido)
+                if abre or qual:
+                    saida.append(("HassTurnOn" if abre else "HassTurnOff", {
+                        "area": largos, "domain": [] if p.dominio == "homeassistant" else [p.dominio]}, qual))
         return saida
 
     def _abre_video_ou_app(self, nome: str, a: dict[str, Any]) -> bool:

@@ -343,9 +343,10 @@ def abre_ou_fecha_lugar(ferramenta: str) -> tuple[str, str] | None:
     return ("abrir" if m["abrir"] else "fechar", m["lugar"]) if m else None
 
 
-def _pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
+def pediu_o_lugar(sentido: str, lugar: str, falado: str) -> bool:
     """A pessoa mandou abrir/fechar o lugar: o verbo e, logo depois, o lugar. "Fecha a porta da loja" é só a porta."""
-    pedido = re.compile(rf"\b{_VERBO_DO_SENTIDO[sentido]} (?:(?:a|o|nossa|toda|logo|essa|agora|ja) )*{lugar}\b")
+    pedido = re.compile(rf"(?<!nao )\b{_VERBO_DO_SENTIDO[sentido]} "
+                        rf"(?:(?:a|o|nossa|toda|logo|essa|agora|ja|tudo [nd][ao]) )*{re.escape(lugar)}\b")
     return any(pedido.search(" ".join(re.sub(r"[^a-z0-9]", " ", normalizar(linha)).split()))
                for linha in falado.splitlines())
 
@@ -366,8 +367,11 @@ def script_citado(ferramenta: str, falado: str, ensinado: str = "", pedido: str 
         return True  # nome sem nada próprio ("ligar_luzes"): não há o que conferir
     ditas = _ditas(falado)
     inteiro = abre_ou_fecha_lugar(ferramenta)
-    # 22/12: "apaga o ar da loja" tem a palavra "loja" e bastava para fechar a loja: aqui o verbo também conta
-    if _pediu_o_lugar(*inteiro, falado) if inteiro else alvo & ditas:
+    if inteiro:
+        # 22/12: "apaga o ar da loja" tem a palavra "loja" e bastava para fechar a loja: aqui o verbo também conta. E o
+        # ensinado não: com "ao fechar a loja, desligar também o backlight", "desliga o backlight da loja" a citava
+        return pediu_o_lugar(*inteiro, falado)
+    if alvo & ditas:
         return True
     # frase a frase e sem palavrinhas: em 10/12 as regras da casa vinham numa linha só e o "as" de "as luzes do
     # administrativo" bastou para o pedido "citar" a diretoria (1.16.11)
