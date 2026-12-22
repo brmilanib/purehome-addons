@@ -267,9 +267,25 @@ _FECHA = re.compile(r"close|(?<!un)lock|(?<!dis)arm|turn_off|fech|tranc|deslig")
 
 
 # começo dos resultados que significam "nada foi feito" (não contam como ação no pedido)
-NAO_EXECUTOU = ("Precisa de confirmação", "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
+PEDE_CONFIRMACAO = "Precisa de confirmação"  # o cérebro lê esse começo: o sim seguinte vale para o mesmo alvo
+NAO_EXECUTOU = (PEDE_CONFIRMACAO, "Tudo bem, não", "O mapa da casa está desligado", "Não há sequência",
                 "Só administradores", "Pelos satélites", "Nada no mapa", "Nada foi feito", "Não conheço",
                 "Para atualizar", "A sequência não terminou", "Ficou aguardando", "Sugestão não encontrada")
+
+# 21/12, 17:48: "quando eu mandar desligar a diretoria, precisa desligar tudo" foi guardado como "desligar tudo, sem
+# perguntar" e o Walter prometeu o que a trava do código não deixa (08/12: a fala perdeu "o ar" e a sala toda apagou).
+# Lembrança que manda pular a pergunta em "tudo", no lugar inteiro, na loja, portão, porta, fechadura ou alarme não entra.
+_PULA_PERGUNTA = re.compile(r"\bsem (?:precisar )?(?:de )?(?:me |te )?(?:pedir )?(?:pergunt|confirm)\w*"
+                            r"|\bnao (?:precisa|precisar) (?:de )?(?:me |te )?(?:pedir )?(?:pergunt|confirm)\w*"
+                            r"|\bnunca (?:me |te )?pergunt\w*|\bdireto\b")
+# "loja" e "porta" só com verbo de abrir, fechar ou desligar: "ligar o ar da loja sem perguntar a temperatura" fica
+_LUGAR_OU_SENSIVEL = re.compile(SENSIVEIS_NOMES.pattern + r"|\btudo\b|\binteir[oa]\b"
+                                r"|\b(?:deslig|apag|fech|abr)\w*\b.*\b(?:loja|portas?)\b"
+                                r"|\b(?:loja|portas?)\b.*\b(?:deslig|apag|fech|abr)\w*")
+NAO_PULA_PERGUNTA = ("Nada foi feito: não guardei. Pular a pergunta em \"tudo\", na loja, portão, porta, fechadura ou "
+                     "alarme vai contra a trava de segurança: a fala às vezes chega sem uma palavra. Diga à pessoa, em uma "
+                     "frase curta, que é só falar \"tudo\" no pedido (por exemplo \"desliga tudo da diretoria\") que ele "
+                     "faz direto, e não prometa fazer sem perguntar.")
 
 SEM_PESSOA = ("Não sei quem está falando. Pergunte o nome (pessoa_identificar) ou guarde com escopo casa, se for "
               "algo de todos.")
@@ -320,6 +336,10 @@ class Ferramentas:
                 return "O reconhecimento de voz está desligado nesta casa. Dá para ligar nas opções do add-on PureHome."
             return self.voz.iniciar(quem.voz, quem.pessoa_id, ha_user=bool(quem.ha_user_id))
         if nome == "memoria_lembrar":
+            t = normalizar(str(a.get("texto", "")))
+            if _PULA_PERGUNTA.search(t) and _LUGAR_OU_SENSIVEL.search(t):
+                log.info("Walter: lembrança que pula a pergunta em algo sensível não foi guardada.")
+                return NAO_PULA_PERGUNTA
             pid = self._pessoa_do_escopo(str(a.get("escopo", "casa")), quem)
             m = self.banco.lembrar(str(a.get("texto", "")), str(a.get("categoria", "fato")), pid)
             quem.ultima_lembranca = m.id
@@ -438,7 +458,7 @@ class Ferramentas:
         if veredito == "negado":
             raise ValueError(motivo)
         if veredito == "confirmar" and not a.get("confirmado"):
-            return (f"Precisa de confirmação ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
+            return (f"{PEDE_CONFIRMACAO} ({motivo}). Pergunte à pessoa se pode mesmo e, com o sim, chame de novo "
                     "com confirmado=true.")
         if veredito == "confirmar":
             barrado = self._identidade(quem or Quem(), motivo)
@@ -481,7 +501,7 @@ class Ferramentas:
         await self.mapa.atualizar()
         passos, confirmar = self.acoes.montar([p for p in a.get("passos") or [] if isinstance(p, dict)])
         if confirmar and not a.get("confirmado"):
-            return (f"Precisa de confirmação ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
+            return (f"{PEDE_CONFIRMACAO} ({confirmar[0]}). Nada foi feito. Pergunte à pessoa se pode mesmo e, com o "
                     "sim, chame de novo com confirmado=true.")
         if confirmar:
             barrado = self._identidade(quem, confirmar[0])
