@@ -124,6 +124,11 @@ TOMADAS_COMODO = ("Não executei: isso mexe em todas as tomadas e interruptores 
 # fora: "apaga todas as luzes" continua sendo só as luzes
 _TUDO_OU_TOMADAS = re.compile(r"\b(?:tudo|inteir[oa]|tomadas?|interruptor\w*)\b")  # "luz geral" é uma luz só
 ABRIR_SEGUIDO_S = 30.0  # abrir logo depois de outra resposta no mesmo aparelho de voz: pode ter vindo sem "Ei Walter"
+# 17/12, 10:52: "abre o portão" foi aberto pelo satélite e, 5 s depois, por outro aparelho que ouviu o mesmo pedido.
+# Num portão de pulso, o segundo comando pode parar ou inverter o primeiro. Repetido nesse tempo, ele pergunta antes.
+ABRIR_REPETIDO_S = 15.0
+# portão, porta, fechadura: o comando foi mandado, mas só o sensor diz se abriu (17/12: "Portão aberto, tudo certo")
+SENSIVEL_MANDADO = "Mandei o comando."
 _ABRE = re.compile(r"abr|open|unlock|destranc|disarm|desarm|TurnOn|Toggle|SetPosition", re.I)
 _VERBO_ABRIR = re.compile(r"\b(?:abr|destranc|destrav|liber|levant|sob[ei]|desarm|deslig|lig)\w*")
 # só a pergunta da hora, sem mais nada ("que horas são lá em Lisboa" ou "que horas fecha" seguem para o Claude)
@@ -238,6 +243,8 @@ class Cerebro:
         # o que o Walter acabou de mandar: o aparelho leva um instante para avisar o HA, e nesse meio tempo o estado
         # lido ainda é o antigo ("liguei" seguido de "está ligado?" respondia "desligado") (1.15.0)
         self.mandados: dict[str, tuple[str, float]] = {}
+        # abrir portão, porta, fechadura: quando foi mandado pela última vez, por qualquer aparelho (ABRIR_REPETIDO_S)
+        self.abertos: dict[str, float] = {}
 
     # ───────────── API pública ─────────────
     async def conversar(self, conversa_id: str, texto: str, ferramentas_ha: list[dict[str, Any]],
@@ -501,7 +508,7 @@ class Cerebro:
         if self._identidade_assist(s, d.ferramenta, d.args):
             return None  # portão/fechadura sem identidade: o Claude explica com jeito
         if self._abrir(s, d.ferramenta, d.args):
-            log.info("Rápido: abrir sem verbo claro ou logo em seguida a outra resposta; segue pelo Claude")
+            log.info("Rápido: abrir sem verbo claro, logo depois de outra resposta ou repetido; segue pelo Claude")
             return None
         if await self._ar(s, d.ferramenta, d.args):
             self.rapido.esquecer(comando, s.quem.area)
@@ -521,7 +528,9 @@ class Cerebro:
         que o aparelho segue ouvindo sem "Ei Walter", um som da sala foi transcrito como "Ape a porta de rolo" e a
         porta de rolo abriu. Sem o verbo claro, ou logo em seguida a outra resposta, ele pergunta antes; o sim no
         pedido seguinte libera, só para o que foi perguntado (22/12: qualquer resposta, até "obrigado", liberava, e o
-        sim do portão valia para outra porta). Devolve o aviso quando não é para executar; None = pode seguir."""
+        sim do portão valia para outra porta). 17/12, 10:52: o mesmo portão foi mandado por dois aparelhos em 5 s;
+        repetido em ABRIR_REPETIDO_S, também pergunta. Liberado, anota a hora em self.abertos (por isso só chamar antes
+        de mandar). Devolve o aviso quando não é para executar; None = pode seguir."""
         tipo = dominio_do_alvo(args, s.prompt_ha)
         alvo = {**args, "domain": [*_lista(args.get("domain")), tipo]} if tipo else args
         if not _ABRE.search(nome) or not e_sensivel_assist(nome, alvo):
@@ -530,16 +539,24 @@ class Cerebro:
                                        for v in _lista(args.get(k)))))
         perguntou = s.turnos - 1 in s.abrir_perguntado.values()
         verbo = _VERBO_ABRIR.search(normalizar(s.comando))
-        if s.abrir_perguntado.get(pergunta) == s.turnos - 1 and (e_sim(s.comando) or (verbo and not e_nao(s.comando))):
-            return None  # ele perguntou no pedido anterior e a pessoa disse que sim
+        agora, chave = time.monotonic(), _chave_aberto(nome, args)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
-        if perguntou and e_nao(s.comando):
+        if s.abrir_perguntado.get(pergunta) == s.turnos - 1 and (e_sim(s.comando) or (verbo and not e_nao(s.comando))):
+            motivo = None  # ele perguntou no pedido anterior e a pessoa disse que sim
+        elif perguntou and e_nao(s.comando):
             motivo = "a pessoa acabou de responder que não"
         elif not verbo:
             motivo = "a frase que chegou não tem o verbo claro"
-        elif anterior and time.monotonic() - anterior[2] < ABRIR_SEGUIDO_S:
+        elif anterior and agora - anterior[2] < ABRIR_SEGUIDO_S:
             motivo = "o pedido chegou logo depois da última resposta, talvez sem a palavra de ativação"
+        elif chave in self.abertos and agora - self.abertos[chave] < ABRIR_REPETIDO_S:
+            motivo = ("o mesmo comando foi mandado há poucos segundos, talvez por outro aparelho que ouviu o mesmo "
+                      "pedido, e repetir pode parar o que já está abrindo")
         else:
+            motivo = None
+        if motivo is None:
+            self.abertos = {k: t for k, t in self.abertos.items() if agora - t < ABRIR_REPETIDO_S}  # sem crescer
+            self.abertos[chave] = agora
             return None
         s.abrir_perguntado[pergunta] = s.turnos
         quem = " ".join(_lista(args.get("name"))) or nome.split("__")[-1].replace("_", " ")
@@ -814,12 +831,16 @@ class Cerebro:
         if meu[0].get("erro"):
             # o HA recusou antes de executar: esquece a frase e deixa o Claude resolver, como se o atalho não existisse
             self.rapido.esquecer(comando, s.quem.area)
+            self.abertos.pop(_chave_aberto(d.ferramenta, d.args), None)  # não rodou: o Claude pode tentar sem perguntar
             log.info("Rápido: o Home Assistant recusou %s; segue pelo Claude", d.ferramenta)
             s.pelo_rapido = None  # recusado não rodou: no histórico o pedido é do Claude
             return await self._pelo_claude(conversa_id, s, comando, r["prompt_ha"])
         if d.origem != "memória":  # frase já decorada não precisa regravar o arquivo
             self.rapido.lembrar(comando, s.quem.area, d)
-        fala = self.rapido.fala(d)
+        # portão, fechadura: "Portão aberto, tudo certo" afirma o que só o sensor sabe; o tipo de verdade conta
+        tipo = dominio_do_alvo(d.args, r["prompt_ha"])
+        alvo = {**d.args, "domain": [*_lista(d.args.get("domain")), tipo]} if tipo else d.args
+        fala = SENSIVEL_MANDADO if e_sensivel_assist(d.ferramenta, alvo) else self.rapido.fala(d)
         # o Claude precisa saber o que já foi feito, para um "e a do meio?" logo depois
         s.mensagens.append({"role": "user", "content": [{"type": "text", "text": (
             f"{comando}\n<nota>Este pedido já foi executado direto no Home Assistant, com sucesso: {d.ferramenta} "
@@ -1182,6 +1203,12 @@ def e_sensivel_assist(nome: str, args: dict[str, Any]) -> bool:
     # cover sem nome nem classe de cortina (ex.: área inteira) pode incluir o portão
     sem_alvo = not args.get("name") and not args.get("entity_id")
     return "cover" in dominios and sem_alvo and not classes & CORTINAS
+
+
+def _chave_aberto(nome: str, args: dict[str, Any]) -> str:
+    """Portão, porta ou fechadura pelo nome da ferramenta e pelo alvo: "abre o portão" não barra "abre a porta"."""
+    alvo = {k: v for k, v in args.items() if k not in ("domain", "device_class")}  # o tipo não muda o alvo
+    return normalizar(f"{nome} {json.dumps(alvo, ensure_ascii=False, sort_keys=True, default=str)}")
 
 
 def _tool_result(tool_id: str, conteudo: Any, erro: bool) -> dict[str, Any]:
