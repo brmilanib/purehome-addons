@@ -2,3 +2,4 @@ pytest-homeassistant-custom-component==0.13.375
 gazetteer-matcher==1.1.0
 hassil==3.12.1
 home-assistant-intents==2026.10.6
+habluetooth==9.0.0  # 22/12: a 10.0 tirou recover_adapter, que o pytest-homeassistant 0.13.375 ainda simula
