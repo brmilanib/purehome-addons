@@ -323,6 +323,77 @@ class TestFerramentasProprias(Base):
             self.assertEqual(isinstance(r, PedidoFerramentas), abre, primeiro)
         self.assertEqual(self.feitos(), [])
 
+    async def test_pode_fechar_logo_depois_de_abrir_e_a_mesma_porta(self) -> None:
+        """A persona já diz: abriu o portão agora há pouco, então "pode fechar" é o portão. Só fechar, só o mesmo."""
+        fecha, outra = ("cover.close_cover", "cover.portao_social"), ("cover.close_cover", "cover.rolo")
+        for frase, servico, erro, fechou in (
+                ("Pode fechar.", fecha, False, True), ("fecha", fecha, False, True), ("pode fechar, já saí", fecha, False, True),
+                ("fecha", fecha, True, False),  # o Home Assistant recusou: não abriu nada
+                ("fecha", outra, False, False), ("fecha a cortina", fecha, False, False), ("não fecha", fecha, False, False),
+                ("fecha", ("script.turn_on", "script.fechar_loja"), False, False),
+                ("fecha", ("cover.open_cover", "cover.portao_social"), False, False)):
+            self.ha.chamadas.clear()
+            cer, _ = await self.cerebro([
+                msg([uso("t0", "script__abrir_portao_social", {})], "tool_use"), msg([texto("Mandei.")]),
+                msg([uso("t1", "servico_chamar", {**self.servico(*servico), "confirmado": False})], "tool_use"),
+                msg([texto("É isso?")])])
+            r = await cer.conversar("c1", "abre o portão social", FERR, "")
+            await cer.continuar(r.rodada, [{"id": r.chamadas[0]["id"], "conteudo": "x", "erro": erro}])
+            await cer.conversar("c1", frase, FERR, "")
+            self.assertEqual(self.feitos(), [tuple(servico[0].split("."))] if fechou else [], (frase, servico, erro))
+
+    async def test_pode_fechar_vale_so_no_pedido_seguinte(self) -> None:
+        abre = {**self.servico("cover.open_cover", "cover.portao_social"), "confirmado": False}
+        fecha = {**self.servico("cover.close_cover", "cover.portao_social"), "confirmado": True}
+        cer, _ = await self.cerebro([msg([uso("t0", "servico_chamar", abre)], "tool_use"), msg([texto("Mandei.")]),
+                                     msg([texto("Oi.")]), msg([uso("t1", "servico_chamar", fecha)], "tool_use"),
+                                     msg([texto("Qual?")])])
+        for frase in ("abre o portão social", "conta uma coisa", "pode fechar"):
+            await cer.conversar("c1", frase, FERR, "")
+        self.assertEqual(self.feitos(), [("cover", "open_cover")])
+
+    def so_um_portao(self, *apelidos: str) -> None:
+        ents = self.ferr.mapa.mapa.entidades
+        for e in ("switch.portao", "button.fechar_portao"):
+            del ents[e]
+        ents["cover.portao_social"].apelidos = list(apelidos)
+
+    async def test_portao_e_claro_quando_so_ha_um(self) -> None:
+        casos = [("abre o portão", "cover.open_cover"), ("Walter, você pode fechar o portão?", "cover.close_cover")]
+        for um in (False, True):
+            if um:
+                self.so_um_portao()
+            for frase, servico in casos:
+                self.ha.chamadas.clear()
+                feitos, *_ = await self.pede([frase], "servico_chamar",
+                                             {**self.servico(servico, "cover.portao_social"), "confirmado": False})
+                self.assertEqual(feitos, [tuple(servico.split("."))] if um else [], (frase, um))
+        self.ha.chamadas.clear()
+        feitos, *_ = await self.pede(["abre o portão da garagem"], "servico_chamar",
+                                     self.servico("cover.open_cover", "cover.portao_social"))
+        self.assertEqual(feitos, [])  # ela disse outro nome: pergunta
+
+    async def test_apelido_e_portao_nao_exposto(self) -> None:
+        args = self.servico("cover.open_cover", "cover.portao_social")
+        self.so_um_portao()
+        ents = self.ferr.mapa.mapa.entidades
+        ents["switch.fundos"] = Entidade("switch.fundos", "Fundos", "Loja", "", ["portão"], "off", True)
+        self.assertEqual((await self.pede(["abre o portão"], "servico_chamar", args))[0], [])  # o apelido faz o segundo
+        ents["switch.fundos"].exposta = False
+        self.assertEqual((await self.pede(["abre o portão"], "servico_chamar", args))[0], [("cover", "open_cover")])
+
+    async def test_o_sim_do_portao_vale_para_o_unico_portao(self) -> None:
+        for um in (False, True):
+            if um:
+                self.so_um_portao()
+            for a, b in ((("script__abrir_portao", {}), ("HassTurnOn", {"name": "Portão social"})),
+                         (("HassTurnOn", {"name": "Portão social"}), ("HassTurnOn", {"name": "Portão"}))):
+                cer, _ = await self.cerebro([])
+                s = _Sessao(comando="Ape o portão", turnos=1)
+                self.assertIsNotNone(cer._abrir(s, *a))
+                s.comando, s.turnos = "sim", 2
+                self.assertEqual(cer._abrir(s, *b) is None, um, (a, b))
+
     async def test_fechadura_continua_pedindo_confirmacao(self) -> None:
         args = {**self.servico("lock.unlock", "lock.social"), "confirmado": False}
         feitos, _, claude = await self.pede(["destranca a social"], "servico_chamar", args)
