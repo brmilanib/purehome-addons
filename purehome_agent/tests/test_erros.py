@@ -86,11 +86,11 @@ class TestRegistro(Base):
     async def test_erro_de_ferramenta_do_ha(self) -> None:
         cer, _ = await self.cerebro([msg([uso("t1", "HassTurnOn", {"name": "Garagem"})], "tool_use"),
                                      msg([texto("Não achei a garagem.")])])
-        r = await cer.conversar("c1", "liga a garagem", [])
+        r = await cer.conversar("c1", "abre a garagem", [])
         assert isinstance(r, PedidoFerramentas)
         await cer.continuar(r.rodada, [{"id": "t1", "conteudo": "não existe", "erro": True}])
         [f] = self.banco.falhas_desde("2000")
-        self.assertEqual((f["tipo"], f["ferramenta"], f["frase"]), ("ferramenta_erro", "HassTurnOn", "liga a garagem"))
+        self.assertEqual((f["tipo"], f["ferramenta"], f["frase"]), ("ferramenta_erro", "HassTurnOn", "abre a garagem"))
 
     async def test_disse_que_fez_sem_fazer(self) -> None:
         cer, _ = await self.cerebro([msg([texto("Pronto, liguei.")]), msg([texto("Pronto, liguei.")])])

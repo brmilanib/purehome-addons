@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.32
+
+- **"Liga" nunca abre porta nem portão.** Pedir "liga o portão" (ou o portãozinho, ou a porta de rolo) agora faz o Walter
+  perguntar antes; o "sim" abre. Só "abre", "abrir" ou "abra" abrem direto. Motivo: "liga o telão" foi transcrito como
+  "liga o portãozinho" e o portão abriu. O alarme continua ligando com "liga o alarme". Ninguém é bloqueado: quem está na
+  casa segue podendo abrir.
+
 ## 1.16.31
 
 - **Busca do YouTube no cartão do telão.** A integração Walter ganhou a ação `walter.buscar_youtube`: devolve a lista

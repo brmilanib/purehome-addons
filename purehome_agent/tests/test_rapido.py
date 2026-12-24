@@ -484,10 +484,11 @@ class TestNaDuvidaPergunta(Base):
         self.assertFalse(c("script__ligar_loja", "Você ligou o ar de novo. É pra desligar o ar-condicionado."))
         self.assertFalse(c("script__ligar_loja", "não liga a loja, desliga o ar"))
         self.assertFalse(c("script__ligar_loja", "desliga o ar da loja em abril"))  # "abril" não é abrir
-        self.assertTrue(c("script__ligar_loja", "liga a loja"))
-        self.assertTrue(c("script__ligar_loja", "pode ligar a loja, por favor"))
-        self.assertTrue(c("script__ligar_loja", "desliga o ar e liga as luzes da loja"))  # os dois verbos
-        self.assertTrue(c("script__ligar_loja", "loja"))  # sem verbo: a conferência de sempre
+        # 24/12: "ligar loja" abre a loja inteira, então só "abre a loja" o cita; com "liga" o Walter pergunta
+        self.assertFalse(c("script__ligar_loja", "liga a loja"))
+        self.assertFalse(c("script__ligar_loja", "pode ligar a loja, por favor"))
+        self.assertFalse(c("script__ligar_loja", "loja"))
+        self.assertTrue(c("script__ligar_loja", "abre a loja"))
         self.assertTrue(c("script__fechar_loja", "Fechar loja."))
         self.assertTrue(c("script__desligar_loja_luzes_ar", "Desligar a loja."))
         # só o pedido de agora conta: o que veio antes na conversa não libera o verbo
