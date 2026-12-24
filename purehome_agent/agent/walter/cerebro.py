@@ -32,7 +32,7 @@ from typing import Any
 
 import anthropic
 
-from .aprender import Aprendizado, aprender, texto_combinados
+from .aprender import Aprendizado, aprender, preferencia_do_pedido, texto_combinados
 from .banco import Banco
 from .erros import AVISO_CORRECAO, e_correcao
 from .conhecer import (CHANCE_AOS_POUCOS, CONHECER_AOS_POUCOS, DIAS_SEM_INSISTIR, EM_ANDAMENTO, OFERECER_NOVA_PESSOA,
@@ -199,6 +199,7 @@ _OUTRA_HORA = re.compile(
 PERGUNTA_VALE_S = 60.0  # por quanto tempo a resposta ao "qual você quer?" ainda é resposta
 MANDADO_VALE_S = 8.0  # por quanto tempo vale o último comando do Walter em vez do estado lido do HA
 CORRECAO_JANELA_S = 10 * 60  # "não era isso" vale para o último pedido do mesmo aparelho nos últimos 10 min
+CONTINUACAO_S = 120.0  # pedido de continuação ("agora a da sala") herda o assunto do anterior nesse tempo
 TIPOS_THINKING = ("thinking", "redacted_thinking")
 BUSCAS_POR_PERGUNTA = 2
 BUSCA_WEB = {
@@ -569,7 +570,8 @@ class Cerebro:
     async def _tentar_rapido(self, conversa_id: str, s: _Sessao, comando: str, prompt_ha: str) -> PedidoFerramentas | None:
         """Comando simples: uma ferramenta do Assist decidida pelo caminho rápido, sem passar pelo Claude (1.12.0)."""
         if (self.rapido is None or s.perguntou or s.quem.modo_conhecer or e_correcao(comando)
-                or not self.rapido.candidato(comando) or self._tem_combinado_pessoal(s)):
+                or not self.rapido.candidato(comando) or self._fora_do_atalho(s, comando)
+                or self._tem_combinado_pessoal(s)):
             return None
         mapa = self.ferramentas.mapa
         if mapa is not None and (  # pedidos em que o código já escolhe o aparelho (YouTube, volume)
@@ -861,9 +863,17 @@ class Cerebro:
                     log.warning("Ar: não consegui ligar %s antes da temperatura: %s", e.entity_id, ex)
         return None
 
-    def _tem_combinado_pessoal(self, s: _Sessao) -> bool:
-        """Quem fala tem preferências só dela ("comigo é só o abajur"): o atalho não as conhece, fica com o Claude."""
-        return s.quem.pessoa_id is not None and any(m.pessoa_id for m in self.banco.combinados(s.quem.pessoa_id))
+    def _tem_combinado_pessoal(self, s: _Sessao, qualquer: bool = False) -> bool:
+        """Quem fala tem preferência só dela sobre este pedido ("comigo é só o abajur"): o atalho não a conhece, fica
+        com o Claude. Preferência de outro assunto ("prefere respostas curtas") não tira o atalho (13/12, 23/12);
+        gatilho pessoal sempre tira. `qualquer`: qualquer combinado pessoal conta (não decorar a frase para a casa)."""
+        pedido = s.comando
+        ant = self.ultimos.get(s.quem.dispositivo or s.conversa_id)
+        if ant and time.monotonic() - ant[2] < CONTINUACAO_S:  # "agora a da sala" herda o assunto do pedido anterior
+            pedido = f"{ant[0]}\n{pedido}"
+        return s.quem.pessoa_id is not None and any(
+            m.pessoa_id and (qualquer or m.categoria == "gatilho" or preferencia_do_pedido(m.texto, pedido))
+            for m in self.banco.combinados(s.quem.pessoa_id, limite=-1))  # todos: um antigo também vale
 
     def busca_liberada(self, agora: datetime | None = None) -> bool:
         """Busca ligada nesta casa e ainda abaixo do limite de hoje (dia local, desde a meia-noite)."""
@@ -1420,7 +1430,7 @@ class Cerebro:
         # mais: da próxima vez a mesma frase vai direto (1.13.0)
         if (self.rapido is not None and s.turnos == 1 and len(s.ha_feitas) == 1 and not s.ha_feitas[0][2]
                 and s.acoes_turno == 1 and texto not in (NAO_CONSEGUI, ENROLEI) and not texto.endswith("?")
-                and not self._tem_combinado_pessoal(s)):
+                and not self._fora_do_atalho(s, s.comando) and not self._tem_combinado_pessoal(s, qualquer=True)):
             self.rapido.aprender_do_claude(s.comando, s.quem.area, s.ha_feitas[0][0], s.ha_feitas[0][1], texto)
         if s.comando:
             origem, feito = s.pelo_rapido or ("", "")
