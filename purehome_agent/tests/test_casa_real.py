@@ -254,6 +254,9 @@ class TestCasaReal(Base):
         self.assertFalse(await self.turnos(("liga a loja", ("script__ligar_loja", {}))))
         self.assertTrue(await self.turnos(("abre a loja", ("script__ligar_loja", {}))))
 
+    async def test_liga_o_alarme_interruptor_liga(self) -> None:
+        self.assertTrue(await self.turnos(("liga o alarme", ("HassTurnOn", {"name": "Alarme"}))))
+
     async def test_o_atalho_rapido_tem_as_mesmas_travas(self) -> None:
         for frase, ferramenta, args, roda in (
                 ("Bom dia, portão.", "script__fechar_portao", {}, False), ("liga a loja", "script__ligar_loja", {}, False), ("liga o portãozinho", "script__abrir_portao_pedestres", {}, False),
