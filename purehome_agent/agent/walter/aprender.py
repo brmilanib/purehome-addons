@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from .banco import Banco, Lembranca, normalizar
 from .mapa import SENSIVEIS_NOMES
+from .rapido import _singular  # noqa: PLC2701 - o mesmo singular das travas do atalho
 
 # "fala mais curto", "não me chama de senhor", "prefiro...", "da próxima vez..." (texto sem acento e minúsculo).
 # Só o que fala do jeito do assistente ou de um gosto duradouro; "fala mais alto a TV" e "para de tocar" não entram.
@@ -57,6 +58,48 @@ NAO_COMBINO = ("Decidido para este pedido: não guardei. Combinado que mexe em p
 # coisas momentâneas que parecem preferência mas são pedido para agora
 _MOMENTANEO = re.compile(r"\b(?:volume|tv|televisao|som|musica|video|caixa|luz|luzes|ar)\b.*\bmais\s+alto\b"
                          r"|\bmais\s+alto\b.*\b(?:volume|tv|televisao|som|musica|video|caixa)\b")
+
+# Preferência pessoal de outro assunto ("prefere respostas curtas") não tira o atalho de quem fala (13/12): bastou o
+# cadastro gravar isso para todo pedido daquela pessoa ir pelo Claude, até "Ligar diretoria." (de novo em 23/12).
+_VAZIAS = frozenset("o a os as de da do das dos em no na nos nas um uma uns umas e que com por para pra pro me eu ele "
+                    "ela voce".split())
+_ASSUNTOS = (  # palavras diferentes do mesmo assunto: "23 graus" fala do "ar"; "só o abajur" fala da "luz"
+    frozenset("ar condicionado arcondicionado grau temperatura frio quente calor gelado gelar fresco climatizador "
+              "ventilador".split()),
+    frozenset("luz lampada abajur luminaria led fita lustre pendente spot sanca backlight acend apag iluminacao claro "
+              "claridade escuro plafon".split()),
+    frozenset("som volume musica tv televisao telao caixa".split()),
+    frozenset("cortina persiana".split()),
+)
+# verbo em qualquer forma vira o radical: "desligue" e "desliga" são a mesma palavra ("deslig" antes de "lig")
+_VERBO = re.compile(r"^(deslig|lig|acend|apag|abr|fech|tranc|destranc|aument|diminu|baix|desce|sob)\w*")
+# preferência ou pedido que toca portão, porta, fechadura, alarme, a loja, "tudo" ou o lugar inteiro: sempre o Claude
+# (as mesmas palavras de "tudo" que rapido._DISSE_TUDO aceita: "a diretoria toda" roda o script de desligar tudo)
+_CUIDADO = re.compile(_SENSIVEL.pattern + r"|\b(?:loja|tudo|tod[oa]s?|rolo|inteir[oa]s?|geral|sirene|seguranca|"
+                      r"ausente|embora|(?:des)?arm\w*|destrav\w*)\b")
+# "o backlight fica aceso" e um pedido de desligar ou apagar qualquer coisa: o atalho não sabe se o aparelho está dentro
+_DESLIGA = re.compile(r"\b(?:deslig|apag|fech)\w*")
+
+
+def _termos(texto: str) -> set[str]:
+    termos = set()
+    for p in _limpo(texto).split():
+        if p in _VAZIAS or (len(p) < 3 and p not in ("ar", "tv")):
+            continue
+        v = _VERBO.match(p)
+        termos.add(v.group(1) if v else _singular(p))
+    return termos
+
+
+def preferencia_do_pedido(preferencia: str, pedido: str) -> bool:
+    """A preferência fala do pedido (palavra em comum ou mesmo assunto)? Na dúvida, sim: o Claude é quem a conhece."""
+    if _CUIDADO.search(_limpo(preferencia)) or _CUIDADO.search(_limpo(pedido)):
+        return True  # "confirma antes de abrir a porta de rolo" não pode sumir num "abre a loja"
+    if FICA_ACESO.search(_limpo(preferencia)) and _DESLIGA.search(_limpo(pedido)):
+        return True
+    p, c = _termos(preferencia), _termos(pedido)
+    return bool(p & c) or any(g & p and g & c for g in _ASSUNTOS)
+
 
 # "quando eu disser 'cheguei', liga a sala" / "sempre que eu falar boa noite, apaga tudo"
 GATILHO = re.compile(
