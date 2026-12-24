@@ -637,10 +637,9 @@ class Cerebro:
             return None
         palavras = self._alvo(nome, alvo)
         perguntou = s.turnos - 1 in s.porta_perguntada.values()
-        # "liga" só abre dizendo a porta: com "liga a luz da frente", a porta de rolo abria (22/12)
-        verbo = any(v == "abrir" for v, *_ in _ordens(frase)) or _LIGA_ALARME.search(o_que_manda(frase)) or (
-            "lig" in o_que_manda(frase) if args.get("area") and not args.get("name")
-            else self._clara("ligar", nome, alvo, frase))
+        # "liga" nunca abre porta nem portão (só o alarme se liga): "liga a luz da frente" abria a porta de rolo (22/12) e
+        # "liga o telão" mal transcrito virou "liga o portãozinho" e abriu (24/12). Com "liga", pergunta; o sim abre.
+        verbo = any(v == "abrir" for v, *_ in _ordens(frase)) or bool(_LIGA_ALARME.search(o_que_manda(frase)))
         agora, chave = time.monotonic(), _chave_aberto(nome, args)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
         if self._respondeu(s, "abrir", nome, alvo):

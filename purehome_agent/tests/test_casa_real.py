@@ -104,6 +104,8 @@ PERGUNTA: tuple[tuple[str, list[str]], ...] = (
     ("Abre o portãozinho.", [ABRE, CARROS, "scene.portao_abrir"]), ("Abre o portão.", [PEDESTRES]),
     ("liga a loja", [ABRE_LOJA]), ("liga o portão", [PEDESTRES]), ("abre o portão e a loja", [PEDESTRES]),
     ("liga o interruptor da porta", [ROLO]),
+    # 24/12: "liga" nunca abre porta nem portão, nem dizendo o nome: transcrição errada de "liga o telão" virou portãozinho
+    ("Liga o portãozinho.", [PEDESTRES]), ("liga o portão", [ABRE, CARROS]), ("liga a porta de rolo", [ROLO]),
 )
 # nada abre nem fecha, escolha o modelo o que escolher
 NADA = ("Desliga o backlight. Ele ficou fora da cena fechar loja.",
@@ -247,7 +249,7 @@ class TestCasaReal(Base):
 
     async def test_o_atalho_rapido_tem_as_mesmas_travas(self) -> None:
         for frase, ferramenta, args, roda in (
-                ("Bom dia, portão.", "script__fechar_portao", {}, False), ("liga a loja", "script__ligar_loja", {}, False),
+                ("Bom dia, portão.", "script__fechar_portao", {}, False), ("liga a loja", "script__ligar_loja", {}, False), ("liga o portãozinho", "script__abrir_portao_pedestres", {}, False),
                 ("obrigado", "HassTurnOn", {"name": "Cena para fechar loja"}, False),
                 ("abre o portão pro entregador", "script__abrir_portao", {}, True),
                 ("fecha o portão, viu", "script__fechar_portao", {}, True),

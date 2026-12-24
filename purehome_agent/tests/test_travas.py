@@ -545,10 +545,11 @@ class TestRevisao(TestFerramentasProprias):
         self.so_um_portao()  # a tomada da TV não vira um segundo portão
         self.assertTrue(await self.turnos(("abre o portão", self.proprio("cover.open_cover", "cover.portao_social"))))
 
-    async def test_i5_ligar_so_abre_quando_a_frase_fala_da_porta(self) -> None:
+    async def test_i5_ligar_nunca_abre_porta(self) -> None:
+        # 24/12: "liga" pergunta antes, mesmo dizendo a porta ("liga o telão" mal transcrito abriu o portãozinho)
         rolo = ("HassTurnOn", {"name": "Porta de rolo"})
         for frase, abriu in (("liga a luz da frente", False), ("liga a luz da porta de rolo", False), ("desliga a loja", False),
-                             ("liga a porta de rolo", True), ("liga a porta", True)):
+                             ("liga a porta de rolo", False), ("liga a porta", False), ("abre a porta de rolo", True)):
             self.assertEqual(await self.turnos((frase, rolo)), abriu, frase)
         self.assertFalse(await self.turnos(("liga a luz da loja", ("HassTurnOn", {"name": "Porta da loja"}))))
 
