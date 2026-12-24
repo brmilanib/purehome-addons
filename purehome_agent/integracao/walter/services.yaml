@@ -1,0 +1,19 @@
+buscar_youtube:
+  name: Buscar no YouTube
+  description: Lista de vídeos do YouTube para um termo (título, canal, duração e foto), usada pelo cartão do telão.
+  fields:
+    termo:
+      name: Termo
+      description: O que buscar.
+      required: true
+      example: henrique e juliano
+      selector:
+        text:
+    limite:
+      name: Limite
+      description: Quantos vídeos devolver (1 a 20).
+      default: 8
+      selector:
+        number:
+          min: 1
+          max: 20

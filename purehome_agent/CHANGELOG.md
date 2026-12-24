@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.31
+
+- **Busca do YouTube no cartão do telão.** A integração Walter ganhou a ação `walter.buscar_youtube`: devolve a lista
+  de vídeos (título, canal, duração e foto) lendo a página de resultados do YouTube pela rede da casa, sem chave de API
+  e sem custo. O cartão do telão mostra a lista e toca o vídeo escolhido naquele aparelho. Precisa reiniciar o Home
+  Assistant uma vez para a integração nova entrar.
+
 ## 1.16.30
 
 - **Portas, portões e a loja inteira: as mesmas conferências em todos os caminhos.** Antes, dependendo do caminho, uma

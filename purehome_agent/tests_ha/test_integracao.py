@@ -457,3 +457,18 @@ async def test_nuvem_sem_reserva_fica_disponivel_e_erro_quando_falha(hass: HomeA
     meta, _, pedacos = _meta_e_audio()
     r = await walter.internal_async_process_audio_stream(meta, pedacos())
     assert r.result is stt.SpeechResultState.ERROR
+
+
+async def test_buscar_youtube_devolve_lista(hass: HomeAssistant, aioclient_mock) -> None:
+    """1.16.31: o cartão do telão chama walter.buscar_youtube e recebe a lista de vídeos."""
+    import json as _json
+
+    await _preparar(hass)
+    dados = {"contents": [{"videoRenderer": {"videoId": "Abc-_123XYZ", "title": {"runs": [{"text": "Show"}]},
+                                             "ownerText": {"runs": [{"text": "Canal"}]},
+                                             "lengthText": {"simpleText": "4:05"}}}]}
+    aioclient_mock.get("https://www.youtube.com/results", text="var ytInitialData = " + _json.dumps(dados) + ";")
+    r = await hass.services.async_call("walter", "buscar_youtube", {"termo": "show"}, blocking=True,
+                                       return_response=True)
+    assert r["videos"][0]["id"] == "Abc-_123XYZ"
+    assert r["videos"][0]["segundos"] == 245
