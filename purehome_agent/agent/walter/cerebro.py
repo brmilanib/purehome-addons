@@ -639,7 +639,8 @@ class Cerebro:
         perguntou = s.turnos - 1 in s.porta_perguntada.values()
         # "liga" nunca abre porta nem portão (só o alarme se liga): "liga a luz da frente" abria a porta de rolo (22/12) e
         # "liga o telão" mal transcrito virou "liga o portãozinho" e abriu (24/12). Com "liga", pergunta; o sim abre.
-        verbo = any(v == "abrir" for v, *_ in _ordens(frase)) or bool(_LIGA_ALARME.search(o_que_manda(frase)))
+        verbo = any(v == "abrir" for v, *_ in _ordens(frase)) or (  # "liga o alarme" vale só para o alarme
+            bool(re.search(r"alarm", f"{nome} {alvo.get('domain')}", re.I)) and bool(_LIGA_ALARME.search(o_que_manda(frase))))
         agora, chave = time.monotonic(), _chave_aberto(nome, args)
         anterior = self.ultimos.get(s.quem.dispositivo) if s.quem.dispositivo else None
         if self._respondeu(s, "abrir", nome, alvo):

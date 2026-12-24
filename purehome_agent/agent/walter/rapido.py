@@ -382,7 +382,8 @@ def combinado_do_script(ferramenta: str, combinado: str) -> bool:
 
 
 _LUGAR = r"(?P<lugar>loja|casa|escritorio|empresa|apartamento)"
-_ABRE_OU_FECHA_LUGAR = re.compile(rf"(?:(?P<abrir>abrir)|fechar|encerrar) {_LUGAR}")
+# 24/12: "ligar loja" é o script de abrir a loja; sem o mapa da casa só o id dizia o que ele é
+_ABRE_OU_FECHA_LUGAR = re.compile(rf"(?:(?P<abrir>abrir|ligar)|fechar|encerrar) {_LUGAR}")
 # só a ordem: "abriu a loja" e "a loja está fechada" contam o que houve (22/12)
 _VERBO_DO_SENTIDO = {"abrir": r"abr(?:e|a|ir|am|em)", "fechar": r"(?:fech|encerr)(?:e|a|ar|am|em)"}
 

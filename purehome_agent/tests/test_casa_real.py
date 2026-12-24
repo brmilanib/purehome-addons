@@ -106,6 +106,7 @@ PERGUNTA: tuple[tuple[str, list[str]], ...] = (
     ("liga o interruptor da porta", [ROLO]),
     # 24/12: "liga" nunca abre porta nem portão, nem dizendo o nome: transcrição errada de "liga o telão" virou portãozinho
     ("Liga o portãozinho.", [PEDESTRES]), ("liga o portão", [ABRE, CARROS]), ("liga a porta de rolo", [ROLO]),
+    ("liga o alarme e a porta de rolo", [ROLO]), ("liga o alarme, liga a porta de rolo", [ROLO]),
 )
 # nada abre nem fecha, escolha o modelo o que escolher
 NADA = ("Desliga o backlight. Ele ficou fora da cena fechar loja.",
@@ -246,6 +247,12 @@ class TestCasaReal(Base):
             for t in self.ferr._depois:
                 t.cancel()
             self.ferr._depois.clear()
+
+    async def test_liga_a_loja_sem_mapa_pergunta(self) -> None:
+        # 24/12: na partida o mapa ainda está vazio; o script "ligar loja" é a loja inteira pelo próprio id
+        self.ferr.mapa = None
+        self.assertFalse(await self.turnos(("liga a loja", ("script__ligar_loja", {}))))
+        self.assertTrue(await self.turnos(("abre a loja", ("script__ligar_loja", {}))))
 
     async def test_o_atalho_rapido_tem_as_mesmas_travas(self) -> None:
         for frase, ferramenta, args, roda in (
